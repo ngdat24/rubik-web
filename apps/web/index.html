@@ -74,16 +74,23 @@
 <footer><span id="cube-description" aria-live="polite">Rubik 3×3 · Trạng thái đã giải</span><span id="engine-version"></span></footer>
     </main>
     <dialog id="shop-dialog" aria-labelledby="shop-title">
-      <div class="shop-heading"><h2 id="shop-title">Cửa hàng</h2><button id="shop-close" type="button">Đóng</button></div>
-      <output id="shop-wallet" aria-live="polite"></output>
-      <div class="shop-tabs" id="shop-tabs"></div>
-      <div class="shop-confirmation" id="shop-confirmation" hidden></div>
-      <p class="shop-status" id="shop-status" role="status"></p>
-      <div class="shop-content" id="shop-content"></div>
-      <div id="shop-preview" hidden>
-        <div class="shop-heading"><h3 id="shop-preview-title"></h3><button id="shop-preview-close" type="button">Đóng xem thử</button></div>
-        <div id="shop-preview-cube" tabindex="0" aria-label="Khối Rubik xem thử"></div>
+      <div class="shop-heading">
+        <div class="shop-heading-left">
+          <button id="shop-close" type="button" class="shop-back-btn"><svg viewBox="0 0 28 24" width="22" height="18" aria-hidden="true"><path d="M12 2L2 12l10 10v-6.5c6 0 10.2 1.8 14 6.5-1.2-7.8-5.5-13.5-14-14.5V2z" fill="#ffffff" stroke="#091326" stroke-width="2.5" stroke-linejoin="round"/></svg><span>Đóng</span></button>
+          <h2 id="shop-title">Cửa hàng</h2>
+        </div>
+        <output id="shop-wallet" aria-live="polite"></output>
       </div>
+      <div class="shop-body">
+        <p class="shop-status" id="shop-status" role="status"></p>
+        <div class="shop-confirmation" id="shop-confirmation" hidden></div>
+        <div class="shop-content" id="shop-content"></div>
+        <div id="shop-preview" hidden>
+          <div class="shop-preview-bar"><h3 id="shop-preview-title"></h3><button id="shop-preview-close" type="button">Đóng xem thử</button></div>
+          <div id="shop-preview-cube" tabindex="0" aria-label="Khối Rubik xem thử"></div>
+        </div>
+      </div>
+      <nav class="shop-tabs" id="shop-tabs" aria-label="Cửa hàng"></nav>
     </dialog>
     <dialog id="key-settings" aria-labelledby="key-settings-title">
       <h2 id="key-settings-title">Cài đặt bàn phím</h2>

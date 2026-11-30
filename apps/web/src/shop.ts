@@ -13,6 +13,7 @@ import './prometheus-gameplay.css';
 import {championInventory} from './champion-inventory.js';
 import type {ChampionAward} from './champion-account.js';
 import type {ChampionSize} from './champion-design.js';
+import {cbCoinSvg,crateSvg,isometricCubeSvg,utilitySvg,znGemSvg} from './shop-icons.js';
 
 type Currency = 'CB' | 'ZN';
 type Tier = 'white' | 'blue' | 'purple' | 'gold' | 'red';
@@ -78,15 +79,31 @@ const trailId = (id:string) => id === 'fx_trail_purple_01' ? 'trail_violet_arc' 
 const effectSlot = (id:string) => id.startsWith('fx_trail_') ? 'trail'
   : id === 'fx_sound_purple_01' || id.startsWith('sound_') ? 'sound' : undefined;
 
+function countdownUtc7():string {
+  const nowMs = Date.now() + 7 * 3600_000;
+  const dayMs = 86_400_000;
+  const remainSec = Math.max(0, Math.floor((dayMs - (nowMs % dayMs)) / 1000));
+  const h = Math.floor(remainSec / 3600);
+  const m = Math.floor((remainSec % 3600) / 60);
+  const s = remainSec % 60;
+  const pad = (n:number) => String(n).padStart(2,'0');
+  return `${pad(h)}:${pad(m)}:${pad(s)}`;
+}
+
+function currencyIcon(currency:Currency, size = 15):SVGSVGElement {
+  return currency === 'CB' ? cbCoinSvg(size) : znGemSvg(size);
+}
+
 function node<K extends keyof HTMLElementTagNameMap>(tag:K, text?:string):HTMLElementTagNameMap[K] {
   const element = document.createElement(tag);
   if (text !== undefined) element.textContent = text;
   return element;
 }
-function button(label:string, click:()=>void, disabled=false) {
+function button(label:string, click:()=>void, disabled=false, className?:string) {
   const element = node('button',label);
   element.type = 'button';
   element.disabled = disabled;
+  if (className) element.className = className;
   element.addEventListener('click',click);
   return element;
 }
@@ -109,6 +126,7 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
   const shopOpen = document.querySelector<HTMLButtonElement>('#shop-open')!;
   const shopClose = document.querySelector<HTMLButtonElement>('#shop-close')!;
   const previewClose = document.querySelector<HTMLButtonElement>('#shop-preview-close')!;
+  shopClose.setAttribute('aria-label',t('Đóng'));
   const abort = new AbortController();
   let active:Tab = 'skins';
   let snapshot:Snapshot|undefined;
@@ -121,6 +139,13 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
   let inventorySize:ChampionSize=3;
   let prometheusReceipt:string|undefined;
   let previewRevision=0;
+  let countdownTimer:number|undefined;
+  const clearCountdown = () => {
+    if (countdownTimer !== undefined) {
+      window.clearInterval(countdownTimer);
+      countdownTimer = undefined;
+    }
+  };
   const champions=championInventory(account,()=>render(),equipChampion,canPreview,()=>void load());
 
   const closePreview = () => {
@@ -188,8 +213,9 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
   };
   const canSpend = (price:number,currency:Currency) => Boolean(snapshot) &&
     (currency === 'CB' ? snapshot!.cb : snapshot!.zn) >= price;
-  const purchase = (name:string, price:number, currency:Currency, action:Action, label?:string) => button(
-    label ?? money(price,currency), () => {
+  const purchase = (name:string, price:number, currency:Currency, action:Action, label?:string, extraClass?:string) => {
+    const text = label ?? money(price,currency);
+    const btn = button('', () => {
       if(busy||pending||!canSpend(price,currency))return;
       if(action.action==='spin'){
         closeConfirm();
@@ -200,18 +226,28 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
       const confirm = button(t('Xác nhận'), () => {
         closeConfirm();
         void load({...action,requestId:newId()});
-      });
-      confirmation.replaceChildren(node('p',format('Dùng {price} cho {name}? Giao dịch đã xác nhận không thể hoàn tác.',
-        {price:money(price,currency),name})),confirm,button(t('Hủy'),closeConfirm));
+      }, false, 'shop-btn shop-btn-equip');
+      const actionsRow = node('div');
+      actionsRow.className = 'shop-confirm-actions';
+      actionsRow.append(confirm, button(t('Hủy'), closeConfirm, false, 'shop-btn shop-btn-ghost'));
+      confirmation.replaceChildren(
+        node('p',format('Dùng {price} cho {name}? Giao dịch đã xác nhận không thể hoàn tác.',
+          {price:money(price,currency),name})),
+        actionsRow
+      );
       confirm.focus();
-    }, busy || Boolean(pending) || !canSpend(price,currency)
-  );
+    }, busy || Boolean(pending) || !canSpend(price,currency), `shop-btn shop-btn-price shop-btn-${currency.toLowerCase()}${extraClass ? ' ' + extraClass : ''}`);
+    const span = node('span', text);
+    btn.append(currencyIcon(currency, 15), span);
+    return btn;
+  };
   const prometheusNameForm=(item:Item)=>{
     const form=node('form');form.className='champion-name-form';
     const label=node('label',t('Tên skin'));const input=node('input');input.type='text';input.maxLength=32;input.required=true;
     input.value=pending?.action==='name_prometheus'?pending.name:item.customName??'';input.placeholder=language==='en'?'Divine Flame Prometheus':'Lửa thiêng Prometheus';
     input.disabled=busy||Boolean(pending);label.append(input);
     const save=node('button',item.nameRequired?t('Đặt tên & nhận · Miễn phí'):t('Đổi tên · 500 CB'));save.type='submit';
+    save.className='shop-btn shop-btn-cb';
     save.disabled=busy||Boolean(pending)||(!item.nameRequired&&!canSpend(500,'CB'));
     form.append(label,save,node('p',item.nameRequired?t('Đặt tên để hoàn tất nhận skin. Lần đầu miễn phí.'):t('Đổi tên tốn 500 CB/lần.')));
     form.onsubmit=event=>{event.preventDefault();const name=input.value.trim().normalize('NFC');
@@ -219,105 +255,211 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
       const submit=()=>{closeConfirm();void load({action:'name_prometheus',name,requestId:newId()});};
       if(item.nameRequired){submit();return;}
       confirmation.hidden=false;
-      confirmation.replaceChildren(node('p',t('Xác nhận đổi tên Prometheus với giá 500 CB?')),button(t('Xác nhận'),submit),button(t('Hủy'),closeConfirm));
+      const actionsRow=node('div');actionsRow.className='shop-confirm-actions';
+      actionsRow.append(button(t('Xác nhận'),submit,false,'shop-btn shop-btn-equip'),button(t('Hủy'),closeConfirm,false,'shop-btn shop-btn-ghost'));
+      confirmation.replaceChildren(node('p',t('Xác nhận đổi tên Prometheus với giá 500 CB?')),actionsRow);
     };return form;
   };
-  const skinCard = (skin:Skin, appendActions:(card:HTMLElement)=>void, literalName=false) => {
+  const skinCard = (skin:Skin, appendActions:(actions:HTMLElement, card:HTMLElement)=>void, literalName=false) => {
     const card = node('article');
-    card.className = 'shop-card';
+    card.className = 'shop-card shop-skin-card';
     card.dataset.tier = skin.tier;
-    const colors = node('div');
-    colors.className = 'shop-swatches';
-    colors.setAttribute('aria-hidden','true');
-    for (const color of skinPalette(skin.appearance)) {
-      const swatch = node('span');
-      swatch.style.backgroundColor = '#' + color.toString(16).padStart(6,'0');
-      colors.append(swatch);
-    }
-    card.append(node('p',t(tiers[skin.tier])),node('h3',literalName?skin.name:t(skin.name)),colors,
-      button(t('Thử trên khối 3D'),()=>showPreview(skin),busy));
+    const tierBadge = node('p',t(tiers[skin.tier]));
+    tierBadge.className = 'shop-card-tier';
+    const title = node('h3',literalName?skin.name:t(skin.name));
+    const visual = isometricCubeSvg(skinPalette(skin.appearance), 3);
+    const actions = node('div');
+    actions.className = 'shop-card-actions';
+    actions.append(button(t('Thử trên khối 3D'),()=>showPreview(skin),busy,'shop-btn shop-btn-preview'));
+    card.append(tierBadge, title, visual, actions);
     if (/^[a-z0-9_-]+$/i.test(skin.id) && !missingPreviews.has(skin.id)) {
       const thumbnail = node('img');
       thumbnail.alt = '';
       thumbnail.hidden = true;
-      thumbnail.onload = () => {thumbnail.hidden = false;};
+      thumbnail.onload = () => {
+        thumbnail.hidden = false;
+        visual.hidden = true;
+      };
       thumbnail.onerror = () => {missingPreviews.add(skin.id);thumbnail.remove();};
       thumbnail.src = '/assets/skins/'+skin.id+'/preview.png';
-      card.insertBefore(thumbnail,colors);
+      card.insertBefore(thumbnail, visual);
     }
-    appendActions(card);
+    appendActions(actions, card);
     return card;
   };
   const showSkins = (state:Snapshot) => {
+    const dealsBar = node('div');
+    dealsBar.className = 'shop-deals-bar';
+
+    const dealsLeft = node('div');
+    dealsLeft.className = 'shop-deals-meta';
+    const dealsTitle = node('span', language === 'en' ? 'DAILY DEALS' : 'ƯU ĐÃI NGÀY');
+    dealsTitle.className = 'shop-section-pill';
+    const countdown = node('span', countdownUtc7());
+    countdown.className = 'shop-countdown-pill';
+    countdown.setAttribute('role','timer');
+    countdown.setAttribute('aria-live','off');
+    countdown.title = language === 'en' ? 'Daily reset at 00:00 (UTC+7)' : 'Đổi mẫu vào 00:00 (UTC+7)';
+    const infoText = node('p', format('Đổi mẫu vào 00:00 (UTC+7). Đã làm mới {count}/4.', {count:state.rerolls}));
+    infoText.className = 'shop-deals-note';
+    dealsLeft.append(dealsTitle, countdown, infoText);
+    dealsBar.append(dealsLeft);
+
+    const cost = state.catalog.reroll?.[state.rerolls];
+    const rerollAvailable = state.offers.some(offer=>offer.skin && !offer.purchased);
+    if (cost !== undefined && rerollAvailable) {
+      const rerollWrap = node('div');
+      rerollWrap.className = 'shop-reroll-wrap';
+      const countBadge = node('span', `${state.rerolls}/4`);
+      countBadge.className = 'shop-reroll-count';
+      rerollWrap.append(
+        countBadge,
+        purchase(t('Làm mới cửa hàng'),cost,'CB',{action:'reroll'},
+          format('Làm mới · {price}',{price:money(cost,'CB')}),'shop-btn-reroll')
+      );
+      dealsBar.append(rerollWrap);
+    }
+    content.append(dealsBar);
+
+    clearCountdown();
+    countdownTimer = window.setInterval(() => {
+      if (!countdown.isConnected) { clearCountdown(); return; }
+      countdown.textContent = countdownUtc7();
+    }, 1000);
+
     const grid = node('div');
-    grid.className = 'shop-grid';
-    const cost = state.catalog.reroll[state.rerolls];
+    grid.className = 'shop-grid shop-grid--deals';
     const owned = new Set(state.inventory.filter(item=>item.kind==='skin').map(item=>item.id));
     for (const offer of state.offers) {
       const skin = offer.skin;
       if (!skin) {
         const card = node('article');
-        card.className = 'shop-card';
+        card.className = 'shop-card shop-card--empty';
         card.dataset.tier = offer.tier;
-        card.append(node('h3',t(tiers[offer.tier])),node('p',t('Đã sở hữu toàn bộ bậc này')));
+        const badge = node('p', t(tiers[offer.tier]));
+        badge.className = 'shop-card-tier';
+        const done = node('p', t('Đã sở hữu toàn bộ bậc này'));
+        done.className = 'shop-owned-badge';
+        card.append(badge, node('h3',t(tiers[offer.tier])), done);
         grid.append(card);
         continue;
       }
-      grid.append(skinCard(skin, card => {
-        if (offer.purchased || owned.has(skin.id)) card.append(node('p',t(offer.purchased ? 'Đã mua' : 'Đã sở hữu')));
-        else card.append(purchase(t(skin.name),offer.price,offer.currency,{action:'buy_skin',offerId:offer.id}));
+      grid.append(skinCard(skin, actions => {
+        if (offer.purchased || owned.has(skin.id)) {
+          const badge = node('p',t(offer.purchased ? 'Đã mua' : 'Đã sở hữu'));
+          badge.className = 'shop-owned-badge';
+          actions.append(badge);
+        } else {
+          actions.append(purchase(t(skin.name),offer.price,offer.currency,{action:'buy_skin',offerId:offer.id}));
+        }
       }));
     }
-    const rerollAvailable = state.offers.some(offer=>offer.skin && !offer.purchased);
-    content.append(node('p',format('Đổi mẫu vào 00:00 (UTC+7). Đã làm mới {count}/4.',{count:state.rerolls})),grid);
-    if (cost !== undefined && rerollAvailable) {
-      content.append(purchase(t('Làm mới cửa hàng'),cost,'CB',{action:'reroll'},
-        format('Làm mới · {price}',{price:money(cost,'CB')})));
-    }
+    content.append(grid);
+  };
+  const pityBar = (label:string, count:number, total:number, variant:'purple'|'gold') => {
+    const box = node('div');
+    box.className = `shop-pity-box shop-pity-box--${variant}`;
+    const text = node('p', label);
+    text.className = 'shop-pity-label';
+    const track = node('div');
+    track.className = 'shop-pity-track';
+    const fill = node('span');
+    fill.className = 'shop-pity-fill';
+    fill.style.width = `${Math.min(100, Math.max(0, (count / Math.max(1, total)) * 100))}%`;
+    track.append(fill);
+    box.append(text, track);
+    return box;
   };
   const showCrates = (state:Snapshot) => {
     const grid = node('div');
-    grid.className = 'shop-grid';
+    grid.className = 'shop-grid shop-grid--crates';
+    const crateTier:Record<Crate,Tier> = {core:'blue', maglev:'purple', quantum:'gold'};
     for (const id of ['core','maglev','quantum'] as const) {
-      const crate={...state.catalog.crates[id],id,name:crateNames[id]};
+      const rule = state.catalog.crates?.[id];
+      const crate={...rule,id,name:crateNames[id]};
       const card = node('article');
-      card.className = 'shop-card';
-      const stats = state.crates[crate.id];
-      card.append(node('h3',t(crate.name)),node('p',odds(crate.bands)),
-        node('p',format('Bảo hiểm tím trở lên · {count}/{total}',{count:stats.purpleMisses,total:crate.purple})));
-      if (crate.gold) card.append(node('p',format('Bảo hiểm vàng · {count}/{total}',{count:stats.goldMisses,total:crate.gold})));
+      card.className = 'shop-card shop-crate-card';
+      card.dataset.crate = crate.id;
+      card.dataset.tier = crateTier[crate.id];
+      const stats = state.crates?.[crate.id];
+      if (!rule || !stats) {
+        card.append(node('h3',t(crate.name)),crateSvg(id),node('p',t('Hòm chưa có đủ skin để mở.')));
+        grid.append(card);
+        continue;
+      }
+      const oddsEl = node('p', odds(crate.bands));
+      oddsEl.className = 'shop-crate-odds';
+      const iconWrap = node('div');
+      iconWrap.className = 'shop-crate-art';
+      iconWrap.append(crateSvg(crate.id));
+      const pityGroup = node('div');
+      pityGroup.className = 'shop-pity-group';
+      pityGroup.append(pityBar(
+        format('Bảo hiểm tím trở lên · {count}/{total}',{count:stats.purpleMisses,total:crate.purple}),
+        stats.purpleMisses, crate.purple, 'purple'
+      ));
+      if (crate.gold) {
+        pityGroup.append(pityBar(
+          format('Bảo hiểm vàng · {count}/{total}',{count:stats.goldMisses,total:crate.gold}),
+          stats.goldMisses, crate.gold, 'gold'
+        ));
+      }
+      card.append(node('h3',t(crate.name)), iconWrap, oddsEl, pityGroup);
       if (stats.enabled) {
+        const actions = node('div');
+        actions.className = 'shop-crate-actions';
         for (const [quantity,price] of [[1,crate.single],[crate.quantity,crate.batch]] as const) {
-          card.append(purchase(t(crate.name),price,crate.currency,{action:'open_crate',crate:crate.id,quantity},
+          actions.append(purchase(t(crate.name),price,crate.currency,{action:'open_crate',crate:crate.id,quantity},
             format('Mở ×{count} · {price}',{count:quantity,price:money(price,crate.currency)})));
         }
-      } else card.append(node('p',t('Hòm chưa có đủ skin để mở.')));
+        card.append(actions);
+      } else {
+        const disabledNote = node('p',t('Hòm chưa có đủ skin để mở.'));
+        disabledNote.className = 'shop-crate-disabled';
+        card.append(disabledNote);
+      }
       grid.append(card);
     }
     content.append(grid);
   };
   const showUtilities = (state:Snapshot) => {
     const grid = node('div');
-    grid.className = 'shop-grid';
-    for (const [id, rule] of Object.entries(state.catalog.utilities)) {
+    grid.className = 'shop-grid shop-grid--utilities';
+    for (const [id, rule] of Object.entries(state.catalog.utilities ?? {})) {
       const utility={name:utilities[id] ?? id,prices:rule,duration:rule.days};
       const card = node('article');
-      card.className = 'shop-card';
-      card.append(node('h3',t(utility.name)));
+      card.className = 'shop-card shop-utility-card';
+      card.dataset.tier = id.includes('gold') || id.includes('30d') ? 'gold' : id.includes('purple') ? 'purple' : 'blue';
+      const iconWrap = node('div');
+      iconWrap.className = 'shop-utility-art';
+      iconWrap.append(utilitySvg(id));
+      card.append(iconWrap, node('h3',t(utility.name)));
       const owned = state.inventory.find(item=>item.kind==='utility' && item.id===id);
-      if (owned?.expiresAt) card.append(node('p',format('Hết hạn {date}',{date:dateTime(owned.expiresAt)})));
-      if (owned && !utility.duration) card.append(node('p',t('Đã sở hữu')));
-      else for (const currency of ['CB','ZN'] as const) {
-        const price = utility.prices[currency];
-        if (price !== undefined) card.append(purchase(t(utility.name),price,currency,{action:'buy_utility',id,currency}));
+      if (owned?.expiresAt) {
+        const exp = node('p',format('Hết hạn {date}',{date:dateTime(owned.expiresAt)}));
+        exp.className = 'shop-utility-expiry';
+        card.append(exp);
       }
+      const actions = node('div');
+      actions.className = 'shop-card-actions';
+      if (owned && !utility.duration) {
+        const badge = node('p',t('Đã sở hữu'));
+        badge.className = 'shop-owned-badge';
+        actions.append(badge);
+      } else {
+        for (const currency of ['CB','ZN'] as const) {
+          const price = utility.prices[currency];
+          if (price !== undefined) actions.append(purchase(t(utility.name),price,currency,{action:'buy_utility',id,currency}));
+        }
+      }
+      card.append(actions);
       grid.append(card);
     }
     content.append(grid);
   };
   const showSeason = (state:Snapshot) => {
     const season = state.season;
-    if (!season) {
+    if (!season || !state.catalog.wheel) {
       content.append(node('p',t('Vòng quay mùa giải chưa mở.')));
       return;
     }
@@ -350,53 +492,79 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
       const quantity=Math.min(selection,30-season.spins), cost=quantity*state.catalog.wheel.single;
       if (selection!==1 && quantity<=1) continue;
       spinActions.append(purchase(t('Vòng quay mùa giải'),cost,'ZN',{action:'spin',season:season.id,quantity:selection},
-        selection===1 ? t('Quay · 1 ZN') : format('Quay ×{count} · tối đa {price}',{count:quantity,price:money(cost,'ZN')})));
+        selection===1 ? t('Quay · 1 ZN') : format('Quay ×{count} · tối đa {price}',{count:quantity,price:money(cost,'ZN')}),
+        selection===1 ? 'shop-btn-spin-one' : 'shop-btn-spin-five'));
     }
   };
   const showInventory = (state:Snapshot) => {
-    const sizes=node('div');sizes.className='shop-tabs';sizes.setAttribute('aria-label',t('Kích thước skin'));
+    const toolbar = node('div');
+    toolbar.className = 'shop-inventory-bar';
+    const sizes=node('div');sizes.className='shop-size-switch';sizes.setAttribute('aria-label',t('Kích thước skin'));
     for(const size of [2,3] as const){
-      const trigger=button(`Skin ${size}×${size}`,()=>{inventorySize=size;closeConfirm();render();});
+      const trigger=button(`Skin ${size}×${size}`,()=>{inventorySize=size;closeConfirm();render();},false,'shop-btn shop-btn-size');
       trigger.setAttribute('aria-pressed',String(inventorySize===size));sizes.append(trigger);
     }
-    content.append(sizes);
+    toolbar.append(sizes);
+    const equipped = inventorySize===3&&state.inventory.some(item=>item.kind === 'skin' && item.equipped);
+    if (equipped||champions.isEquipped(inventorySize)) {
+      toolbar.append(button(t('Dùng màu Rubik mặc định'),() => {
+        if(!canPreview()){status.textContent=t('Chờ lượt giải kết thúc để đổi skin.');return;}
+        if(inventorySize===3)void load({action:'equip_skin',id:null,requestId:newId()});
+        else void champions.clear(inventorySize);
+      },busy || champions.busy || Boolean(pending),'shop-btn shop-btn-default'));
+    }
+    content.append(toolbar);
     if(champions.error)content.append(node('p',champions.error));
     const grid = node('div');
-    grid.className = 'shop-grid';
-    const equipped = inventorySize===3&&state.inventory.some(item=>item.kind === 'skin' && item.equipped);
-    if (equipped||champions.isEquipped(inventorySize)) content.append(button(t('Dùng màu Rubik mặc định'),() => {
-      if(!canPreview()){status.textContent=t('Chờ lượt giải kết thúc để đổi skin.');return;}
-      if(inventorySize===3)void load({action:'equip_skin',id:null,requestId:newId()});
-      else void champions.clear(inventorySize);
-    },busy || champions.busy || Boolean(pending)));
-    const championCard=champions.card(inventorySize,()=>void showPreview({id:'champion',name:`Champion ${inventorySize}×${inventorySize}`,tier:'gold',appearance:{}},inventorySize));
+    grid.className = 'shop-grid shop-grid--inventory';
+    const championCard=champions.card(inventorySize,()=>void showPreview({id:'champion',name:`Champion ${inventorySize}×${inventorySize}`,tier:'gold',appearance:{}},inventorySize),busy||Boolean(pending));
     if(championCard)grid.append(championCard);
     for (const item of state.inventory) {
       if(inventorySize===2)continue;
       if (item.skin) {
         if(item.id==='s1_red_crimson_core'){
           const personal={...item.skin,name:item.customName??(language==='en'?'Divine Flame Prometheus':'Lửa thiêng Prometheus')};
-          const card=skinCard(personal,card=>{
-            const image=node('img');image.src='/assets/skins/s1_red_prometheus_flame/preview-current.png';image.alt='Lửa thiêng Prometheus';image.width=image.height=240;image.className='prometheus-inventory-image';card.prepend(image);
-            if(item.nameRequired)card.append(node('p',t('Đang chờ đặt tên để nhận skin.')));
-            else if(item.equipped&&!champions.isEquipped(3))card.append(node('p',t('Đang trang bị')));
-            else card.append(equipSkinButton(item.id));
-            card.append(prometheusNameForm(item));
+          const card=skinCard(personal,(actions,cardEl)=>{
+            const image=node('img');image.src='/assets/skins/s1_red_prometheus_flame/preview-current.png';image.alt='Lửa thiêng Prometheus';image.width=image.height=240;image.className='prometheus-inventory-image';
+            cardEl.querySelector('.shop-cube-visual')?.remove();
+            cardEl.insertBefore(image, actions);
+            if(item.nameRequired){const p=node('p',t('Đang chờ đặt tên để nhận skin.'));p.className='shop-pending-badge';actions.append(p);}
+            else if(item.equipped&&!champions.isEquipped(3)){const p=node('p',t('Đang trang bị'));p.className='shop-owned-badge';actions.append(p);}
+            else actions.append(equipSkinButton(item.id));
+            cardEl.append(prometheusNameForm(item));
           },true);grid.append(card);continue;
         }
-        grid.append(skinCard(item.skin,card=>{
-          if (item.equipped&&!champions.isEquipped(3)) card.append(node('p',t('Đang trang bị')));
-          else card.append(equipSkinButton(item.id));
+        grid.append(skinCard(item.skin,actions=>{
+          if (item.equipped&&!champions.isEquipped(3)) {
+            const p = node('p',t('Đang trang bị'));
+            p.className = 'shop-owned-badge';
+            actions.append(p);
+          } else actions.append(equipSkinButton(item.id));
         }));
       } else {
         const card = node('article');
-        card.className = 'shop-card';
+        card.className = 'shop-card shop-utility-card';
+        card.dataset.tier = item.id.includes('gold') ? 'gold' : item.id.includes('purple') ? 'purple' : 'blue';
         const utility = utilities[item.id];
-        card.append(node('h3',utility ? t(utility) : t('Âm thanh mùa giải')));
-        if (item.expiresAt) card.append(node('p',format('Hết hạn {date}',{date:dateTime(item.expiresAt)})));
+        const iconWrap = node('div');
+        iconWrap.className = 'shop-utility-art';
+        iconWrap.append(utilitySvg(item.id));
+        card.append(iconWrap, node('h3',utility ? t(utility) : t('Âm thanh mùa giải')));
+        if (item.expiresAt) {
+          const exp = node('p',format('Hết hạn {date}',{date:dateTime(item.expiresAt)}));
+          exp.className = 'shop-utility-expiry';
+          card.append(exp);
+        }
         const slot = effectSlot(item.id);
-        if (slot) card.append(button(t(item.equipped ? 'Gỡ trang bị' : 'Trang bị'), () =>
-          void load({action:'equip_utility',id:item.equipped ? null : item.id,slot,requestId:newId()}),busy || Boolean(pending)));
+        if (slot) {
+          const actions = node('div');
+          actions.className = 'shop-card-actions';
+          actions.append(button(t(item.equipped ? 'Gỡ trang bị' : 'Trang bị'), () =>
+            void load({action:'equip_utility',id:item.equipped ? null : item.id,slot,requestId:newId()}),
+            busy || Boolean(pending),
+            item.equipped ? 'shop-btn shop-btn-ghost' : 'shop-btn shop-btn-equip'));
+          card.append(actions);
+        }
         grid.append(card);
       }
     }
@@ -418,23 +586,65 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
     }
     content.append(node('h3',t('Kết quả')),list);
   };
+  function tabBadge(tab:Tab, state?:Snapshot):'green'|'red'|'' {
+    if (!state) return '';
+    if (tab === 'skins') {
+      const owned = new Set(state.inventory.filter(item=>item.kind==='skin').map(item=>item.id));
+      return state.offers.some(offer=>offer.skin && !offer.purchased && !owned.has(offer.skin.id) && canSpend(offer.price, offer.currency)) ? 'green' : '';
+    }
+    if (tab === 'crates') {
+      return (['core','maglev','quantum'] as const).some(id=>{
+        const rule = state.catalog.crates?.[id];
+        return rule && state.crates?.[id]?.enabled && canSpend(rule.single, rule.currency);
+      }) ? 'green' : '';
+    }
+    if (tab === 'utilities') {
+      return Object.entries(state.catalog.utilities ?? {}).some(([id, rule])=>{
+        const owned = state.inventory.find(item=>item.kind==='utility' && item.id===id);
+        if (owned && !rule.days) return false;
+        return (rule.CB !== undefined && state.cb >= rule.CB) || (rule.ZN !== undefined && state.zn >= rule.ZN);
+      }) ? 'green' : '';
+    }
+    if (tab === 'season') {
+      return state.season && state.zn > 0 && !state.season.milestones.includes(30) ? 'red' : '';
+    }
+    if (tab === 'inventory') {
+      return state.inventory.some(item=>item.id==='s1_red_crimson_core' && item.nameRequired) ? 'red' : '';
+    }
+    return '';
+  }
+  function renderWallet(state?:Snapshot) {
+    if (!state) {
+      wallet.textContent = t('Đăng nhập để tích lũy Cubit & Zenith');
+      return;
+    }
+    const cbBadge = node('span');
+    cbBadge.className = 'shop-currency-badge shop-currency-badge--cb';
+    cbBadge.append(cbCoinSvg(20), node('strong', integer.format(state.cb)), node('span', 'CB'));
+    const znBadge = node('span');
+    znBadge.className = 'shop-currency-badge shop-currency-badge--zn';
+    znBadge.append(znGemSvg(20), node('strong', integer.format(state.zn)), node('span', 'ZN'));
+    wallet.replaceChildren(cbBadge, znBadge);
+  }
   function render() {
-    wallet.textContent = snapshot
-      ? `${money(snapshot.cb,'CB')} · ${money(snapshot.zn,'ZN')}`
-      : t('Đăng nhập để tích lũy Cubit & Zenith');
+    clearCountdown();
+    renderWallet(snapshot);
     shopOpen.classList.toggle('shop-season-ready',Boolean(snapshot?.season && snapshot.zn > 0 && !snapshot.season.milestones.includes(30)));
     if (!dialog.open) return;
     tabBar.replaceChildren();
     for (const tab of Object.keys(tabs) as Tab[]) {
-      const trigger = button(t(tabs[tab]),()=>switchTab(tab),busy&&Boolean(pending));
+      const trigger = button(t(tabs[tab]),()=>switchTab(tab),busy&&Boolean(pending),'shop-nav-tab');
+      trigger.dataset.tab = tab;
+      const badge = tabBadge(tab, snapshot);
+      if (badge) trigger.dataset.badge = badge;
       trigger.setAttribute('aria-pressed',String(active===tab));
       tabBar.append(trigger);
     }
     status.textContent = busy ? t(pending?.action==='equip_skin'?'Đang lưu trang bị…':'Đang kết nối cửa hàng…') : error;
     content.replaceChildren();
-    if (pending && !busy) content.append(button(t('Thử lại giao dịch'),()=>void load(pending)));
+    if (pending && !busy) content.append(button(t('Thử lại giao dịch'),()=>void load(pending),false,'shop-btn shop-btn-cb'));
     if (!snapshot) {
-      if (!busy && account) content.append(button(t('Tải lại cửa hàng'),()=>void load()));
+      if (!busy && account) content.append(button(t('Tải lại cửa hàng'),()=>void load(),false,'shop-btn shop-btn-preview'));
       return;
     }
     showPrizes(snapshot.result);
@@ -489,6 +699,10 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
         throw new ShopRequestError(body.error ?? 'Chưa kết nối được cửa hàng.',response.status >= 500 || response.status === 429);
       }
       const state:Snapshot = await response.json();
+      if (!state || !state.catalog || !Array.isArray(state.offers) ||
+        !Array.isArray(state.inventory) || !Array.isArray(state.result)) {
+        throw new Error('Invalid shop snapshot');
+      }
       if (abort.signal.aborted) return;
       if(action?.action==='equip_skin'&&champions.isEquipped(3))await champions.clear(3);
       const firstPrometheusName=action?.action==='name_prometheus'&&snapshot?.inventory.some(item=>item.id==='s1_red_crimson_core'&&item.nameRequired);
@@ -514,7 +728,7 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
     return button(t(saving?'Đang lưu trang bị…':'Trang bị'),()=>{
       if(!canPreview()){status.textContent=t('Chờ lượt giải kết thúc để đổi skin.');return;}
       void load({action:'equip_skin',id,requestId:newId()});
-    },busy||champions.busy||Boolean(pending));
+    },busy||champions.busy||Boolean(pending),'shop-btn shop-btn-equip');
   }
   const open = (tab:Tab) => {
     if (document.querySelector('dialog[open]')) return;
@@ -527,7 +741,7 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
   if(new URLSearchParams(location.search).get('panel')==='shop')open('skins');
   shopClose.onclick = () => dialog.close();
   previewClose.onclick = closePreview;
-  dialog.onclose = () => {closePreview();closeConfirm();};
+  dialog.onclose = () => {clearCountdown();closePreview();closeConfirm();};
   const profileUpdated = () => {if (!pending) void load();};
   window.addEventListener('rubik-profile-updated',profileUpdated);
   render();
@@ -535,6 +749,7 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
   const requestedSize=new URLSearchParams(location.search).get('inventory');
   if(requestedSize==='2'||requestedSize==='3'){inventorySize=Number(requestedSize) as ChampionSize;open('inventory');}
   return {dispose:()=>{
+    clearCountdown();
     abort.abort();
     champions.dispose();
     window.removeEventListener('rubik-profile-updated',profileUpdated);

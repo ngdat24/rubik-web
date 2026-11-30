@@ -5,6 +5,7 @@ import type {ChampionSize} from './champion-design.js';
 import {newId} from './id.js';
 import {t} from './i18n.js';
 import {championPreferenceKey} from './champion-equipped.js';
+import {isometricCubeSvg} from './shop-icons.js';
 
 export function championInventory(account:CloudAccount|undefined,changed:()=>void,
   equip:(size:ChampionSize,award?:ChampionAward)=>Promise<void>,canChange:()=>boolean,transactionDone:()=>void) {
@@ -35,16 +36,16 @@ export function championInventory(account:CloudAccount|undefined,changed:()=>voi
       }catch(failure){error=failure instanceof Error?t(failure.message):t('Không tải được quyền nhận Champion.');}
       if(!disposed)changed();
     },
-    card(size:ChampionSize,preview:()=>void):HTMLElement|undefined {
+    card(size:ChampionSize,preview:()=>void,shopBusy:boolean):HTMLElement|undefined {
       const award=awards.find(row=>row.size===size);
       if(!award)return;
       const card=document.createElement('article');card.className='shop-card champion-card';card.dataset.tier='gold';card.dataset.champion=String(size);
-      const rarity=document.createElement('p');rarity.textContent=t('Huyền thoại');
+      const rarity=document.createElement('p');rarity.className='shop-card-tier';rarity.textContent=t('Huyền thoại');
       const heading=document.createElement('h3');heading.textContent=`Champion ${size}×${size}`;
       const name=document.createElement('p');name.className='champion-skin-name';name.textContent=award.name??t('Chưa đặt tên');
-      const colors=document.createElement('div');colors.className='shop-swatches';colors.setAttribute('aria-hidden','true');
-      for(const color of ['#ffffff','#ff1744','#00db70','#ffd700','#ff7900','#0096ff']){const swatch=document.createElement('span');swatch.style.backgroundColor=color;colors.append(swatch);}
-      const action=(label:string,click:()=>void)=>{const button=document.createElement('button');button.type='button';button.textContent=t(label);button.disabled=busy;button.onclick=click;return button;};
+      const colors=isometricCubeSvg(['#ffffff','#ff1744','#00db70','#ffd700','#ff7900','#0096ff'],size);
+      const controlsDisabled = busy || shopBusy;
+      const action=(label:string,click:()=>void,className?:string)=>{const button=document.createElement('button');button.type='button';button.textContent=t(label);button.disabled=controlsDisabled;button.onclick=click;if(className)button.className=className;return button;};
       const equipButton=action(selected.has(size)?'Đang trang bị':'Trang bị',()=>{
         if(!canChange()){error=t('Chờ lượt giải kết thúc để đổi skin.');changed();return;}
         busy=true;changed();void (async()=>{
@@ -53,16 +54,16 @@ export function championInventory(account:CloudAccount|undefined,changed:()=>voi
           }
           if(!disposed)await apply(size,true);
         })().catch(failure=>{error=failure instanceof Error?t(failure.message):String(failure);}).finally(()=>{busy=false;if(!disposed)changed();});
-      });
-      equipButton.disabled=busy||selected.has(size);
+      },selected.has(size)?'shop-btn shop-btn-equipped':'shop-btn shop-btn-equip');
+      equipButton.disabled=controlsDisabled||selected.has(size);
       const form=document.createElement('form');form.className='champion-name-form';
       const label=document.createElement('label');label.textContent=t('Tên skin');
       const input=document.createElement('input');input.type='text';input.maxLength=32;input.required=Boolean(award.variant);input.value=pending.get(size)?.name??award.name??'';input.placeholder=`Champion ${size}×${size}`;input.disabled=busy||pending.has(size);label.append(input);
-      const save=document.createElement('button');save.type='submit';save.textContent=t(pending.has(size)?'Thử lại giao dịch':award.variant?'Đổi tên · 500 CB':'Đặt tên & nhận');save.disabled=busy;
+      const save=document.createElement('button');save.type='submit';save.className='shop-btn shop-btn-cb';save.textContent=t(pending.has(size)?'Thử lại giao dịch':award.variant?'Đổi tên · 500 CB':'Đặt tên & nhận');save.disabled=controlsDisabled;
       const note=document.createElement('p');note.textContent=t(award.variant?'Đổi tên tốn 500 CB/lần.':'Tên trống dùng tên mặc định. Sau khi nhận, đổi tên tốn 500 CB.');
       const confirmation=document.createElement('div');confirmation.className='shop-confirmation';confirmation.hidden=true;
       const submit=async()=>{
-        if(!account||busy)return;
+        if(!account||busy||shopBusy)return;
         if(!canChange()){error=t('Chờ lượt giải kết thúc để đổi skin.');changed();return;}
         const choice=award.variant?(pending.get(size)??{action:'rename' as const,size,name:input.value.trim(),requestId:newId()}):{size,variant:'borderless' as const,name:input.value.trim()||`Champion ${size}×${size}`};
         if('requestId' in choice)pending.set(size,choice);
@@ -80,14 +81,17 @@ export function championInventory(account:CloudAccount|undefined,changed:()=>voi
       };
       form.onsubmit=event=>{
         event.preventDefault();
+        if (busy || shopBusy) return;
         if(pending.has(size)){void submit();return;}
         if(award.variant&&!input.value.trim())return;
         confirmation.hidden=false;
         const copy=document.createElement('p');copy.textContent=award.variant?t('Xác nhận đổi tên Champion với giá 500 CB?'):t('Xác nhận tên Champion này?');
-        confirmation.replaceChildren(copy,action('Xác nhận',()=>void submit()),action('Hủy',()=>{confirmation.hidden=true;}));
+        confirmation.replaceChildren(copy,action('Xác nhận',()=>void submit(),'shop-btn shop-btn-equip'),action('Hủy',()=>{confirmation.hidden=true;},'shop-btn shop-btn-ghost'));
       };
       form.append(label,save,note,confirmation);
-      card.append(rarity,heading,name,colors,action('Thử trên khối 3D',preview),equipButton,form);
+      const actions=document.createElement('div');actions.className='shop-card-actions';
+      actions.append(action('Thử trên khối 3D',preview,'shop-btn shop-btn-preview'),equipButton);
+      card.append(rarity,heading,name,colors,actions,form);
       return card;
     },
     get error(){return error;},
