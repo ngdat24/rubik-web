@@ -306,6 +306,7 @@
 /* === NÚT BẤM NỔI 3D CYBER-ARCADE === */
 .shop-btn,
 #shop-dialog .shop-confirmation button,
+#shop-preview .shop-preview-bar button,
 #shop-preview-close {
   display: inline-flex;
   align-items: center;
@@ -364,13 +365,20 @@
   filter: none !important;
 }
 
-/* Nút phụ (Thử trên khối 3D): Xanh đen nổi + viền sáng cyan */
+/* Nút phụ (Thử trên khối 3D & nút trong thanh xem thử): Xanh đen nổi + viền sáng cyan */
 .shop-btn-preview,
+#shop-preview .shop-preview-bar button,
 #shop-preview-close {
   background: linear-gradient(180deg, #1e293b 0%, #131c2e 100%);
   border: 1.5px solid #38bdf8;
   border-bottom: 4px solid #090d16;
   color: #e0f2fe;
+}
+#shop-preview .shop-preview-bar button[aria-pressed="true"] {
+  background: linear-gradient(180deg, #06b6d4 0%, #0284c7 100%);
+  border-color: #67e8f9;
+  border-bottom-color: #083344;
+  color: #ffffff;
 }
 .shop-btn-ghost {
   background: linear-gradient(180deg, #334155 0%, #1e293b 100%);
@@ -1043,12 +1051,12 @@
   align-items: center;
   justify-content: center;
   min-height: 48px;
-  padding: 8px 10px;
-  border: 1.5px solid rgba(56, 189, 248, 0.14);
+  padding: 8px 14px;
+  border: 1.5px solid rgba(56, 189, 248, 0.16);
   border-bottom: 3px solid #020617;
-  border-radius: 8px;
-  transform: skewX(-6deg);
-  background: rgba(7, 10, 19, 0.65);
+  border-radius: 6px;
+  clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+  background: rgba(7, 10, 19, 0.72);
   color: #94a3b8;
   font-size: 12.5px;
   font-weight: 900;
@@ -1205,5 +1213,18 @@
   .shop-deals-bar,
   .shop-inventory-bar {
     padding: 9px 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #shop-dialog .shop-card,
+  #shop-dialog .shop-btn,
+  #shop-dialog .shop-back-btn,
+  #shop-dialog .shop-nav-tab,
+  #shop-dialog .shop-pity-fill {
+    transition: none;
+  }
+  #shop-dialog .shop-card:hover {
+    transform: none;
   }
 }
