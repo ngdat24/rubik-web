@@ -44,6 +44,13 @@ export function championInventory(account:CloudAccount|undefined,changed:()=>voi
       const heading=document.createElement('h3');heading.textContent=`Champion ${size}×${size}`;
       const name=document.createElement('p');name.className='champion-skin-name';name.textContent=award.name??t('Chưa đặt tên');
       const colors=isometricCubeSvg(['#ffffff','#ff1744','#00db70','#ffd700','#ff7900','#0096ff'],size);
+      const thumbnail=document.createElement('img');
+      thumbnail.alt='';
+      thumbnail.decoding='async';
+      thumbnail.hidden=true;
+      thumbnail.onload=()=>{thumbnail.hidden=false;colors.hidden=true;};
+      thumbnail.onerror=()=>{thumbnail.remove();};
+      thumbnail.src=`/assets/skins/champion_${size}/preview.png`;
       const controlsDisabled = busy || shopBusy;
       const action=(label:string,click:()=>void,className?:string)=>{const button=document.createElement('button');button.type='button';button.textContent=t(label);button.disabled=controlsDisabled;button.onclick=click;if(className)button.className=className;return button;};
       const equipButton=action(selected.has(size)?'Đang trang bị':'Trang bị',()=>{
@@ -91,7 +98,7 @@ export function championInventory(account:CloudAccount|undefined,changed:()=>voi
       form.append(label,save,note,confirmation);
       const actions=document.createElement('div');actions.className='shop-card-actions';
       actions.append(action('Thử trên khối 3D',preview,'shop-btn shop-btn-preview'),equipButton);
-      card.append(rarity,heading,name,colors,actions,form);
+      card.append(rarity,heading,name,thumbnail,colors,actions,form);
       return card;
     },
     get error(){return error;},

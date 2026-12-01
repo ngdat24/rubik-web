@@ -275,6 +275,7 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
     if (/^[a-z0-9_-]+$/i.test(skin.id) && !missingPreviews.has(skin.id)) {
       const thumbnail = node('img');
       thumbnail.alt = '';
+      thumbnail.decoding = 'async';
       thumbnail.hidden = true;
       thumbnail.onload = () => {
         thumbnail.hidden = false;
