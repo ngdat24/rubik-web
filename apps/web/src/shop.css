@@ -33,7 +33,7 @@
   }
 }
 
-/* === ARCADE GAME UI MODAL (#shop-dialog) === */
+/* === CYBER-ARCADE AURORA DARK MODAL (#shop-dialog) === */
 #shop-dialog {
   box-sizing: border-box;
   width: min(1140px, calc(100vw - 20px));
@@ -42,24 +42,27 @@
   max-height: calc(100dvh - 20px);
   padding: 0;
   overflow: hidden;
-  color: #ffffff;
-  border: 3px solid #091326;
+  color: #f8fafc;
+  border: 2px solid #020617;
   border-radius: 18px;
-  box-shadow: 0 14px 0 #091326, 0 24px 56px rgba(0, 0, 0, 0.72);
-  background-color: #102a6b;
+  box-shadow:
+    inset 0 0 0 1px rgba(56, 189, 248, 0.22),
+    0 12px 0 #020617,
+    0 24px 60px rgba(0, 0, 0, 0.8);
+  background-color: #070a13;
   background-image:
-    radial-gradient(circle at 50% 18%, rgba(56, 189, 248, 0.28), transparent 58%),
+    radial-gradient(circle at 10% 8%, rgba(6, 182, 212, 0.16), transparent 50%),
+    radial-gradient(circle at 90% 92%, rgba(139, 92, 246, 0.18), transparent 54%),
     repeating-linear-gradient(
       45deg,
-      rgba(255, 255, 255, 0.045) 0 18px,
+      rgba(148, 163, 184, 0.03) 0 18px,
       transparent 18px 36px
     ),
     repeating-linear-gradient(
       -45deg,
-      rgba(9, 19, 38, 0.16) 0 18px,
+      rgba(2, 6, 23, 0.28) 0 18px,
       transparent 18px 36px
-    ),
-    linear-gradient(180deg, #1b45a8 0%, #102a6b 55%, #0a1b47 100%);
+    );
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 #shop-dialog[open] {
@@ -67,13 +70,13 @@
   flex-direction: column;
 }
 #shop-dialog::backdrop {
-  background: rgba(5, 11, 26, 0.8);
+  background: rgba(2, 6, 23, 0.84);
 }
 #shop-dialog * {
   box-sizing: border-box;
 }
 
-/* === TOP BAR === */
+/* === TOP BAR (GLASS AURORA) === */
 #shop-dialog .shop-heading {
   flex-shrink: 0;
   display: flex;
@@ -82,9 +85,11 @@
   gap: 12px;
   min-height: 64px;
   padding: 0 16px 0 0;
-  background: linear-gradient(180deg, #153482 0%, #0d2259 100%);
-  border-bottom: 3px solid #091326;
-  box-shadow: 0 4px 0 rgba(9, 19, 38, 0.45);
+  background: rgba(15, 23, 42, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(56, 189, 248, 0.2);
+  box-shadow: 0 4px 0 rgba(2, 6, 23, 0.65);
   z-index: 4;
 }
 .shop-heading-left {
@@ -100,42 +105,43 @@
   height: 64px;
   padding: 0 28px 0 16px;
   border: 0;
-  border-right: 3px solid #091326;
+  border-right: 2px solid #020617;
   border-radius: 0;
   clip-path: polygon(0 0, 100% 0, 86% 100%, 0 100%);
-  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+  background: linear-gradient(180deg, #06b6d4 0%, #0284c7 100%);
   color: #ffffff;
   font-size: 14px;
   font-weight: 900;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  text-shadow: 0 2px 0 #091326;
+  text-shadow: 0 2px 0 #020617;
   cursor: pointer;
   transition: filter 0.12s ease, transform 0.08s ease;
 }
 .shop-back-btn:hover {
-  filter: brightness(1.1);
+  filter: brightness(1.12);
 }
 .shop-back-btn:active {
   transform: translateY(2px);
 }
 .shop-back-btn svg {
   flex-shrink: 0;
-  filter: drop-shadow(0 2px 0 #091326);
+  filter: drop-shadow(0 2px 0 #020617);
 }
 #shop-title {
   margin: 0;
   font-size: clamp(20px, 2.5vw, 26px);
   font-weight: 900;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: #ffffff;
+  color: #f8fafc;
   text-shadow:
-    0 3px 0 #091326,
-    -1.5px -1.5px 0 #091326,
-    1.5px -1.5px 0 #091326,
-    -1.5px 1.5px 0 #091326,
-    1.5px 1.5px 0 #091326;
+    0 3px 0 #020617,
+    0 0 16px rgba(6, 182, 212, 0.4),
+    -1.5px -1.5px 0 #020617,
+    1.5px -1.5px 0 #020617,
+    -1.5px 1.5px 0 #020617,
+    1.5px 1.5px 0 #020617;
   white-space: nowrap;
 }
 
@@ -148,7 +154,7 @@
   flex-wrap: wrap;
   font-size: 13px;
   font-weight: 800;
-  color: #e2e8f0;
+  color: #cbd5e1;
   font-variant-numeric: tabular-nums;
 }
 .shop-currency-badge {
@@ -156,10 +162,12 @@
   align-items: center;
   gap: 7px;
   padding: 5px 14px 5px 8px;
-  background: #081536;
-  border: 2px solid #091326;
+  background: rgba(7, 10, 19, 0.92);
+  border: 2px solid #020617;
   border-radius: 8px;
-  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.1), 0 3px 0 #091326;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 3px 0 #020617;
   transform: skewX(-6deg);
 }
 .shop-currency-badge > * {
@@ -178,16 +186,24 @@
   color: #94a3b8;
 }
 .shop-currency-badge--cb {
-  border-color: #f59e0b;
+  border-color: rgba(245, 158, 11, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(253, 224, 71, 0.14),
+    0 3px 0 #020617,
+    0 0 12px rgba(245, 158, 11, 0.16);
 }
 .shop-currency-badge--cb span {
   color: #fde047;
 }
 .shop-currency-badge--zn {
-  border-color: #10b981;
+  border-color: rgba(139, 92, 246, 0.78);
+  box-shadow:
+    inset 0 1px 0 rgba(103, 232, 249, 0.16),
+    0 3px 0 #020617,
+    0 0 12px rgba(6, 182, 212, 0.22);
 }
 .shop-currency-badge--zn span {
-  color: #6ee7b7;
+  color: #67e8f9;
 }
 
 /* === BODY SCROLL AREA === */
@@ -203,12 +219,12 @@
   width: 8px;
 }
 .shop-body::-webkit-scrollbar-track {
-  background: rgba(9, 19, 38, 0.4);
+  background: rgba(2, 6, 23, 0.55);
 }
 .shop-body::-webkit-scrollbar-thumb {
-  background: #2563eb;
+  background: rgba(56, 189, 248, 0.45);
   border-radius: 8px;
-  border: 2px solid #091326;
+  border: 2px solid #020617;
 }
 
 /* === TOAST THÔNG BÁO GIAO DỊCH === */
@@ -220,15 +236,15 @@
   max-width: 100%;
   margin: 0 auto 12px;
   padding: 8px 18px;
-  border: 2px solid #091326;
+  border: 1.5px solid rgba(56, 189, 248, 0.45);
   border-radius: 10px;
-  background: linear-gradient(180deg, #0ea5e9 0%, #0369a1 100%);
-  box-shadow: 0 4px 0 #091326, 0 8px 18px rgba(0, 0, 0, 0.45);
-  color: #ffffff;
+  background: rgba(15, 23, 42, 0.94);
+  box-shadow: 0 4px 0 #020617, 0 8px 20px rgba(0, 0, 0, 0.55);
+  color: #67e8f9;
   font-size: 13px;
   font-weight: 800;
   text-align: center;
-  text-shadow: 0 1.5px 0 #091326;
+  text-shadow: 0 1.5px 0 #020617;
 }
 .shop-status:empty {
   display: none;
@@ -238,17 +254,19 @@
 .shop-confirmation {
   margin: 0 0 14px;
   padding: 14px 16px;
-  border: 2px solid #091326;
+  border: 2px solid #020617;
   border-radius: 12px;
-  background: linear-gradient(180deg, #1e3a8a 0%, #172554 100%);
-  box-shadow: 0 5px 0 #091326;
+  background: linear-gradient(180deg, #131f38 0%, #0b1224 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(56, 189, 248, 0.28),
+    0 5px 0 #020617;
 }
 .shop-confirmation p {
   margin: 0 0 10px;
   font-size: 14px;
   font-weight: 700;
   color: #f8fafc;
-  text-shadow: 0 1.5px 0 #091326;
+  text-shadow: 0 1.5px 0 #020617;
 }
 .shop-confirm-actions {
   display: flex;
@@ -258,11 +276,13 @@
 .shop-prizes {
   margin: 8px 0 16px;
   padding: 12px 16px 12px 34px;
-  border: 2px solid #091326;
+  border: 2px solid #020617;
   border-radius: 12px;
-  background: linear-gradient(180deg, #164e63 0%, #0f172a 100%);
-  box-shadow: 0 5px 0 #091326;
-  color: #fef08a;
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.95) 0%, rgba(7, 10, 19, 0.95) 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(6, 182, 212, 0.3),
+    0 5px 0 #020617;
+  color: #fde047;
   font-weight: 700;
   font-size: 13px;
 }
@@ -274,8 +294,8 @@
   font-size: 16px;
   font-weight: 900;
   text-transform: uppercase;
-  color: #fde047;
-  text-shadow: 0 2px 0 #091326;
+  color: #67e8f9;
+  text-shadow: 0 2px 0 #020617;
 }
 .shop-content > p {
   font-size: 13px;
@@ -283,7 +303,7 @@
   font-weight: 600;
 }
 
-/* === NÚT BẤM NỔI 3D ARCADE === */
+/* === NÚT BẤM NỔI 3D CYBER-ARCADE === */
 .shop-btn,
 #shop-dialog .shop-confirmation button,
 #shop-preview-close {
@@ -292,17 +312,17 @@
   justify-content: center;
   gap: 6px;
   padding: 8px 13px;
-  border: 2px solid #091326;
+  border: 2px solid #020617;
   border-bottom-width: 4px;
   border-radius: 9px;
-  background: linear-gradient(180deg, #3b82f6 0%, #1d4ed8 100%);
-  border-bottom-color: #0f2557;
+  background: linear-gradient(180deg, #10b981 0%, #059669 100%);
+  border-bottom-color: #064e3b;
   color: #ffffff;
   font-size: 13px;
   font-weight: 900;
   line-height: 1.2;
   letter-spacing: 0.02em;
-  text-shadow: 0 2px 0 #000000;
+  text-shadow: 0 2px 0 #020617;
   cursor: pointer;
   transition: transform 0.07s ease, filter 0.12s ease, border-bottom-width 0.07s ease;
   font-variant-numeric: tabular-nums;
@@ -317,42 +337,50 @@
   border-bottom-width: 2px;
 }
 .shop-btn:disabled {
-  opacity: 0.52;
-  filter: grayscale(0.45);
+  opacity: 0.48;
+  filter: grayscale(0.5);
   cursor: not-allowed;
 }
-.shop-btn-cb {
-  background: linear-gradient(180deg, #fbbf24 0%, #d97706 100%);
-  border-bottom-color: #78350f;
-  color: #ffffff;
-}
-.shop-btn-zn {
-  background: linear-gradient(180deg, #22c55e 0%, #15803d 100%);
-  border-bottom-color: #052e16;
-  color: #ffffff;
-}
+
+/* Miễn phí / Trang bị / Mua bằng CB: Xanh ngọc lục bảo */
+.shop-btn-cb,
 .shop-btn-equip {
-  background: linear-gradient(180deg, #4ade80 0%, #16a34a 100%);
-  border-bottom-color: #14532d;
+  background: linear-gradient(180deg, #10b981 0%, #059669 100%);
+  border-bottom-color: #064e3b;
   color: #ffffff;
 }
+
+/* Mua bằng ZN / Quay mùa giải: Tím Indigo */
+.shop-btn-zn {
+  background: linear-gradient(180deg, #8b5cf6 0%, #6366f1 100%);
+  border-bottom-color: #312e81;
+  color: #ffffff;
+}
+
 .shop-btn-equipped {
-  background: linear-gradient(180deg, #0ea5e9 0%, #0369a1 100%);
-  border-bottom-color: #0c4a6e;
+  background: linear-gradient(180deg, #06b6d4 0%, #0284c7 100%);
+  border-bottom-color: #083344;
   opacity: 0.92 !important;
   filter: none !important;
 }
-.shop-btn-preview {
-  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
-  border-bottom-color: #075985;
+
+/* Nút phụ (Thử trên khối 3D): Xanh đen nổi + viền sáng cyan */
+.shop-btn-preview,
+#shop-preview-close {
+  background: linear-gradient(180deg, #1e293b 0%, #131c2e 100%);
+  border: 1.5px solid #38bdf8;
+  border-bottom: 4px solid #090d16;
+  color: #e0f2fe;
 }
 .shop-btn-ghost {
-  background: linear-gradient(180deg, #475569 0%, #334155 100%);
-  border-bottom-color: #0f172a;
+  background: linear-gradient(180deg, #334155 0%, #1e293b 100%);
+  border-bottom-color: #020617;
+  color: #e2e8f0;
 }
 .shop-btn-default {
-  background: linear-gradient(180deg, #f97316 0%, #c2410c 100%);
-  border-bottom-color: #7c2d12;
+  background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
+  border-bottom-color: #78350f;
+  color: #ffffff;
 }
 .shop-btn-reroll {
   padding: 7px 14px;
@@ -367,10 +395,12 @@
   gap: 10px 14px;
   margin-bottom: 14px;
   padding: 10px 14px;
-  border: 2px solid #091326;
+  border: 2px solid #020617;
   border-radius: 12px;
-  background: linear-gradient(180deg, #1d4ed8 0%, #1e3a8a 100%);
-  box-shadow: 0 4px 0 #091326;
+  background: rgba(15, 23, 42, 0.86);
+  box-shadow:
+    inset 0 0 0 1px rgba(56, 189, 248, 0.2),
+    0 4px 0 #020617;
 }
 .shop-deals-meta {
   display: flex;
@@ -381,36 +411,37 @@
 .shop-section-pill {
   display: inline-block;
   padding: 4px 14px;
-  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
-  border: 2px solid #091326;
+  background: linear-gradient(180deg, #06b6d4 0%, #0284c7 100%);
+  border: 2px solid #020617;
   border-radius: 6px;
-  box-shadow: 0 3px 0 #091326;
+  box-shadow: 0 3px 0 #020617;
   transform: skewX(-6deg);
   font-size: 13px;
   font-weight: 900;
   letter-spacing: 0.05em;
   color: #ffffff;
-  text-shadow: 0 2px 0 #091326;
+  text-shadow: 0 2px 0 #020617;
 }
 .shop-countdown-pill {
   display: inline-flex;
   align-items: center;
   padding: 4px 11px;
-  background: #091326;
-  border: 2px solid #38bdf8;
+  background: #070a13;
+  border: 1.5px solid rgba(56, 189, 248, 0.55);
   border-radius: 6px;
   transform: skewX(-6deg);
-  color: #fde047;
+  color: #67e8f9;
   font-size: 13px;
   font-weight: 900;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.04em;
+  box-shadow: 0 2px 0 #020617;
 }
 .shop-deals-note {
   margin: 0;
   font-size: 12px;
   font-weight: 700;
-  color: #dbeafe;
+  color: #94a3b8;
 }
 .shop-reroll-wrap {
   display: flex;
@@ -419,10 +450,11 @@
 }
 .shop-reroll-count {
   padding: 4px 9px;
-  background: #091326;
-  border: 2px solid #fbbf24;
+  background: #070a13;
+  border: 1.5px solid rgba(16, 185, 129, 0.6);
   border-radius: 6px;
-  color: #fde047;
+  transform: skewX(-6deg);
+  color: #6ee7b7;
   font-size: 12px;
   font-weight: 900;
   font-variant-numeric: tabular-nums;
@@ -449,10 +481,11 @@
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
 }
 
-/* === THẺ VẬT PHẨM ARCADE VỚI TIA SÁNG TỎA TÂM === */
+/* === THẺ VẬT PHẨM CYBER-ARCADE (#0f172a + TIA SÁNG 15% THEO ĐỘ HIẾM) === */
 .shop-card {
-  --rarity-a: #64748b;
-  --rarity-b: #475569;
+  --rarity-color: #64748b;
+  --rarity-ray: rgba(100, 116, 139, 0.15);
+  --rarity-glow: rgba(100, 116, 139, 0.24);
   --rarity-badge: #334155;
   position: relative;
   display: flex;
@@ -461,55 +494,69 @@
   text-align: center;
   min-width: 0;
   padding: 14px 12px 14px;
-  border: 2px solid #091326;
+  border: 2px solid #020617;
   border-radius: 14px;
-  box-shadow: 0 5px 0 #091326, inset 0 2px 0 rgba(255, 255, 255, 0.25);
-  background:
-    radial-gradient(circle at 50% 42%, rgba(255, 255, 255, 0.22), transparent 62%),
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    inset 0 0 0 1px var(--rarity-glow),
+    0 5px 0 #020617;
+  background-color: #0f172a;
+  background-image:
+    radial-gradient(circle at 50% 42%, var(--rarity-glow), transparent 64%),
     repeating-conic-gradient(
       from 0deg at 50% 45%,
-      var(--rarity-a) 0deg 15deg,
-      var(--rarity-b) 15deg 30deg
+      var(--rarity-ray) 0deg 15deg,
+      transparent 15deg 30deg
     );
   overflow: hidden;
-  transition: transform 0.12s ease;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
 }
 .shop-card:hover {
   transform: translateY(-2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 0 0 1.5px var(--rarity-color),
+    0 7px 0 #020617,
+    0 10px 24px rgba(0, 0, 0, 0.45);
 }
 
-/* Màu theo độ hiếm */
+/* Bảng màu Aurora Dark theo độ hiếm */
 .shop-card[data-tier="white"] {
-  --rarity-a: #78889e;
-  --rarity-b: #55657a;
+  --rarity-color: #64748b;
+  --rarity-ray: rgba(100, 116, 139, 0.15);
+  --rarity-glow: rgba(100, 116, 139, 0.24);
   --rarity-badge: #334155;
 }
 .shop-card[data-tier="blue"] {
-  --rarity-a: #3b82f6;
-  --rarity-b: #1d4ed8;
-  --rarity-badge: #1e3a8a;
+  --rarity-color: #06b6d4;
+  --rarity-ray: rgba(6, 182, 212, 0.15);
+  --rarity-glow: rgba(6, 182, 212, 0.26);
+  --rarity-badge: #0e7490;
 }
 .shop-card[data-tier="purple"] {
-  --rarity-a: #a855f7;
-  --rarity-b: #7e22ce;
-  --rarity-badge: #581c87;
+  --rarity-color: #a855f7;
+  --rarity-ray: rgba(168, 85, 247, 0.15);
+  --rarity-glow: rgba(168, 85, 247, 0.28);
+  --rarity-badge: #6b21a8;
 }
 .shop-card[data-tier="gold"] {
-  --rarity-a: #fbbf24;
-  --rarity-b: #d97706;
+  --rarity-color: #f59e0b;
+  --rarity-ray: rgba(245, 158, 11, 0.15);
+  --rarity-glow: rgba(245, 158, 11, 0.26);
   --rarity-badge: #92400e;
 }
 .shop-card[data-tier="red"] {
-  --rarity-a: #f87171;
-  --rarity-b: #b91c1c;
-  --rarity-badge: #7f1d1d;
+  --rarity-color: #f59e0b;
+  --rarity-ray: rgba(245, 158, 11, 0.15);
+  --rarity-glow: rgba(239, 68, 68, 0.28);
+  --rarity-badge: #991b1b;
 }
 
 .shop-card-tier {
   margin: 0 0 6px;
   padding: 2px 10px;
   background: var(--rarity-badge);
-  border: 2px solid #091326;
+  border: 2px solid #020617;
   border-radius: 6px;
   transform: skewX(-6deg);
   color: #ffffff !important;
@@ -517,28 +564,28 @@
   font-weight: 900;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  text-shadow: 0 1.5px 0 #091326;
+  text-shadow: 0 1.5px 0 #020617;
 }
 .shop-card h3 {
   margin: 0 0 8px;
   font-size: 15px;
   font-weight: 900;
-  color: #ffffff;
-  text-shadow: 0 2px 0 #091326, 0 0 8px rgba(9, 19, 38, 0.65);
+  color: #f8fafc;
+  text-shadow: 0 2px 0 #020617;
   overflow-wrap: anywhere;
 }
 .shop-card p {
   margin: 0 0 8px;
   font-size: 12.5px;
-  color: #f1f5f9;
+  color: #cbd5e1;
 }
 .shop-card--empty {
   justify-content: center;
   min-height: 220px;
-  opacity: 0.88;
+  opacity: 0.85;
 }
 
-/* === ICON KHỐI RUBIK ISOMETRIC SVG === */
+/* === ICON KHỐI RUBIK ISOMETRIC SVG & ẢNH 3D PREVIEW === */
 .shop-cube-visual {
   display: flex;
   flex-direction: column;
@@ -553,21 +600,21 @@
 }
 .shop-cube-svg {
   display: block;
-  filter: drop-shadow(0 6px 8px rgba(9, 19, 38, 0.55));
+  filter: drop-shadow(0 8px 12px rgba(2, 6, 23, 0.72));
 }
 .shop-cube-back-colors {
   display: inline-flex;
   gap: 4px;
   padding: 3px 7px;
-  background: rgba(9, 19, 38, 0.7);
-  border: 1.5px solid #091326;
+  background: rgba(2, 6, 23, 0.78);
+  border: 1.5px solid rgba(56, 189, 248, 0.25);
   border-radius: 999px;
 }
 .shop-cube-back-colors span {
   width: 10px;
   height: 10px;
   border-radius: 2px;
-  border: 1px solid #091326;
+  border: 1px solid #020617;
 }
 .shop-card img {
   display: block;
@@ -575,7 +622,7 @@
   height: 152px;
   object-fit: contain;
   margin: 2px 0 10px;
-  filter: drop-shadow(0 10px 14px rgba(9, 19, 38, 0.68));
+  filter: drop-shadow(0 10px 16px rgba(2, 6, 23, 0.8));
 }
 .shop-card img[hidden] {
   display: none;
@@ -588,8 +635,8 @@
   gap: 7px;
   width: 100%;
   margin-top: auto;
-  padding-top: 8px;
-  border-top: 2px solid rgba(9, 19, 38, 0.35);
+  padding-top: 10px;
+  border-top: 1px solid rgba(56, 189, 248, 0.16);
 }
 .shop-card-actions .shop-btn {
   flex: 1 1 auto;
@@ -607,16 +654,16 @@
   justify-content: center;
   margin: 0 !important;
   padding: 6px 12px;
-  background: linear-gradient(180deg, #22c55e 0%, #15803d 100%);
-  border: 2px solid #091326;
+  background: linear-gradient(180deg, #10b981 0%, #059669 100%);
+  border: 2px solid #020617;
   border-radius: 8px;
-  box-shadow: 0 3px 0 #091326;
+  box-shadow: 0 3px 0 #064e3b;
   color: #ffffff !important;
   font-size: 12px !important;
   font-weight: 900;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  text-shadow: 0 1.5px 0 #091326;
+  text-shadow: 0 1.5px 0 #020617;
 }
 .shop-pending-badge {
   display: inline-flex;
@@ -625,12 +672,12 @@
   margin: 0 !important;
   padding: 6px 10px;
   background: linear-gradient(180deg, #f59e0b 0%, #b45309 100%);
-  border: 2px solid #091326;
+  border: 2px solid #020617;
   border-radius: 8px;
   color: #ffffff !important;
   font-size: 11.5px !important;
   font-weight: 800;
-  text-shadow: 0 1.5px 0 #091326;
+  text-shadow: 0 1.5px 0 #020617;
 }
 
 /* === TAB 2: MỞ HÒM (CHESTS) === */
@@ -648,17 +695,17 @@
 .shop-crate-svg {
   display: block;
   margin: 0 auto;
-  filter: drop-shadow(0 8px 10px rgba(9, 19, 38, 0.55));
+  filter: drop-shadow(0 8px 14px rgba(2, 6, 23, 0.78));
 }
 .shop-crate-odds {
   width: 100%;
   padding: 6px 10px;
-  background: rgba(9, 19, 38, 0.68);
-  border: 2px solid #091326;
+  background: rgba(7, 10, 19, 0.78);
+  border: 1.5px solid rgba(56, 189, 248, 0.22);
   border-radius: 8px;
   font-size: 11.5px !important;
   font-weight: 700;
-  color: #e2e8f0 !important;
+  color: #cbd5e1 !important;
 }
 .shop-pity-group {
   width: 100%;
@@ -670,8 +717,8 @@
 .shop-pity-box {
   width: 100%;
   padding: 6px 9px;
-  background: rgba(9, 19, 38, 0.58);
-  border: 2px solid #091326;
+  background: rgba(7, 10, 19, 0.74);
+  border: 1.5px solid rgba(56, 189, 248, 0.18);
   border-radius: 8px;
   text-align: left;
 }
@@ -679,14 +726,14 @@
   margin: 0 0 5px !important;
   font-size: 11.5px !important;
   font-weight: 800;
-  color: #ffffff !important;
-  text-shadow: 0 1.5px 0 #091326;
+  color: #f8fafc !important;
+  text-shadow: 0 1.5px 0 #020617;
 }
 .shop-pity-track {
   height: 11px;
   width: 100%;
-  background: #091326;
-  border: 1.5px solid #091326;
+  background: #020617;
+  border: 1px solid rgba(56, 189, 248, 0.25);
   border-radius: 999px;
   overflow: hidden;
   padding: 1px;
@@ -698,12 +745,12 @@
   transition: width 0.25s ease;
 }
 .shop-pity-box--purple .shop-pity-fill {
-  background: linear-gradient(90deg, #a855f7, #e879f9);
-  box-shadow: 0 0 8px rgba(232, 121, 249, 0.7);
+  background: linear-gradient(90deg, #06b6d4, #a855f7);
+  box-shadow: 0 0 10px rgba(168, 85, 247, 0.8);
 }
 .shop-pity-box--gold .shop-pity-fill {
-  background: linear-gradient(90deg, #f59e0b, #fef08a);
-  box-shadow: 0 0 8px rgba(254, 240, 138, 0.7);
+  background: linear-gradient(90deg, #f59e0b, #fde047);
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.8);
 }
 .shop-crate-actions {
   display: flex;
@@ -720,7 +767,7 @@
 .shop-crate-disabled {
   margin-top: auto !important;
   padding: 8px 10px;
-  background: rgba(9, 19, 38, 0.7);
+  background: rgba(7, 10, 19, 0.8);
   border-radius: 8px;
   font-weight: 700;
 }
@@ -736,36 +783,40 @@
 .shop-utility-svg {
   display: block;
   margin: 0 auto;
-  filter: drop-shadow(0 5px 6px rgba(9, 19, 38, 0.55));
+  filter: drop-shadow(0 6px 10px rgba(2, 6, 23, 0.72));
 }
 .shop-utility-expiry {
   padding: 3px 8px;
-  background: rgba(9, 19, 38, 0.62);
+  background: rgba(7, 10, 19, 0.76);
+  border: 1px solid rgba(245, 158, 11, 0.35);
   border-radius: 6px;
   font-size: 11px !important;
   font-weight: 700;
   color: #fde047 !important;
 }
 
-/* === TAB 4: VÒNG QUAY MÙA GIẢI (BATTLE PASS UPGRADE) === */
+/* === TAB 4: VÒNG QUAY MÙA GIẢI (AURORA BATTLE PASS) === */
 #shop-dialog .shop-season-panel {
-  border: 3px solid #091326;
+  border: 2px solid #020617;
   border-radius: 16px;
-  box-shadow: 0 6px 0 #091326;
-  background: linear-gradient(180deg, #0d233d 0%, #09162b 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(56, 189, 248, 0.22),
+    0 6px 0 #020617;
+  background: linear-gradient(180deg, #0f172a 0%, #070a13 100%);
 }
 #shop-dialog .shop-season-spin-count {
   display: inline-block;
   margin: 0 auto 20px;
   padding: 4px 16px;
-  background: #091326;
-  border: 2px solid #fbbf24;
+  background: #070a13;
+  border: 1.5px solid rgba(6, 182, 212, 0.65);
   border-radius: 999px;
-  color: #fef08a;
+  color: #67e8f9;
   font-size: 13px;
   font-weight: 900;
   text-transform: uppercase;
   letter-spacing: 0.04em;
+  box-shadow: 0 0 12px rgba(6, 182, 212, 0.25);
 }
 #shop-dialog .shop-season-progress {
   text-align: center;
@@ -776,20 +827,23 @@
 }
 #shop-dialog .shop-season-progress-track progress {
   height: 14px;
-  border: 2px solid #091326;
+  border: 2px solid #020617;
   border-radius: 999px;
-  background: #091326;
-  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.65), 0 3px 0 #091326;
+  background: #020617;
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.75),
+    0 3px 0 #020617,
+    0 0 12px rgba(6, 182, 212, 0.2);
 }
 #shop-dialog .shop-season-progress-track progress::-webkit-progress-bar {
-  background: #091326;
+  background: #020617;
 }
 #shop-dialog .shop-season-progress-track progress::-webkit-progress-value {
-  background: linear-gradient(90deg, #f59e0b 0%, #fde047 60%, #fffbeb 100%);
-  box-shadow: 0 0 12px rgba(251, 191, 36, 0.85);
+  background: linear-gradient(90deg, #06b6d4 0%, #8b5cf6 55%, #f59e0b 100%);
+  box-shadow: 0 0 14px rgba(139, 92, 246, 0.85);
 }
 #shop-dialog .shop-season-progress-track progress::-moz-progress-bar {
-  background: linear-gradient(90deg, #f59e0b, #fde047);
+  background: linear-gradient(90deg, #06b6d4, #8b5cf6, #f59e0b);
 }
 #shop-dialog .shop-season-milestones li {
   top: -8px;
@@ -798,43 +852,44 @@
   width: 28px;
   height: 28px;
   margin-left: -14px;
-  border: 2.5px solid #091326;
-  background: linear-gradient(180deg, #1e3a8a, #0f172a);
-  color: #fde047;
-  font: 900 12px/23px system-ui, sans-serif;
-  box-shadow: 0 3px 0 #091326;
+  border: 2px solid #020617;
+  background: linear-gradient(180deg, #1e293b, #0f172a);
+  color: #67e8f9;
+  font: 900 12px/24px system-ui, sans-serif;
+  box-shadow: 0 3px 0 #020617, 0 0 0 1px rgba(56, 189, 248, 0.35);
 }
 #shop-dialog .shop-season-milestones li[data-claimed="true"] .shop-season-milestone-number {
-  background: linear-gradient(180deg, #fef08a 0%, #f59e0b 100%);
-  color: #091326;
-  box-shadow: 0 3px 0 #091326, 0 0 14px rgba(250, 204, 21, 0.9);
+  background: linear-gradient(180deg, #22d3ee 0%, #8b5cf6 100%);
+  color: #ffffff;
+  box-shadow: 0 3px 0 #020617, 0 0 14px rgba(6, 182, 212, 0.85);
 }
 #shop-dialog .shop-season-milestone-label {
   top: 34px;
   font-weight: 800;
-  color: #f8fafc;
-  text-shadow: 0 1.5px 0 #091326;
+  color: #e2e8f0;
+  text-shadow: 0 1.5px 0 #020617;
 }
 #shop-dialog .shop-season-spin-actions {
   gap: 14px;
   padding: 14px 16px 14px;
-  background: radial-gradient(ellipse at 50% 0, rgba(251, 191, 36, 0.25), transparent 72%);
+  background: radial-gradient(ellipse at 50% 0, rgba(139, 92, 246, 0.22), transparent 72%);
 }
 #shop-dialog .shop-season-spin-actions > button {
   min-height: 46px;
   padding: 10px 22px;
-  border: 2px solid #091326;
-  border-bottom: 4px solid #052e16;
+  border: 2px solid #020617;
+  border-bottom: 4px solid #312e81;
   border-radius: 10px;
-  background: linear-gradient(180deg, #22c55e 0%, #15803d 100%);
+  background: linear-gradient(180deg, #8b5cf6 0%, #6366f1 100%);
   color: #ffffff;
   font-size: 14px;
   font-weight: 900;
-  text-shadow: 0 2px 0 #000000;
+  text-shadow: 0 2px 0 #020617;
 }
 #shop-dialog .shop-season-spin-actions > button.shop-btn-spin-five {
-  border-bottom-color: #78350f;
-  background: linear-gradient(180deg, #fbbf24 0%, #d97706 100%);
+  border-bottom-color: #312e81;
+  background: linear-gradient(180deg, #a855f7 0%, #6366f1 100%);
+  box-shadow: 0 0 16px rgba(139, 92, 246, 0.4);
 }
 #shop-dialog .shop-season-panel__body {
   padding: 8px 20px 20px;
@@ -844,7 +899,7 @@
   font-size: 18px;
   font-weight: 900;
   color: #fde047;
-  text-shadow: 0 2px 0 #091326;
+  text-shadow: 0 2px 0 #020617;
 }
 #shop-dialog .shop-season-panel__body p {
   margin: 0 0 6px;
@@ -861,43 +916,48 @@
   gap: 10px;
   margin-bottom: 14px;
   padding: 10px 14px;
-  border: 2px solid #091326;
+  border: 2px solid #020617;
   border-radius: 12px;
-  background: linear-gradient(180deg, #1d4ed8 0%, #1e3a8a 100%);
-  box-shadow: 0 4px 0 #091326;
+  background: rgba(15, 23, 42, 0.86);
+  box-shadow:
+    inset 0 0 0 1px rgba(56, 189, 248, 0.2),
+    0 4px 0 #020617;
 }
 .shop-size-switch {
   display: inline-flex;
   gap: 8px;
 }
 .shop-btn-size {
-  background: linear-gradient(180deg, #334155 0%, #1e293b 100%);
-  border-bottom-color: #091326;
+  background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+  border: 1.5px solid rgba(56, 189, 248, 0.3);
+  border-bottom: 4px solid #020617;
   padding: 8px 16px;
+  color: #cbd5e1;
 }
 .shop-btn-size[aria-pressed="true"] {
-  background: linear-gradient(180deg, #fbbf24 0%, #d97706 100%);
-  border-bottom-color: #78350f;
+  background: linear-gradient(180deg, #06b6d4 0%, #0284c7 100%);
+  border-color: #67e8f9;
+  border-bottom-color: #083344;
   color: #ffffff;
 }
 .champion-card h3 {
-  color: #fef08a;
+  color: #fde047;
 }
 .champion-skin-name {
   display: inline-block;
   padding: 2px 10px;
-  background: rgba(9, 19, 38, 0.72);
-  border: 1.5px solid #091326;
+  background: rgba(7, 10, 19, 0.82);
+  border: 1.5px solid rgba(245, 158, 11, 0.5);
   border-radius: 6px;
   overflow-wrap: anywhere;
-  color: #fef08a !important;
+  color: #fde047 !important;
   font-weight: 800;
 }
 .champion-name-form {
   width: 100%;
   margin-top: 10px;
   padding-top: 10px;
-  border-top: 2px solid rgba(9, 19, 38, 0.4);
+  border-top: 1px solid rgba(245, 158, 11, 0.28);
   text-align: left;
 }
 .champion-name-form label {
@@ -906,16 +966,16 @@
   gap: 5px;
   font-size: 12px;
   font-weight: 800;
-  color: #ffffff;
-  text-shadow: 0 1.5px 0 #091326;
+  color: #f8fafc;
+  text-shadow: 0 1.5px 0 #020617;
 }
 .champion-name-form input {
   width: 100%;
   min-width: 0;
   padding: 8px 10px;
-  border: 2px solid #091326;
+  border: 1.5px solid rgba(56, 189, 248, 0.35);
   border-radius: 8px;
-  background: #091326;
+  background: #070a13;
   color: #ffffff;
   font: 700 13px/1.3 system-ui, sans-serif;
 }
@@ -926,7 +986,7 @@
 .champion-name-form p {
   margin: 6px 0 0 !important;
   font-size: 11.5px !important;
-  color: #fef9c3 !important;
+  color: #fde68a !important;
 }
 
 /* === KHUNG XEM THỬ 3D === */
@@ -942,32 +1002,39 @@
   margin: 0;
   font-size: 18px;
   font-weight: 900;
-  color: #fde047;
-  text-shadow: 0 2px 0 #091326;
+  color: #67e8f9;
+  text-shadow: 0 2px 0 #020617;
 }
 #shop-preview-cube {
   height: min(440px, 55dvh);
   min-height: 220px;
-  background: radial-gradient(circle at 50% 50%, #1e3a8a, #091326);
-  border: 3px solid #091326;
+  background:
+    radial-gradient(circle at 25% 25%, rgba(6, 182, 212, 0.16), transparent 55%),
+    radial-gradient(circle at 75% 80%, rgba(139, 92, 246, 0.18), transparent 55%),
+    #070a13;
+  border: 2px solid #020617;
   border-radius: 14px;
-  box-shadow: 0 5px 0 #091326;
+  box-shadow:
+    inset 0 0 0 1px rgba(56, 189, 248, 0.22),
+    0 5px 0 #020617;
 }
 #shop-preview-cube canvas {
   display: block;
   touch-action: none;
 }
 
-/* === BOTTOM NAVIGATION BAR (#shop-tabs) === */
+/* === BOTTOM NAVIGATION BAR (#shop-tabs — GLASS AURORA) === */
 #shop-tabs.shop-tabs {
   flex-shrink: 0;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 0;
+  gap: 6px;
   margin: 0;
-  padding: 0;
-  background: linear-gradient(180deg, #173a8a 0%, #0d2259 100%);
-  border-top: 3px solid #091326;
+  padding: 8px 12px;
+  background: rgba(15, 23, 42, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-top: 1px solid rgba(56, 189, 248, 0.2);
   z-index: 4;
 }
 #shop-tabs .shop-nav-tab {
@@ -975,56 +1042,61 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 56px;
-  padding: 10px 8px;
-  border: 0;
-  border-right: 2px solid #091326;
-  border-radius: 0;
-  background: transparent;
-  color: #bfdbfe;
-  font-size: 13px;
+  min-height: 48px;
+  padding: 8px 10px;
+  border: 1.5px solid rgba(56, 189, 248, 0.14);
+  border-bottom: 3px solid #020617;
+  border-radius: 8px;
+  transform: skewX(-6deg);
+  background: rgba(7, 10, 19, 0.65);
+  color: #94a3b8;
+  font-size: 12.5px;
   font-weight: 900;
   text-transform: uppercase;
   letter-spacing: 0.03em;
   text-align: center;
-  text-shadow: 0 2px 0 #091326;
+  text-shadow: 0 2px 0 #020617;
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-#shop-tabs .shop-nav-tab:last-child {
-  border-right: 0;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
 }
 
 #shop-dialog button:focus-visible,
 #shop-dialog input:focus-visible {
-  outline: 3px solid #ffffff;
+  outline: 2.5px solid #38bdf8;
   outline-offset: -3px;
 }
 #shop-tabs .shop-nav-tab:hover:not(:disabled) {
-  background: rgba(56, 189, 248, 0.16);
-  color: #ffffff;
+  background: rgba(6, 182, 212, 0.14);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #f8fafc;
 }
 #shop-tabs .shop-nav-tab[aria-pressed="true"] {
-  background: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%);
-  color: #fde047;
-  box-shadow: inset 0 4px 0 #fde047;
+  background: linear-gradient(180deg, rgba(6, 182, 212, 0.26) 0%, rgba(139, 92, 246, 0.24) 100%);
+  border-color: #22d3ee;
+  border-bottom-color: #06b6d4;
+  color: #ffffff;
+  box-shadow:
+    inset 0 2px 0 rgba(103, 232, 249, 0.45),
+    0 0 16px rgba(6, 182, 212, 0.32);
 }
 #shop-tabs .shop-nav-tab[data-badge]::after {
   content: "";
   position: absolute;
-  top: 7px;
-  right: 8px;
-  width: 11px;
-  height: 11px;
+  top: 5px;
+  right: 6px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
-  border: 2px solid #091326;
-  box-shadow: 0 2px 0 #091326;
+  border: 2px solid #020617;
+  box-shadow: 0 2px 0 #020617;
 }
 #shop-tabs .shop-nav-tab[data-badge="green"]::after {
-  background: #22c55e;
+  background: #10b981;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.85);
 }
 #shop-tabs .shop-nav-tab[data-badge="red"]::after {
-  background: #ef4444;
+  background: #f43f5e;
+  box-shadow: 0 0 8px rgba(244, 63, 94, 0.85);
 }
 
 /* === RESPONSIVE TABLET & MOBILE === */
@@ -1056,7 +1128,15 @@
     padding: 0 20px 0 12px;
   }
   .shop-back-btn span {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
   }
   #shop-title {
     font-size: 17px;
@@ -1090,13 +1170,15 @@
   }
   #shop-tabs.shop-tabs {
     display: flex;
+    gap: 6px;
+    padding: 6px 8px;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
   }
   #shop-tabs .shop-nav-tab {
     flex: 1 0 auto;
-    min-height: 48px;
-    padding: 10px 16px;
+    min-height: 44px;
+    padding: 8px 16px;
     font-size: 11.5px;
     white-space: nowrap;
   }

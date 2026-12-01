@@ -51,14 +51,15 @@ export function znGemSvg(size = 20): SVGSVGElement {
   svg.append(
     svgEl('polygon', {
       points: '14,1.5 25,11 14,26.5 3,11',
-      fill: '#091326',
+      fill: '#020617',
       'stroke-linejoin': 'round'
     }),
-    svgEl('polygon', {points: '14,3.5 22.8,11 14,24 5.2,11', fill: '#10b981'}),
-    svgEl('polygon', {points: '14,3.5 22.8,11 14,11', fill: '#6ee7b7'}),
-    svgEl('polygon', {points: '14,3.5 5.2,11 14,11', fill: '#34d399'}),
-    svgEl('polygon', {points: '14,11 22.8,11 14,24', fill: '#059669'}),
-    svgEl('polygon', {points: '14,7 18.2,11 14,17.5 9.8,11', fill: '#a7f3d0', opacity: '0.72'})
+    svgEl('polygon', {points: '14,3.5 22.8,11 14,24 5.2,11', fill: '#8b5cf6'}),
+    svgEl('polygon', {points: '14,3.5 22.8,11 14,11', fill: '#67e8f9'}),
+    svgEl('polygon', {points: '14,3.5 5.2,11 14,11', fill: '#22d3ee'}),
+    svgEl('polygon', {points: '14,11 22.8,11 14,24', fill: '#6366f1'}),
+    svgEl('polygon', {points: '14,11 5.2,11 14,24', fill: '#a855f7'}),
+    svgEl('polygon', {points: '14,7 18.2,11 14,17.5 9.8,11', fill: '#e0f2fe', opacity: '0.78'})
   );
   return svg;
 }
