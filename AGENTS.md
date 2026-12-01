@@ -1,5 +1,24 @@
 # Quy ước làm việc
 
+## Phối hợp Antigravity, Codex CLI và Orchestra
+
+- Trước khi thao tác file: đọc AGENTS.md, BAN_GIAO_ANTIGRAVITY_CODEX.md và STATUS.md nếu có; sau đó đọc spec/API liên quan. Hiện không có STATUS.md: không tạo file trạng thái trùng lặp. Quy tắc kỹ thuật bên dưới vẫn áp dụng; bàn giao không tự mở rộng scope hay quyền phát hành.
+- Logic/Backend/Test theo thứ tự Antigravity `PLAN` → Codex 6.2-Sol Medium `WRITE` và test → Antigravity `REVIEW_READONLY`.
+- UI/3D & Skin theo thứ tự Antigravity Neon `WRITE` và Preview → `PREVIEW_WAIT_USER` → người dùng `APPROVED` → Codex review và Pre-Push Gate.
+- Sonnet 5.5 review state và Playwright. Chỉ bật Carbon/Opus/GPT-6-Astra khi kẹt sau hai vòng có chẩn đoán và người dùng chọn model/phiên khả dụng.
+- Gemini Web chỉ cố vấn: đề xuất phải đối chiếu code/spec; không thay thế quyết định người dùng, kiểm thử hay quyền merge/migration.
+- Orchestra là vai trò điều phối trong Antigravity nếu có: chia task, phạm vi, tiêu chí kiểm tra và tổng hợp kết quả; không tự coi là cơ chế khóa file hoặc cầu nối Codex. Không giả định tích hợp/model chưa được xác minh.
+- Chỉ một agent được ghi file trong checkout tại một thời điểm, kể cả tài liệu, lockfile và output build. Agent khác chỉ đọc/chờ, không chạy test/build có ghi output. Không tự spawn subagent; chỉ dùng khi người dùng yêu cầu cho task cụ thể. Orchestra không mặc nhiên cấp quyền chạy nhiều agent sửa song song.
+- Trước khi ghi, chạy `git branch --show-current` và `git status`, nhận bàn giao rõ ràng và xác nhận khóa đơn ghi. Ghi agent giữ quyền, chế độ, tuyến, nhánh/commit gốc và phạm vi file ở đầu file bàn giao. Khóa là quy ước phối hợp, không tự nhận lượt từ bản ghi cũ.
+- Khi sửa `packages/*`, bắt buộc chạy `npm run build` trước test tích hợp. Không chạy test Chrome/WebGL song song với dev server.
+- Review ở chế độ `REVIEW_READONLY`, ghi riêng `BLOCKER` và `NITPICK`, tối đa hai vòng. Muốn sửa phải bàn giao lại cho agent giữ lượt `WRITE`.
+- Preview UI/UX tại `/` bằng `npm run dev`. Preview Skin dùng cổng chung `apps/web/skin-preview.html?skin=<slug>` (URL trên Vite là `/skin-preview.html?skin=<slug>`). Không tạo thêm HTML preview lẻ hay sửa file của trang chủ/shop khi chưa được duyệt.
+- Zero-Push khi Preview. Trong `PREVIEW_WAIT_USER` không push hay mở PR. Chỉ push một lần sau khi người dùng ghi `APPROVED` và qua Pre-Push Gate gồm review hết `BLOCKER`, kiểm tra diff/status và chạy lint, typecheck, build, test trên nội dung sẽ push.
+- Trước khi chuyển lượt: ngừng mọi tác vụ ghi, đối chiếu git diff/status, ghi file đã sửa, thay đổi chính, test/kết quả/giới hạn và điểm cần review vào file bàn giao; trả quyền ghi rồi agent tiếp theo mới nhận.
+- File bàn giao được phép cập nhật ngắn khi chuyển lượt theo quy trình người dùng đã duyệt; không tự cập nhật tài liệu khác. Nếu sau này có STATUS.md theo yêu cầu riêng, chỉ ghi mục tiêu/tiến độ dưới 60 dòng, không chép lại bàn giao.
+- Pass nghĩa là các kiểm tra cần thiết cho scope đã đạt; ghi rõ lệnh và commit được kiểm tra. PR vẫn cần lint, typecheck, test, build và CI theo luật gốc; UI cần kiểm tra trực quan khi phù hợp. Không báo xanh cho phần chưa chạy hoặc sau khi code đã đổi.
+- CI pass không tự cấp quyền merge, deploy hay thay đổi dữ liệu Supabase. Mỗi PR cần duyệt merge riêng; thay đổi dữ liệu/migration dùng chung cần quyền cụ thể. Không sửa engine hoặc kiến trúc ngoài scope đã được duyệt.
+
 - Trao đổi và giải thích thay đổi bằng tiếng Việt. Mỗi issue có nhánh `codex/gd3-r<số>` hoặc `codex/gd4-i<số>` / `codex/gd5-t<số>` và PR nhỏ.
 - Đọc docs/project-history-and-github-workflow.md, docs/spec/decisions.md và API engine trước khi code; đối chiếu main/PR mới nhất.
 - Chỉ sửa file cần thiết cho issue; chỉ cập nhật tài liệu được yêu cầu.

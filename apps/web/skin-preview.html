@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <link rel="icon" href="data:," />
+  <title>Preview skin · Rubik Lab</title>
+  <style>
+    :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #10151c; color: #edf3f8; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 900px; margin: auto; padding: 24px 16px; }
+    h1 { font-size: clamp(24px, 5vw, 36px); margin: 0 0 16px; }
+    .controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 0 0 12px; }
+    label { display: grid; gap: 4px; }
+    button, select {
+      min-height: 42px; font: inherit; padding: 6px 12px; color: inherit;
+      background: #1c2632; border: 1px solid #566a7e; border-radius: 8px;
+    }
+    button:enabled, select:enabled { cursor: pointer; }
+    button[aria-pressed="true"] { background: #204966; border-color: #83cdf5; }
+    :focus-visible { outline: 2px solid #83cdf5; outline-offset: 2px; }
+    .stage {
+      position: relative; height: clamp(300px, 60vh, 550px); overflow: hidden;
+      border: 1px solid #566a7e; border-radius: 12px;
+      background: radial-gradient(ellipse at 50% 40%, #273548, #0d131c 75%);
+    }
+    .stage[data-light] { background: radial-gradient(ellipse at 50% 40%, #fff, #becbda 75%); }
+    .stage canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+    .hint, .status { margin: 10px 0 0; color: #c2d1df; }
+    .status { min-height: 1.5em; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Preview skin Rubik</h1>
+    <div class="controls">
+      <label>Skin <select id="skin" disabled></select></label>
+      <label>Kích thước
+        <select id="size" disabled>
+          <option value="2">2×2</option>
+          <option value="3" selected>3×3</option>
+        </select>
+      </label>
+    </div>
+    <div class="controls">
+      <button id="scramble" type="button" disabled>Scramble</button>
+      <button id="reset" type="button" disabled>Reset</button>
+      <button id="turn" type="button" disabled>Xoay thử</button>
+      <button id="spin" type="button" aria-pressed="false" disabled>Tự xoay</button>
+      <button id="background" type="button" aria-pressed="false" disabled>Nền sáng</button>
+    </div>
+    <div id="stage" class="stage"></div>
+    <p class="hint">Kéo chuột phải hoặc vuốt để đổi góc nhìn. Cuộn hoặc chụm hai ngón để thu phóng.</p>
+    <p id="status" class="status" role="status">Đang tải skin…</p>
+  </main>
+  <script type="module" src="/src/skin-preview.ts"></script>
+</body>
+</html>
