@@ -1,0 +1,56 @@
+:root {
+  color-scheme: dark;
+
+  /* === Minimal Aurora — 90% Nền & Bề mặt trung tính === */
+  --bg: #0d0e11;
+  --bg-deep: #0b0c0e;
+  --panel: #17181c;
+  --panel-hover: #1d1f25;
+  --surface: #111216;
+  --line: #2a2b32;
+  --line-hover: #3f414c;
+
+  /* === Typography === */
+  --text: #f4f4f5;
+  --text-soft: #d4d4d8;
+  --muted: #9ca3af;
+  --font-sans: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* === 10% Điểm nhấn Aurora (Outline Gradient & Pill) === */
+  --aurora-teal: #2dd4bf;
+  --aurora-amber: #f59e0b;
+  --aurora-purple: #a855f7;
+  --aurora-rose: #e11d48;
+  --aurora-rose-soft: #fb7185;
+  --accent: #2dd4bf;
+  --aurora-gradient: linear-gradient(125deg, #2dd4bf 0%, #f59e0b 100%);
+  --aurora-glow: 0 0 22px rgba(45, 212, 191, 0.16), 0 0 26px rgba(245, 158, 11, 0.11);
+  --aurora-glow-hover: 0 0 28px rgba(45, 212, 191, 0.24), 0 0 32px rgba(245, 158, 11, 0.18);
+
+  /* === Độ hiếm Pill (viền mảnh 1px + nền tối trong suốt 10–15%) === */
+  --tier-white: #a1a1aa;
+  --tier-white-bg: rgba(113, 113, 122, 0.14);
+  --tier-white-border: rgba(113, 113, 122, 0.5);
+
+  --tier-blue: #2dd4bf;
+  --tier-blue-bg: rgba(45, 212, 191, 0.12);
+  --tier-blue-border: rgba(45, 212, 191, 0.5);
+
+  --tier-purple: #c084fc;
+  --tier-purple-bg: rgba(168, 85, 247, 0.13);
+  --tier-purple-border: rgba(168, 85, 247, 0.52);
+
+  --tier-gold: #fbbf24;
+  --tier-gold-bg: rgba(245, 158, 11, 0.13);
+  --tier-gold-border: rgba(245, 158, 11, 0.55);
+
+  --tier-red: #fb7185;
+  --tier-red-bg: rgba(225, 29, 72, 0.15);
+  --tier-red-border: rgba(225, 29, 72, 0.65);
+
+  /* === Hình khối tối giản === */
+  --radius-card: 12px;
+  --radius-btn: 10px;
+  --radius-pill: 999px;
+}
