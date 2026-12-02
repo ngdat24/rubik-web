@@ -13,7 +13,7 @@ import './prometheus-gameplay.css';
 import {championInventory} from './champion-inventory.js';
 import type {ChampionAward} from './champion-account.js';
 import type {ChampionSize} from './champion-design.js';
-import {cbCoinSvg,crateSvg,isometricCubeSvg,utilitySvg,znGemSvg} from './shop-icons.js';
+import {cbCoinSvg,crateSvg,editPencilIcon,isometricCubeSvg,utilitySvg,znGemSvg} from './shop-icons.js';
 
 type Currency = 'CB' | 'ZN';
 type Tier = 'white' | 'blue' | 'purple' | 'gold' | 'red';
@@ -241,15 +241,19 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
     btn.append(currencyIcon(currency, 15), span);
     return btn;
   };
-  const prometheusNameForm=(item:Item)=>{
+  const prometheusNameForm=(item:Item,onCancel?:()=>void)=>{
     const form=node('form');form.className='champion-name-form';
     const label=node('label',t('Tên skin'));const input=node('input');input.type='text';input.maxLength=32;input.required=true;
-    input.value=pending?.action==='name_prometheus'?pending.name:item.customName??'';input.placeholder=language==='en'?'Divine Flame Prometheus':'Lửa thiêng Prometheus';
+    const savedValue=()=>pending?.action==='name_prometheus'?pending.name:item.customName??'';
+    input.value=savedValue();input.placeholder=language==='en'?'Divine Flame Prometheus':'Lửa thiêng Prometheus';
     input.disabled=busy||Boolean(pending);label.append(input);
     const save=node('button',item.nameRequired?t('Đặt tên & nhận · Miễn phí'):t('Đổi tên · 500 CB'));save.type='submit';
     save.className='shop-btn shop-btn-cb';
     save.disabled=busy||Boolean(pending)||(!item.nameRequired&&!canSpend(500,'CB'));
-    form.append(label,save,node('p',item.nameRequired?t('Đặt tên để hoàn tất nhận skin. Lần đầu miễn phí.'):t('Đổi tên tốn 500 CB/lần.')));
+    const formActions=node('div');formActions.className='shop-rename-actions';
+    formActions.append(save);
+    if(onCancel)formActions.append(button(t('Hủy'),()=>{input.value=savedValue();onCancel();},false,'shop-btn shop-btn-ghost'));
+    form.append(label,formActions,node('p',item.nameRequired?t('Đặt tên để hoàn tất nhận skin. Lần đầu miễn phí.'):t('Đổi tên tốn 500 CB/lần.')));
     form.onsubmit=event=>{event.preventDefault();const name=input.value.trim().normalize('NFC');
       if(busy||pending||!name||Array.from(name).length>32)return;
       const submit=()=>{closeConfirm();void load({action:'name_prometheus',name,requestId:newId()});};
@@ -258,6 +262,7 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
       const actionsRow=node('div');actionsRow.className='shop-confirm-actions';
       actionsRow.append(button(t('Xác nhận'),submit,false,'shop-btn shop-btn-equip'),button(t('Hủy'),closeConfirm,false,'shop-btn shop-btn-ghost'));
       confirmation.replaceChildren(node('p',t('Xác nhận đổi tên Prometheus với giá 500 CB?')),actionsRow);
+      confirmation.scrollIntoView({block:'nearest'});
     };return form;
   };
   const skinCard = (skin:Skin, appendActions:(actions:HTMLElement, card:HTMLElement)=>void, literalName=false) => {
@@ -526,13 +531,28 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
         if(item.id==='s1_red_crimson_core'){
           const personal={...item.skin,name:item.customName??(language==='en'?'Divine Flame Prometheus':'Lửa thiêng Prometheus')};
           const card=skinCard(personal,(actions,cardEl)=>{
+            const titleEl=cardEl.querySelector('h3');
+            const overlay=node('div');overlay.className='shop-rename-overlay';overlay.hidden=pending?.action!=='name_prometheus';
+            const closeOverlay=()=>{overlay.hidden=true;closeConfirm();};
+            const form=prometheusNameForm(item,closeOverlay);
+            overlay.append(form);
+            if(titleEl){
+              const titleRow=node('div');titleRow.className='shop-card-title-row';
+              const editBtn=node('button');editBtn.type='button';editBtn.className='shop-rename-trigger';
+              const editLabel=t(item.nameRequired?'Đặt tên':'Đổi tên');
+              editBtn.setAttribute('aria-label',editLabel);editBtn.title=editLabel;
+              editBtn.disabled=busy||Boolean(pending);
+              editBtn.append(editPencilIcon());
+              editBtn.onclick=()=>{overlay.hidden=false;const inputEl=form.querySelector('input');inputEl?.focus();inputEl?.select();};
+              titleEl.replaceWith(titleRow);titleRow.append(titleEl,editBtn);
+            }
             const image=node('img');image.src='/assets/skins/s1_red_prometheus_flame/preview-current.png';image.alt='Lửa thiêng Prometheus';image.width=image.height=240;image.className='prometheus-inventory-image';
             cardEl.querySelector('.shop-cube-visual')?.remove();
             cardEl.insertBefore(image, actions);
             if(item.nameRequired){const p=node('p',t('Đang chờ đặt tên để nhận skin.'));p.className='shop-pending-badge';actions.append(p);}
             else if(item.equipped&&!champions.isEquipped(3)){const p=node('p',t('Đang trang bị'));p.className='shop-owned-badge';actions.append(p);}
             else actions.append(equipSkinButton(item.id));
-            cardEl.append(prometheusNameForm(item));
+            cardEl.append(overlay);
           },true);grid.append(card);continue;
         }
         grid.append(skinCard(item.skin,actions=>{

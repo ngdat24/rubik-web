@@ -182,6 +182,7 @@ test('shop translates catalogue, preview, confirmation and season in English', {
     await expect(page.locator('#shop-content h3').last()).toHaveText('The Magnetic & Quantum Era');
     await page.locator('#shop-tabs').getByRole('button',{name:'Inventory',exact:true}).click();
     const redCard=page.locator('.shop-card').filter({has:page.getByRole('heading',{name:'Original',exact:true})});
+    await redCard.getByRole('button',{name:'Rename',exact:true}).click();
     await redCard.getByLabel('Skin name',{exact:true}).fill('Aster');
     await redCard.getByRole('button',{name:'Rename · 500 CB',exact:true}).click();
     await expect(page.locator('#shop-confirmation')).toContainText('500 CB');assert.equal(nameRequests.length,0);

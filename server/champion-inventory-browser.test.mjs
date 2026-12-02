@@ -113,6 +113,7 @@ test('Champion inventory: sizes, inline naming, preview and equip', {timeout:600
     await page.getByRole('button',{name:'Skin 2×2',exact:true}).click();
     const card2=page.locator('[data-champion="2"]');
     await expect(page.locator('.shop-card')).toHaveCount(1);
+    await card2.getByRole('button',{name:'Đặt tên',exact:true}).click();
     await card2.getByLabel('Tên skin').fill('Kiếm vàng');
     await card2.getByRole('button',{name:'Đặt tên & nhận',exact:true}).click();
     await card2.getByRole('button',{name:'Xác nhận',exact:true}).click();
@@ -124,6 +125,7 @@ test('Champion inventory: sizes, inline naming, preview and equip', {timeout:600
     assert.equal(new URL(page.url()).pathname,'/');
     await page.locator('#shop-preview-close').click();
     await expect(page.locator('#shop-preview-cube canvas')).toHaveCount(0);
+    await card2.getByRole('button',{name:'Đổi tên',exact:true}).click();
     await card2.getByLabel('Tên skin').fill('Kiếm bạc');
     await card2.getByRole('button',{name:'Đổi tên · 500 CB',exact:true}).click();
     await card2.getByRole('button',{name:'Xác nhận',exact:true}).click();
@@ -145,9 +147,16 @@ test('Champion inventory: sizes, inline naming, preview and equip', {timeout:600
     await page.goto(base+'/champion.html?size=2&lang=en');
     await page.waitForURL(base+'/?inventory=2&lang=en');
     await expect(page.locator('[data-champion="2"]')).toBeVisible();
+    await page.locator('[data-champion="2"]').getByRole('button',{name:'Rename',exact:true}).click();
     await expect(page.getByRole('button',{name:'Rename · 500 CB',exact:true})).toBeVisible();
     awards=[{size:2,variant:null,name:null}];await page.reload();
-    await page.locator('[data-champion="2"]').getByRole('button',{name:'Equip',exact:true}).click();
+    const unclaimed2=page.locator('[data-champion="2"]');
+    await unclaimed2.getByRole('button',{name:'Set name',exact:true}).click();
+    await unclaimed2.getByLabel('Skin name').fill('Cancelled draft');
+    await unclaimed2.getByRole('button',{name:'Cancel',exact:true}).click();
+    await unclaimed2.getByRole('button',{name:'Equip',exact:true}).click();
+    await expect(unclaimed2.getByRole('button',{name:'Equipped',exact:true})).toBeVisible();
+    assert.equal(awards.find(award=>award.size===2)?.name,'Champion 2×2');
     await expect(page.locator('.champion-skin-name')).toHaveText('Champion 2×2');
     awards=[];await page.reload();await expect(page.locator('[data-champion]')).toHaveCount(0);
     assert.equal(resources.some(url=>/\/classic_/.test(url)),false);
