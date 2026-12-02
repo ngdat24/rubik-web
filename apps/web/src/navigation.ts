@@ -25,7 +25,6 @@ export function mountNavigation(en:boolean){
   header.querySelector<HTMLDetailsElement>('.nav-modes')!.open=false;
  });
  profileLink.addEventListener('click',closeProfile);
- const season=document.createElement('span');season.className='nav-season';season.textContent=en?'Season…':'Mùa giải…';fashion.append(season);
  const updateActive=()=>{
   const shopOpen=document.querySelector('#shop-dialog')?.hasAttribute('open'),profileOpen=document.querySelector('#account-dialog')?.hasAttribute('open');
   const currentHome=header.querySelector('[data-nav=home]')!;
@@ -39,12 +38,5 @@ export function mountNavigation(en:boolean){
  document.addEventListener('click',e=>{if(e.target instanceof Node){if(!modes.contains(e.target))modes.open=false;if(!more.contains(e.target)&&!profile.contains(e.target))closeProfile();}});
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&more.getAttribute('aria-expanded')==='true'){closeProfile();more.focus();}});
  modes.addEventListener('keydown',e=>{if(e.key==='Escape'){modes.open=false;modes.querySelector<HTMLElement>('summary')!.focus();}});
- const abort=new AbortController();
- async function refreshSeason(){try{
-  const r=await fetch('/api/navigation-season',{signal:AbortSignal.any([abort.signal,AbortSignal.timeout(10000)])});if(!r.ok)throw new Error();
-  const {endsAt}=await r.json();const remaining=Date.parse(endsAt)-Date.now();
-  season.textContent=Number.isFinite(remaining)&&remaining>0?(en?`${Math.ceil(remaining/86400000)} days left`:`Còn ${Math.ceil(remaining/86400000)} ngày`):(en?'Season ended':'Đã hết mùa');
- }catch{if(!abort.signal.aborted)season.textContent=en?'Season unavailable':'Chưa tải được mùa';}}
- void refreshSeason();const timer=setInterval(()=>{if(!document.hidden)void refreshSeason();},60000);
- window.addEventListener('pagehide',event=>{abort.abort();clearInterval(timer);observer.disconnect();if(!event.persisted)mobile.removeEventListener('change',closeProfile);},{once:true});
+ window.addEventListener('pagehide',event=>{observer.disconnect();if(!event.persisted)mobile.removeEventListener('change',closeProfile);},{once:true});
 }

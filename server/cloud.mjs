@@ -104,7 +104,7 @@ export function createCloudHandler({env=process.env,fetcher=fetch}={}){
       }
       if(route==='navigation-season'&&req.method==='GET'){
         const now=encodeURIComponent(new Date().toISOString());
-        const rows=await request('/rest/v1/shop_seasons?select=ends_at&starts_at=lte.'+now+'&ends_at=gt.'+now+'&order=ends_at.asc&limit=1');
+        const rows=await request('/rest/v1/shop_seasons?select=ends_at&starts_at=lte.'+now+'&or=(ends_at.is.null,ends_at.gt.'+now+')&order=ends_at.asc&limit=1');
         res.setHeader('Cache-Control','public, s-maxage=60, stale-while-revalidate=60');
         return send(200,{endsAt:rows[0]?.ends_at??null});
       }

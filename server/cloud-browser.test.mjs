@@ -140,7 +140,7 @@ test('shop translates catalogue, preview, confirmation and season in English', {
     const state={cb:10000,zn:30,rerolls:0,catalog:{reroll:[50],crates:{},utilities:{},wheel:{single:1,batches:[1,5,10],bands:[]}},
       offers:[{id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',tier:'white',skin:skins[0],price:300,currency:'CB',purchased:false}],
       inventory:skins.slice(1).map(skin=>({id:skin.id,kind:'skin',equipped:false,skin})),result:[{skin:skins[0]}],crates:{},
-      season:{id:'season_01',name:'Kỷ Nguyên Từ Trường & Lượng Tử',endsAt:'2026-12-08T16:59:59Z',spins:0,milestones:[]}};
+      season:{id:'season_01',name:'Kỷ Nguyên Từ Trường & Lượng Tử',endsAt:null,spins:0,milestones:[]}};
     const nameRequests=[];const red=state.inventory.find(item=>item.id==='s1_red_crimson_core');red.customName='Original';red.nameRequired=false;
     const db=fakeDatabase();const id='11111111-1111-4111-8111-111111111111';db.profiles.set(id,{id,name:'Fixture Player'});
     const handler=createCloudHandler({env:{SUPABASE_URL:'https://db.test',SUPABASE_ANON_KEY:'public-test',SUPABASE_SERVICE_ROLE_KEY:'private-test'},
@@ -180,6 +180,7 @@ test('shop translates catalogue, preview, confirmation and season in English', {
     assert.doesNotMatch(await page.locator('#shop-content').innerText(),/[ăâđêôơưĂÂĐÊÔƠƯ\u1ea0-\u1ef9]/);
     await page.locator('#shop-tabs').getByRole('button',{name:'Season Wheel',exact:true}).click();
     await expect(page.locator('#shop-content h3').last()).toHaveText('The Magnetic & Quantum Era');
+    await expect(page.locator('#shop-content').getByText(/^Ends /)).toHaveCount(0);
     await page.locator('#shop-tabs').getByRole('button',{name:'Inventory',exact:true}).click();
     const redCard=page.locator('.shop-card').filter({has:page.getByRole('heading',{name:'Original',exact:true})});
     await redCard.getByRole('button',{name:'Rename',exact:true}).click();
