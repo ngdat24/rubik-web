@@ -12,11 +12,12 @@ async function prepare(page: Page) {
 
 async function placement(page: Page) {
   return page.evaluate(() => {
-    const c = document.querySelector('#onboarding-tour .ob-card')!.getBoundingClientRect();
+    const el = document.querySelector('#onboarding-tour .ob-card') as HTMLElement;
+    const c = el.getBoundingClientRect();
     const vw = document.documentElement.clientWidth, vh = innerHeight;
     return {
       inside: c.left >= -0.5 && c.top >= -0.5 && c.right <= vw + 0.5 && c.bottom <= vh + 0.5,
-      overflow: document.documentElement.scrollWidth > innerWidth
+      overflow: document.documentElement.scrollWidth > innerWidth || el.scrollWidth > el.clientWidth + 1
     };
   });
 }

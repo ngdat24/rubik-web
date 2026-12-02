@@ -81,6 +81,7 @@
   width: 340px;
   max-width: calc(100vw - 24px);
   padding: 14px 16px 14px;
+  overflow-x: hidden;
   overflow-y: auto;
   pointer-events: auto;
   border: 1.5px solid transparent;
@@ -187,17 +188,19 @@
 }
 .ob-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 10px;
   margin-top: 2px;
 }
 .ob-dots {
   display: inline-flex;
-  gap: 5px;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 .ob-dot {
-  width: 14px;
+  width: 8px;
   height: 3px;
   border-radius: 99px;
   background: var(--line-hover);
@@ -208,6 +211,7 @@
 .ob-buttons {
   display: flex;
   gap: 8px;
+  margin-left: auto;
 }
 .ob-card .ob-back,
 .ob-card .ob-next {
