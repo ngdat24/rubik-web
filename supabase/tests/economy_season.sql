@@ -20,6 +20,21 @@ begin
   perform public.economy_change_balance(b,'CB',300,'test',null);
   perform public.economy_change_balance(a,'ZN',8,'test',null);
   perform public.economy_change_balance(b,'ZN',2,'test',null);
+
+  update public.shop_seasons set starts_at=statement_timestamp()-interval '21 days',
+    ends_at=null,legacy_shop_unlock_at=null where id='season_01';
+  result:=public.skin_shop_action(a,'get','{}',null)->'season';
+  if result->>'id' is distinct from 'season_01' or result->'endsAt' is distinct from 'null'::jsonb
+    then raise exception 'Indefinite season missing from shop: %',result; end if;
+  begin
+    perform public.economy_close_season('season_01');
+    raise exception 'Indefinite season was closed';
+  exception when raise_exception then
+    if sqlerrm<>'season_not_closed' then raise; end if;
+  end;
+  if (public.economy_maintain()->>'seasons')::integer<>0 or
+    public.economy_wallet_snapshot(a)<>'{"cb":501,"zn":8}' then raise exception 'Indefinite season reset the wallet'; end if;
+
   insert into public.race_lobbies(id,owner_id,seed,round_id,start_ms,players,expires_ms)
     values('SEASON01',a,'test',round_code,stamp-83000,jsonb_build_array(
       jsonb_build_object('id',a,'present',true,'until',stamp+1000,'runs','[]'::jsonb),

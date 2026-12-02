@@ -39,7 +39,7 @@ type Snapshot = {
   catalog:Catalog;
   cb:number; zn:number; offers:Offer[]; rerolls:number; inventory:Item[]; result:Prize[];
   crates:Record<Crate,{enabled:boolean;purpleMisses:number;goldMisses:number}>;
-  season:{id:string; name:string; endsAt:string; spins:number; milestones:number[]}|null;
+  season:{id:string; name:string; endsAt:string|null; spins:number; milestones:number[]}|null;
 };
 type Action =
   | {action:'name_prometheus';name:string}
@@ -491,8 +491,9 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
     }
     const counter=node('p',format('{count} lượt đã quay',{count:season.spins}));counter.className='shop-season-spin-count';
     const track=node('div');track.className='shop-season-progress-track';track.append(progress,milestones);journey.append(counter,track);
-    body.append(node('h3',t(season.name)),node('p',format('Kết thúc {date}',{date:dateTime(season.endsAt)})),
-      node('p',odds(state.catalog.wheel.bands)));
+    body.append(node('h3',t(season.name)));
+    if(season.endsAt!==null)body.append(node('p',format('Kết thúc {date}',{date:dateTime(season.endsAt)})));
+    body.append(node('p',odds(state.catalog.wheel.bands)));
     if (completed) spinActions.append(node('p',t('Bạn đã hoàn thành vòng quay mùa giải.')));
     else for (const selection of state.catalog.wheel.batches.filter(quantity=>quantity===1||quantity===5)) {
       const quantity=Math.min(selection,30-season.spins), cost=quantity*state.catalog.wheel.single;
