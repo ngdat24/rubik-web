@@ -57,11 +57,16 @@ it('keeps the completed Prometheus solve after celebration and requires an expli
   let complete!:()=>void;const completion=new Promise<void>(resolve=>{complete=resolve;});
   const f=setup(true,false,completion);f.click();f.click();f.solve();
   expect(f.element('timer-start').disabled).toBe(true);expect(f.prepare).toHaveBeenCalledOnce();
+  expect(f.controller.applyMove('R',performance.now()+1000)).toBe(false);
   complete();await Promise.resolve();await Promise.resolve();
   expect(f.element('timer-start').disabled).toBe(false);
   expect(f.element('timer-phase').textContent).toBe('Đã kết thúc');
   expect(f.controller.isSolved()).toBe(true);expect(f.prepare).toHaveBeenCalledOnce();
-  expect(f.controller.applyMove('R',performance.now()+1000)).toBe(false);
+  const result=f.element('timer-readout').textContent;
+  expect(f.controller.applyMove('R',performance.now()+1000)).toBe(true);
+  expect(f.controller.isSolved()).toBe(false);
+  expect(f.element('timer-phase').textContent).toBe('Đã kết thúc');
+  expect(f.element('timer-readout').textContent).toBe(result);
   f.click();expect(f.prepare).toHaveBeenCalledTimes(2);
   expect(f.element('timer-phase').textContent).toContain('Sẵn sàng');
 });

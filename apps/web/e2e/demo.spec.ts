@@ -73,8 +73,9 @@ test('timer flow, focused Space, rotations, solved result and next scramble stay
  for(const move of scramble.reverse()){
   const face=move[0]!.toLowerCase();await page.keyboard.press(move.endsWith('2')?'Alt+'+face:move.endsWith("'")?face:'Shift+'+face);
  }
- await expect(page.locator('#timer-phase')).toContainText('Sẵn sàng');await expect(page.locator('#timer-readout')).not.toHaveText('DNF');
+ await expect(page.locator('#timer-phase')).toContainText('Đã kết thúc');await expect(page.locator('#timer-readout')).not.toHaveText('DNF');
  await expect(page.locator('#key-settings-open')).toBeEnabled();
+ await page.keyboard.press('Space');await expect(page.locator('#timer-phase')).toContainText('Sẵn sàng');
  await page.keyboard.press('Space');await expect(page.locator('#timer-phase')).toContainText('Inspection');
  expect(errors).toEqual([]);
 });

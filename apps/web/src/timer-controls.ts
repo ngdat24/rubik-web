@@ -29,8 +29,10 @@ export function attachTimer(controller: CubeController, newScramble: () => void|
     target.addEventListener(type,listener,capture);listeners.push(()=>target.removeEventListener(type,listener,capture));
   };
   const running=()=>timer.phase==='inspecting'||timer.phase==='solving';
+  const armedWaiting=()=>timer.phase==='idle'&&timer.armed;
   const sync=():void=>{
-    if(running())controller.unlockInput('timer');else controller.lockInput('timer');
+    // Mở xoay tự do mọi lúc trừ khi đã bấm Space trộn (Sẵn sàng chờ inspection) hoặc đang chuẩn bị/ăn mừng.
+    if(armedWaiting()||preparingNext||celebrating)controller.lockInput('timer');else controller.unlockInput('timer');
     for(const node of document.querySelectorAll<HTMLButtonElement|HTMLSelectElement>('#cube-size,#reset,#key-settings-open')) node.disabled=running()||celebrating||preparingNext;
     start.disabled=running()||celebrating||preparingNext;cancel.disabled=!running();
     start.textContent=preparingNext?t('Đang chuẩn bị scramble…'):timer.phase==='finished'||!timer.armed?t("Chuẩn bị scramble"):t("Bắt đầu inspection");
@@ -87,8 +89,8 @@ export function attachTimer(controller: CubeController, newScramble: () => void|
     sync();show();
   });
   const unreplaced=controller.onStateReplaced(()=>{if(!preparingNext)lastResult=undefined;timer.disarm();sync();show();historyUI.render();});
-  const unmove=controller.onMoveApplied(e=>timer.recordMove(e.move,e.stateAfter,e.t));
-  controller.setMoveGate((move,stamp)=>timer.canApply(move,stamp));
+  const unmove=controller.onMoveApplied(e=>{if(running())timer.recordMove(e.move,e.stateAfter,e.t);});
+  controller.setMoveGate((move,stamp)=>running()?timer.canApply(move,stamp):(!armedWaiting()&&!preparingNext&&!celebrating));
   const begin=(stamp:number):void=>{
     if(celebrating||preparingNext)return;
     if(controller.lockedBy.has('context')){message.textContent=t("Đang chờ khôi phục đồ họa.");return;}
@@ -103,13 +105,14 @@ export function attachTimer(controller: CubeController, newScramble: () => void|
   };
   const requestCancel=():void=>{if(running()&&!document.querySelector('dialog[open]'))dialog.showModal();};
   const editing=(event:Event)=>event.composedPath().some(t=>t instanceof HTMLElement&&(t.matches('input,textarea,select')||t.isContentEditable));
+  const tourButton=(event:Event)=>event.composedPath().some(t=>t instanceof HTMLElement&&t.matches('#onboarding-tour button, #onboarding-inventory-tip button'));
   on(window,'keydown',event=>{
     const e=event as KeyboardEvent;
     if(e.isComposing||editing(e)||e.ctrlKey||e.metaKey||e.altKey||document.querySelector('dialog[open]'))return;
-    if(e.code==='Space'){e.preventDefault();if(!e.repeat&&!e.shiftKey)begin(e.timeStamp);}
+    if(e.code==='Space'){if(tourButton(e))return;e.preventDefault();if(!e.repeat&&!e.shiftKey)begin(e.timeStamp);}
     else if(e.code==='Escape'&&!e.repeat&&running()){e.preventDefault();requestCancel();}
   },true);
-  on(window,'keyup',event=>{const e=event as KeyboardEvent;if(e.code==='Space'&&!editing(e)&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!document.querySelector('dialog[open]'))e.preventDefault();},true);
+  on(window,'keyup',event=>{const e=event as KeyboardEvent;if(e.code==='Space'&&!editing(e)&&!tourButton(e)&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!document.querySelector('dialog[open]'))e.preventDefault();},true);
   on(start,'click',event=>begin(event.timeStamp));on(cancel,'click',requestCancel);
   on(element('timer-keep'),'click',()=>dialog.close());
   on(element('timer-confirm-cancel'),'click',()=>{

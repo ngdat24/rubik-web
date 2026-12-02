@@ -8,19 +8,36 @@ async function prepare(page:Page,size='3'){
  return (await page.locator('#scramble-text').textContent())!.trim().split(/\s+/);
 }
 
-for(const size of ['2','3'])test(`completed ${size}x${size} run is saved once, auto-scrambles and rejects input until inspection`,async({page})=>{
+for(const size of ['2','3'])test(`completed ${size}x${size} run allows free turns before/after solve and rejects input while armed`,async({page})=>{
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
- const moves=await prepare(page,size);await page.locator('#timer-start').focus();await page.keyboard.press('Space');
+ await page.goto('/?diagnostics=1');await expect(page.locator('canvas')).toBeVisible();await page.selectOption('#cube-size',size);
+ await page.locator('#workspace-tools summary').click();await page.locator('#instant').check();
+ await page.locator('#viewport').click({position:{x:5,y:5}});
+ // Trước khi bấm Space trộn: được xoay tự do, không tạo lượt giải.
+ await page.keyboard.press('r');
+ await expect(page.locator('#cube-description')).toContainText('Đang luyện tập');
+ await expect(page.locator('#solve-history li')).toHaveCount(0);
+ // Bấm chuẩn bị scramble: tự đưa về khối gốc + trộn chính xác.
+ await page.locator('#timer-start').click();
+ const moves=(await page.locator('#scramble-text').textContent())!.trim().split(/\s+/);
+ await page.locator('#timer-start').focus();await page.keyboard.press('Space');
  await expect(page.locator('#timer-phase')).toContainText('Inspection');
  await page.keyboard.press('x');await page.keyboard.press('Shift+x');await expect(page.locator('#solve-history li')).toHaveCount(0);
  for(const move of moves.reverse())await page.keyboard.press(move.endsWith('2')?'Alt+'+move[0]!.toLowerCase():move.endsWith("'")?move[0]!.toLowerCase():'Shift+'+move[0]!.toLowerCase());
- await expect(page.locator('#timer-phase')).toContainText('Sẵn sàng');await expect(page.locator('#cube-description')).toContainText('Đã trộn');await expect(page.locator('#solve-history li')).toHaveCount(1);
+ await expect(page.locator('#timer-phase')).toContainText('Đã kết thúc');await expect(page.locator('#solve-history li')).toHaveCount(1);
  const result=await page.locator('#timer-readout').textContent();
+ // Sau khi giải xong: lại xoay tự do tiếp, không tạo lượt giải ảo.
+ await page.keyboard.press('r');
+ await expect(page.locator('#cube-description')).toContainText('Đang luyện tập');
+ await expect(page.locator('#solve-history li')).toHaveCount(1);await expect(page.locator('#timer-readout')).toHaveText(result!);
+ // Bấm Space trộn ván mới: về khối gốc + scramble và khóa input cho tới khi Space lần 2 (inspection).
+ await page.keyboard.press('Space');
+ await expect(page.locator('#timer-phase')).toContainText('Sẵn sàng');await expect(page.locator('#cube-description')).toContainText('Đã trộn');
  await page.keyboard.press('r');await page.keyboard.press('x');
  await page.locator('canvas').scrollIntoViewIfNeeded();
  const target=await page.evaluate((n)=>(window as any).rubikDiagnostics(true).pickTargets.find((p:any)=>Math.floor(p.index/(n*n))===2),Number(size));
  await page.mouse.move(target.x,target.y);await page.mouse.down();await page.mouse.move(target.x+90,target.y,{steps:8});await page.mouse.up();
- await expect(page.locator('#solve-history li')).toHaveCount(1);await expect(page.locator('#timer-readout')).toHaveText(result!);await expect(page.locator('#cube-description')).toContainText('Đã trộn');
+ await expect(page.locator('#solve-history li')).toHaveCount(1);await expect(page.locator('#cube-description')).toContainText('Đã trộn');
  expect(await page.evaluate(()=>(window as any).rubikDiagnostics().pending)).toBe(0);expect(errors).toEqual([]);
  await page.keyboard.press('Space');await expect(page.locator('#timer-phase')).toContainText('Inspection');
 });
@@ -38,13 +55,14 @@ test('cancel during inspection and solving saves nothing and focused Space does 
  }
 });
 
-test('+2 result is saved before auto-scramble and Space starts the next inspection',async({page})=>{
+test('+2 result is saved and Space prepares next scramble then inspection',async({page})=>{
  await page.clock.install();const moves=await prepare(page,'2');
  await page.locator('#timer-start').click();await page.clock.fastForward(16000);
  for(const move of moves.reverse())await page.keyboard.press(move.endsWith('2')?'Alt+'+move[0]!.toLowerCase():move.endsWith("'")?move[0]!.toLowerCase():'Shift+'+move[0]!.toLowerCase());
  await expect(page.locator('#solve-history li')).toHaveCount(1);await expect(page.locator('#solve-history li')).toContainText('gốc +2');
- await expect(page.locator('#timer-phase')).toContainText('Sẵn sàng');
+ await expect(page.locator('#timer-phase')).toContainText('Đã kết thúc');
  await expect(page.locator('#timer-readout')).toContainText('(+2)');
+ await page.keyboard.press('Space');await expect(page.locator('#timer-phase')).toContainText('Sẵn sàng');
  await page.keyboard.press('Space');await expect(page.locator('#timer-phase')).toContainText('Inspection');
 });
 
