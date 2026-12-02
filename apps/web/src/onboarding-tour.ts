@@ -401,7 +401,7 @@ export function mountOnboardingTour(account?: CloudAccount, page: PageKind = 'ho
       const target = document.querySelector<HTMLButtonElement>('#shop-tabs [data-tab="inventory"]');
       if (!target || !dialog.open) {dismissMiniTip(); return;}
       const r = target.getBoundingClientRect();
-      const vw = window.innerWidth, vh = window.innerHeight;
+      const vw = document.documentElement.clientWidth, vh = window.innerHeight;
       const w = Math.min(264, vw - MARGIN * 2);
       tip.style.width = w + 'px';
       const h = tip.offsetHeight;
@@ -474,10 +474,16 @@ export function mountOnboardingTour(account?: CloudAccount, page: PageKind = 'ho
         if (room < (horizontal ? MIN_CARD : MIN_ROOM)) continue;
         const size = measure(horizontal ? Math.min(maxWidth, room) : maxWidth, horizontal ? vh - MARGIN * 2 : room);
         if (!size) continue;
-        const left = side === 'right' ? hole.right + gap : side === 'left' ? hole.left - gap - size.width
-          : clamp(cx - size.width / 2, MARGIN, vw - MARGIN - size.width);
-        const top = side === 'bottom' ? hole.bottom + gap : side === 'top' ? hole.top - gap - size.height
-          : clamp(cy - size.height / 2, MARGIN, vh - MARGIN - size.height);
+        const left = clamp(
+          side === 'right' ? hole.right + gap : side === 'left' ? hole.left - gap - size.width : cx - size.width / 2,
+          MARGIN,
+          Math.max(MARGIN, vw - MARGIN - size.width)
+        );
+        const top = clamp(
+          side === 'bottom' ? hole.bottom + gap : side === 'top' ? hole.top - gap - size.height : cy - size.height / 2,
+          MARGIN,
+          Math.max(MARGIN, vh - MARGIN - size.height)
+        );
         return {side, gap, left, top, ...size};
       }
     }
@@ -521,7 +527,7 @@ export function mountOnboardingTour(account?: CloudAccount, page: PageKind = 'ho
     frame = 0;
     if (!isOpen || paused) return;
     const step = steps[currentId];
-    const vw = window.innerWidth, vh = window.innerHeight;
+    const vw = document.documentElement.clientWidth, vh = window.innerHeight;
     const box = targetBox(step);
     const hole: Box = box
       ? {left: Math.max(0, box.left - PAD), top: Math.max(0, box.top - PAD), right: Math.min(vw, box.right + PAD), bottom: Math.min(vh, box.bottom + PAD)}
