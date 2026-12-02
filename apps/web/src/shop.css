@@ -531,6 +531,66 @@
   color: var(--text);
   overflow-wrap: anywhere;
 }
+.shop-card-title-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: 100%;
+  margin: 0 0 8px;
+}
+.shop-card-title-row h3 {
+  margin: 0;
+  min-width: 0;
+}
+.shop-rename-trigger {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.shop-rename-trigger:hover:not(:disabled) {
+  background: var(--panel-hover);
+  border-color: var(--line-hover);
+  color: var(--text);
+}
+.shop-rename-trigger:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.shop-rename-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 16px 14px;
+  background: rgba(13, 14, 17, 0.96);
+  border-radius: inherit;
+  overflow-y: auto;
+}
+.shop-rename-overlay[hidden] {
+  display: none;
+}
+.shop-rename-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.shop-rename-actions .shop-btn {
+  flex: 1 1 auto;
+}
 .shop-card p {
   margin: 0 0 8px;
   font-size: 12.5px;
@@ -875,18 +935,11 @@
   border-color: var(--tier-blue-border);
   color: var(--tier-blue);
 }
-.champion-card h3 {
+.champion-card h3,
+.champion-card h3.champion-skin-name {
   color: var(--tier-gold);
-}
-.champion-skin-name {
-  display: inline-block;
-  padding: 3px 10px;
-  background: var(--tier-gold-bg);
-  border: 1px solid var(--tier-gold-border);
-  border-radius: var(--radius-pill);
+  font-weight: 700;
   overflow-wrap: anywhere;
-  color: var(--tier-gold) !important;
-  font-weight: 650;
 }
 .champion-name-form {
   width: 100%;
@@ -894,6 +947,19 @@
   padding-top: 12px;
   border-top: 1px solid var(--line);
   text-align: left;
+}
+.shop-rename-overlay .champion-name-form {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.shop-rename-overlay .champion-name-form button[type="submit"] {
+  margin-top: 0;
+  width: auto;
+}
+.shop-rename-overlay .shop-confirmation {
+  margin: 10px 0 0;
+  padding: 10px;
 }
 .champion-name-form label {
   display: flex;
@@ -1123,6 +1189,7 @@
   #shop-dialog .shop-btn,
   #shop-dialog .shop-back-btn,
   #shop-dialog .shop-nav-tab,
+  #shop-dialog .shop-rename-trigger,
   #shop-dialog .shop-pity-fill,
   #shop-preview .shop-preview-bar button,
   #shop-preview-close {

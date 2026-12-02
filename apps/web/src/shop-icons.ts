@@ -334,3 +334,20 @@ export function utilitySvg(id: string): SVGSVGElement {
   }
   return svg;
 }
+
+/** Icon bút chì nhỏ gọn cho nút đặt/đổi tên skin trên tiêu đề thẻ. */
+export function editPencilIcon(): SVGSVGElement {
+  const svg = svgEl('svg', {
+    viewBox: '0 0 16 16',
+    width: 13,
+    height: 13,
+    'aria-hidden': 'true',
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': 1.6,
+    'stroke-linecap': 'round',
+    'stroke-linejoin': 'round'
+  });
+  svg.append(svgEl('path', {d: 'M11.5 2.5a1.414 1.414 0 0 1 2 2L5.25 12.75 2 13.5l.75-3.25Z'}));
+  return svg;
+}
