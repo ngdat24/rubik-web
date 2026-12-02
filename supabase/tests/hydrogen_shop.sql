@@ -16,7 +16,7 @@ do $$
 declare
   player uuid := 'f1111111-1111-4111-8111-111111111111';
   guest uuid := 'f2222222-2222-4222-8222-222222222222';
-  ref uuid := gen_random_uuid(); state jsonb; opened jsonb; first_skin text; stale_offer text;
+  ref uuid := gen_random_uuid(); state jsonb; opened jsonb; first_skin text; stale_offer text; starter_count integer;
 begin
   if (select count(*) from public.shop_skins) <> 30 then raise exception 'Missing catalogue'; end if;
   begin
@@ -30,16 +30,19 @@ begin
   if (state->>'cb')::int <> 0 or (state->>'zn')::int <> 0 or jsonb_array_length(state->'offers') <> 4 then
     raise exception 'Incorrect starter wallet or offers';
   end if;
+  starter_count := jsonb_array_length(state->'inventory');
 
   perform public.economy_change_balance(player,'CB',250,'test',null);
   opened := public.skin_shop_action(player,'open_crate','{"crate":"core","quantity":1}',ref);
   state := public.skin_shop_action(player,'open_crate','{"crate":"core","quantity":1}',ref);
   first_skin := opened->'result'->0->'skin'->>'id';
-  if (state->>'cb')::int <> 50 or state->'result' <> opened->'result' or jsonb_array_length(state->'inventory') <> 1 then
+  if (state->>'cb')::int <> 50 or state->'result' <> opened->'result'
+    or jsonb_array_length(state->'inventory') <> starter_count + 1 then
     raise exception 'Retry spent twice or returned a different prize';
   end if;
   state := public.skin_shop_action(player,'equip_skin',jsonb_build_object('id',first_skin),gen_random_uuid());
-  if not (state->'inventory'->0->>'equipped')::boolean then raise exception 'Equip failed'; end if;
+  if not exists (select 1 from jsonb_array_elements(state->'inventory') as item
+    where item->>'id'=first_skin and (item->>'equipped')::boolean) then raise exception 'Equip failed'; end if;
   state := public.skin_inventory(player,false,null);
   if state->>'equipped' is distinct from first_skin then raise exception 'Legacy read missed shop equip'; end if;
   if jsonb_array_length(state->'skins'->0->'colors')<>6 then raise exception 'Legacy palette malformed'; end if;

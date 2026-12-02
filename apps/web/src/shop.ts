@@ -1,6 +1,7 @@
 import {CubeController} from '@rubik/controller';
 import {CubeRenderer} from '@rubik/renderer';
 import type {CloudAccount} from './account.js';
+import {accessUrl} from './auth-client.js';
 import {attachDrag} from './drag.js';
 import {attachKeyboard} from './keyboard.js';
 import {language, t} from './i18n.js';
@@ -26,6 +27,25 @@ type Skin = {
 type Crate = 'core' | 'maglev' | 'quantum';
 type Offer = {id:string; tier:Tier; skin:Skin|null; price:number; currency:Currency; purchased:boolean};
 type Item = {id:string; kind:'skin'|'utility'; equipped:boolean; expiresAt:string|null; skin:Skin|null;customName?:string|null;nameRequired?:boolean};
+const starterSakuraId = 's1_epic_maglev_coil_01';
+const guestSkinKey = 'rubik.guest-sakura-equipped';
+const sakuraAtlases = (kind:'map'|'normal') => Object.fromEntries(
+  ['U','R','F','D','L','B'].map(face=>[face,`/assets/skins/s1_epic_japan_sakura_01/${kind}_${face.toLowerCase()}.png`])
+);
+const STARTER_SAKURA_SKIN:Skin = {
+  id:starterSakuraId, name:'Phú Sĩ Anh Đào', tier:'purple',
+  appearance:{
+    geometry:{borderless:false,sticker_corner_ratio:0.12},
+    body:{color:'#141118',roughness:0.3,metalness:0.25},
+    layers:{
+      layer_1_base:{
+        face_colors:{U:'#E6EBF2',D:'#D49B1A',F:'#16855E',B:'#1E52A8',L:'#D4551A',R:'#CF4268'},
+        texture_replaces_color:true,tile_atlases:sakuraAtlases('map'),normal_atlases:sakuraAtlases('normal')
+      },
+      layer_2_surface:{material_type:'translucent',roughness:0.22,metalness:0.08,opacity:1,normal_scale:0.45}
+    }
+  }
+};
 type Prize = {skin?:Skin; refund?:{amount:number;currency:Currency}; currency?:Currency; amount?:number; milestone?:number; utility?:string};
 type DrawBand = {id:string;weight:number};
 type CrateRule = {currency:Currency;single:number;quantity:number;batch:number;purple:number;gold:number;bands:DrawBand[]};
@@ -130,6 +150,11 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
   const abort = new AbortController();
   let active:Tab = 'skins';
   let snapshot:Snapshot|undefined;
+  let guestSkinEquipped = false;
+  if (!account) {
+    try {guestSkinEquipped = sessionStorage.getItem(guestSkinKey) === '1';} catch {/* Use in-memory state. */}
+    if (guestSkinEquipped) equip(STARTER_SAKURA_SKIN.appearance);
+  }
   let pending:(Action & {requestId:string})|undefined;
   let releasePreview:(()=>void)|undefined;
   let equippedKey = '';
@@ -503,7 +528,7 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
         selection===1 ? 'shop-btn-spin-one' : 'shop-btn-spin-five'));
     }
   };
-  const showInventory = (state:Snapshot) => {
+  const showInventory = (items:Item[]) => {
     const toolbar = node('div');
     toolbar.className = 'shop-inventory-bar';
     const sizes=node('div');sizes.className='shop-size-switch';sizes.setAttribute('aria-label',t('Kích thước skin'));
@@ -512,11 +537,11 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
       trigger.setAttribute('aria-pressed',String(inventorySize===size));sizes.append(trigger);
     }
     toolbar.append(sizes);
-    const equipped = inventorySize===3&&state.inventory.some(item=>item.kind === 'skin' && item.equipped);
+    const equipped = inventorySize===3&&items.some(item=>item.kind === 'skin' && item.equipped);
     if (equipped||champions.isEquipped(inventorySize)) {
       toolbar.append(button(t('Dùng màu Rubik mặc định'),() => {
-        if(!canPreview()){status.textContent=t('Chờ lượt giải kết thúc để đổi skin.');return;}
-        if(inventorySize===3)void load({action:'equip_skin',id:null,requestId:newId()});
+        if(inventorySize===3)changeSkin(null);
+        else if(!canPreview())status.textContent=t('Chờ lượt giải kết thúc để đổi skin.');
         else void champions.clear(inventorySize);
       },busy || champions.busy || Boolean(pending),'shop-btn shop-btn-default'));
     }
@@ -526,7 +551,7 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
     grid.className = 'shop-grid shop-grid--inventory';
     const championCard=champions.card(inventorySize,()=>void showPreview({id:'champion',name:`Champion ${inventorySize}×${inventorySize}`,tier:'gold',appearance:{}},inventorySize),busy||Boolean(pending));
     if(championCard)grid.append(championCard);
-    for (const item of state.inventory) {
+    for (const item of items) {
       if(inventorySize===2)continue;
       if (item.skin) {
         if(item.id==='s1_red_crimson_core'){
@@ -637,7 +662,7 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
   }
   function renderWallet(state?:Snapshot) {
     if (!state) {
-      wallet.textContent = t('Đăng nhập để tích lũy Cubit & Zenith');
+      wallet.replaceChildren();
       return;
     }
     const cbBadge = node('span');
@@ -665,8 +690,18 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
     status.textContent = busy ? t(pending?.action==='equip_skin'?'Đang lưu trang bị…':'Đang kết nối cửa hàng…') : error;
     content.replaceChildren();
     if (pending && !busy) content.append(button(t('Thử lại giao dịch'),()=>void load(pending),false,'shop-btn shop-btn-cb'));
+    if (!account) {
+      const login=node('a',t('Đăng nhập để giữ vĩnh viễn skin Phú Sĩ Anh Đào & tích lũy CB/ZN'));
+      login.className='shop-login-cta';
+      login.href=accessUrl('login');
+      content.append(login);
+      if (active==='inventory') showInventory([{
+        id:starterSakuraId,kind:'skin',equipped:guestSkinEquipped,expiresAt:null,skin:STARTER_SAKURA_SKIN
+      }]);
+      return;
+    }
     if (!snapshot) {
-      if (!busy && account) content.append(button(t('Tải lại cửa hàng'),()=>void load(),false,'shop-btn shop-btn-preview'));
+      if (!busy) content.append(button(t('Tải lại cửa hàng'),()=>void load(),false,'shop-btn shop-btn-preview'));
       return;
     }
     showPrizes(snapshot.result);
@@ -681,7 +716,8 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
       const image=node('img');image.src='/assets/skins/s1_red_prometheus_flame/preview-current.png';image.alt='Lửa thiêng Prometheus';image.width=image.height=240;image.className='prometheus-inventory-image';claim.append(image);
       claim.append(node('h3',t('Lửa thiêng Prometheus')),node('p',t('Bạn đã nhận quyền sở hữu. Đặt tên để hoàn tất nhận skin.')),prometheusNameForm(unclaimed));content.append(claim);
     }
-    ({skins:showSkins,crates:showCrates,utilities:showUtilities,season:showSeason,inventory:showInventory})[active](snapshot);
+    if(active==='inventory') showInventory(snapshot.inventory);
+    else ({skins:showSkins,crates:showCrates,utilities:showUtilities,season:showSeason})[active](snapshot);
   }
   function equipFrom(state:Snapshot) {
     const personal=state.inventory.find(item=>item.id==='s1_red_crimson_core'&&item.equipped&&!item.nameRequired);
@@ -745,17 +781,25 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
       if (!abort.signal.aborted) render();
     }
   }
+  function changeSkin(id:string|null) {
+    if(!canPreview()){status.textContent=t('Chờ lượt giải kết thúc để đổi skin.');return;}
+    if(account){void load({action:'equip_skin',id,requestId:newId()});return;}
+    guestSkinEquipped = id === starterSakuraId;
+    try {
+      if(guestSkinEquipped) sessionStorage.setItem(guestSkinKey,'1');
+      else sessionStorage.removeItem(guestSkinKey);
+    } catch {/* Keep the selection in this document. */}
+    equip(guestSkinEquipped ? STARTER_SAKURA_SKIN.appearance : undefined);
+    render();
+  }
   function equipSkinButton(id:string) {
     const saving=busy&&pending?.action==='equip_skin'&&pending.id===id;
-    return button(t(saving?'Đang lưu trang bị…':'Trang bị'),()=>{
-      if(!canPreview()){status.textContent=t('Chờ lượt giải kết thúc để đổi skin.');return;}
-      void load({action:'equip_skin',id,requestId:newId()});
-    },busy||champions.busy||Boolean(pending),'shop-btn shop-btn-equip');
+    return button(t(saving?'Đang lưu trang bị…':'Trang bị'),()=>changeSkin(id),
+      busy||champions.busy||Boolean(pending),'shop-btn shop-btn-equip');
   }
   const open = (tab:Tab) => {
     if (document.querySelector('dialog[open]')) return;
     dialog.showModal();
-    if (!account) error = t('Đăng nhập để tích lũy Cubit & Zenith');
     switchTab(tab);
     if (!pending) void load();
   };

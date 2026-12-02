@@ -240,6 +240,28 @@
 .shop-content {
   line-height: 1.5;
 }
+.shop-content:has(> .shop-login-cta:only-child) {
+  display: grid;
+  min-height: 100%;
+  place-items: center;
+}
+.shop-login-cta {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto 16px;
+  padding: 10px 16px;
+  border: 1px solid var(--tier-blue-border);
+  border-radius: var(--radius-pill);
+  background: var(--tier-blue-bg);
+  color: var(--tier-blue);
+  text-align: center;
+  text-decoration: underline;
+}
+.shop-login-cta:hover {
+  color: var(--text);
+  border-color: var(--aurora-teal);
+}
 .shop-content > h3 {
   margin: 4px 0 8px;
   font-size: 15px;
