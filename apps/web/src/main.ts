@@ -17,6 +17,7 @@ import {mountWallet} from './wallet.js';
 import {mountDailyQuests} from './daily-quests.js';
 import {mountWeeklyBoard} from './weekly-board.js';
 import {mountShop} from './shop.js';
+import {mountOnboardingTour} from './onboarding-tour.js';
 import {bindSkinEffects,readSkinLowFx,skinFxKey,skinLayout,skinPalette,skinSurface} from './skin-effects.js';
 import type {Appearance} from './skin-effects.js';
 
@@ -204,6 +205,7 @@ const shop=mountShop(account,appearance=>{equippedAppearance=appearance;updateAp
     championStyles.set(size,{options:style.championRendererOptions(design,'borderless',size),name:award.name??design.name,sound:design.interaction_fx.sound_file,size});
     updateAppearance();
   });
+const tour=mountOnboardingTour(account);
 if(controller) timerUI=attachTimer(controller,()=>onScramble(newId()),account,
   solve=>{
     queueMicrotask(updateAppearance);
@@ -212,10 +214,10 @@ if(controller) timerUI=attachTimer(controller,()=>onScramble(newId()),account,
       equippedEffects?.play(true);
       return livePrometheus?.finishSolve();
     }
-  },()=>!livePrometheus);
+  },()=>false);
 const onPageHide = (event: PageTransitionEvent): void => {
   if (!event.persisted) {pageDisposed=true;livePrometheus?.dispose();disposeCommunityChat();}
-  if (!event.persisted) { championMotion?.dispose(); championFrame?.dispose(); wallet.dispose(); disposeDailyQuests(); weekly.dispose(); shop.dispose(); equippedEffects?.dispose(); lowFx.removeEventListener('change',onLowFx); account?.dispose();clearInterval(viewLabelTimer); timerUI?.dispose(); detachDrag?.(); detachKeyboard?.(); keySettings.dispose(); controller?.dispose(); }
+  if (!event.persisted) { championMotion?.dispose(); championFrame?.dispose(); wallet.dispose(); disposeDailyQuests(); weekly.dispose(); shop.dispose(); tour.dispose(); equippedEffects?.dispose(); lowFx.removeEventListener('change',onLowFx); account?.dispose();clearInterval(viewLabelTimer); timerUI?.dispose(); detachDrag?.(); detachKeyboard?.(); keySettings.dispose(); controller?.dispose(); }
 };
 window.addEventListener('pagehide', onPageHide);
 if (import.meta.hot) import.meta.hot.dispose(() => {
@@ -225,7 +227,7 @@ if (import.meta.hot) import.meta.hot.dispose(() => {
   wallet.dispose();
   disposeDailyQuests();
   weekly.dispose();
-  shop.dispose();
+  shop.dispose(); tour.dispose();
   equippedEffects?.dispose();
   lowFx.removeEventListener('change',onLowFx);
   account?.dispose();

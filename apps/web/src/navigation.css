@@ -46,3 +46,15 @@
  .site-navigation .profile-nav .nav-item,.site-navigation .profile-nav #account-open{width:100%;font-size:13px;justify-content:flex-start;padding:12px 16px}
  .mode-options{min-width:145px}
 }
+
+/* Nút ? mở hướng dẫn nhanh (Onboarding Tour) */
+.site-navigation .nav-help{align-self:center;flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;margin:0 12px 0 auto;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--panel);color:var(--text-soft);font:700 13px/1 var(--font-mono);text-decoration:none;transition:background-color .15s ease,border-color .15s ease,color .15s ease}
+.site-navigation .nav-help:hover{border-color:var(--aurora-teal);background:var(--panel-hover);color:var(--text)}
+.site-navigation .nav-help:focus-visible{outline:2px solid var(--aurora-teal);outline-offset:2px}
+.site-navigation .nav-help+.language-menu{margin-left:0}
+@media(prefers-reduced-motion:reduce){.site-navigation .nav-help{transition:none}}
+@media(max-width:850px){
+ header.site-navigation{grid-template-columns:auto minmax(0,1fr) auto auto}
+ .site-navigation .nav-help{grid-column:3;grid-row:1;margin:0 6px 0 0}
+ .site-navigation .nav-help+.language-menu{grid-column:4;grid-row:1;margin:0}
+}

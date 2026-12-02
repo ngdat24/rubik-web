@@ -12,6 +12,11 @@ export function mountNavigation(en:boolean){
  const profileLink=account??Object.assign(document.createElement('a'),{href:'/?panel=profile'});
  shopLink.textContent=en?'Fashion':'Thời trang';profileLink.textContent=en?'Profile':'Hồ sơ';
  shopLink.classList.add('nav-item');profileLink.classList.add('nav-item');fashion.append(shopLink);profile.append(profileLink);
+ const help=document.createElement('a');help.className='nav-help';help.href='/?tour=1';help.textContent='?';
+ help.setAttribute('aria-label',en?'Quick tour':'Hướng dẫn nhanh');help.title=en?'Quick tour':'Hướng dẫn nhanh';
+ // Trang chủ mở tour tại chỗ; trang khác (hoặc tour chưa sẵn sàng) quay về /?tour=1.
+ help.addEventListener('click',event=>{if(!home)return;event.preventDefault();if(window.dispatchEvent(new CustomEvent('rubik-open-tour',{cancelable:true})))location.assign(help.href);});
+ header.append(help);
  const more=document.createElement('button');more.type='button';more.className='nav-more-toggle';
  more.setAttribute('aria-label',en?'Open profile menu':'Mở menu hồ sơ');more.setAttribute('aria-expanded','false');
  more.setAttribute('aria-controls','nav-profile-panel');more.innerHTML='<span aria-hidden="true">▾</span>';

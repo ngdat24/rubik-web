@@ -18,6 +18,7 @@ import {loadEquippedChampion} from './champion-equipped.js';
 import {mountChampionFrame} from './champion-frame.js';
 import {mountChampionMotion} from './champion-motion.js';
 import {mountCommunityChat} from './community-chat.js';
+import {mountOnboardingTour} from './onboarding-tour.js';
 
 interface Run {k:number;endT:number;preEvents:MoveEvent[];events:MoveEvent[]}
 interface Snapshot {
@@ -52,6 +53,7 @@ const stakeSelect=document.querySelector<HTMLSelectElement>('#race-stake');
 const stakeControls=document.querySelector<HTMLElement>('#race-wager-controls');
 let disposed=false,frame=0,poll=0;
 const cleanup:(()=>void)[]=[];
+if(solo){const tour=mountOnboardingTour(undefined,'time-limit');cleanup.push(()=>tour.dispose());}
 
 async function boot():Promise<void>{
   const board=solo?mountTimeLimitBoard():undefined;if(board)cleanup.push(board.dispose);
