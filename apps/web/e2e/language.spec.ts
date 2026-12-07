@@ -17,17 +17,22 @@ test('language selection translates static and dynamic UI and persists across pa
   await expect(page.locator('#timer-phase')).toContainText('Ready');
   await page.locator('#reset').click();
   await expect(page.locator('#cube-description')).toContainText('Solved');
-  for(const path of ['/race.html','/time-limit.html']){
+  const rulesPages = [
+    { path: '/race.html?room=ABCD1234', label: '1v1 Rules', firstRule: 'Same cube sequence, same start time' },
+    { path: '/time-limit.html', label: 'Time Limit Rules', firstRule: '3 minutes · 3s countdown' },
+  ];
+  for(const {path, label, firstRule} of rulesPages){
     await page.goto(path);
     await expect(page.locator('html')).toHaveAttribute('lang','en');
     expect(await page.locator('body').innerText()).not.toMatch(vietnamese);
     await expect(page.locator('title')).not.toContainText(vietnamese);
-    const rulesPopover = page.locator('details.tl-info-popover summary');
-    if (await rulesPopover.count()) {
-      await rulesPopover.first().click();
-      expect(await page.locator('body').innerText()).not.toMatch(vietnamese);
-      await rulesPopover.first().click();
-    }
+    const rulesTrigger = page.locator(`summary[aria-label="${label}"]`);
+    const rules = page.locator('details').filter({ has: rulesTrigger }).locator('ul');
+    await rulesTrigger.click();
+    await expect(rules).toBeVisible();
+    await expect(rules).toContainText(firstRule);
+    await expect(rules).not.toContainText(vietnamese);
+    await rulesTrigger.click();
     await page.setViewportSize({width:390,height:844});
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
     await page.setViewportSize({width:1280,height:900});

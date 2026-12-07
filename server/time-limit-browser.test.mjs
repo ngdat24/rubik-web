@@ -38,6 +38,23 @@ test('Time Limit: three solo modes, offline resume, deadline, cancellation and c
     const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));
     await page.clock.install();await page.addInitScript(()=>{const original=window.setTimeout;window.setTimeout=function(callback,delay,...args){if(delay===1000&&typeof callback==='function')window.timeLimitPoll=callback;return original.call(window,callback,delay,...args);};});
     await page.goto(base+'/time-limit.html');await expect(page.locator('#viewport canvas')).toBeVisible();await expect(page.locator('#race-message')).toContainText('Chọn danh mục');await expect(page.locator('#opponent-viewport')).toHaveCount(0);
+    const create=page.locator('#race-create');
+    await expect(create).toBeEnabled();
+    const focus=page.locator('#tl-focus-btn');
+    await focus.press('Space');
+    await expect(focus).toHaveAttribute('aria-pressed','true');
+    await expect(create).toBeEnabled();
+    await focus.press('Space');
+    const chatTab=page.locator('#tl-tab-chat');
+    await chatTab.press('Space');
+    await expect(chatTab).toHaveAttribute('aria-selected','true');
+    await expect(create).toBeEnabled();
+    await page.locator('#tl-tab-board').click();
+    const f2l=page.locator('[data-tl-mode="f2lRush"]');
+    await f2l.press('Space');
+    await expect(f2l).toHaveAttribute('aria-pressed','true');
+    await expect(create).toBeEnabled();
+    assert.equal(db.timeLimits.size,0);
     await page.locator('#race-fixed-keys').check();await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now())+60000));
     const tick=async ms=>{
       const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/time-limit'&&r.status()===200);
@@ -63,7 +80,12 @@ test('Time Limit: three solo modes, offline resume, deadline, cancellation and c
       // Browsing another board must never silently change the next game mode.
       await page.locator(`[data-time-mode="${mode==='oneFace'?'f2lRush':'oneFace'}"]`).click();
       await expect(page.locator('#race-mode')).toHaveValue(mode);await expect(page.locator('#time-limit-target')).toHaveText('Sẽ chơi: '+label);
-      await page.locator('#race-create').focus();await page.keyboard.press('Space');
+      if(mode==='oneFace'){
+        await page.evaluate(()=>document.activeElement?.blur());
+        await page.keyboard.press('Space');
+      }else{
+        await create.press('Space');
+      }
       await expect(page.locator('#race-create')).toBeDisabled();await expect(page.locator('#race-mode')).toBeDisabled();
       if(releaseCreate){await expect(page.locator('#race-message')).toContainText('Đang bắt đầu');releaseCreate();}
       await expect(page.locator('#race-message')).toContainText('Đã kết nối');
