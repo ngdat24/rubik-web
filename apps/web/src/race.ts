@@ -14,6 +14,7 @@ import {mountTimeLimitBoard} from './time-limit-board.js';
 import {bindSkinEffects,readSkinLowFx,skinLayout,skinPalette,skinSurface} from './skin-effects.js';
 import type {Appearance} from './skin-effects.js';
 import './style.css';
+import './time-limit.css';
 import {loadEquippedChampion} from './champion-equipped.js';
 import {mountChampionFrame} from './champion-frame.js';
 import {mountChampionMotion} from './champion-motion.js';
@@ -53,7 +54,82 @@ const stakeSelect=document.querySelector<HTMLSelectElement>('#race-stake');
 const stakeControls=document.querySelector<HTMLElement>('#race-wager-controls');
 let disposed=false,frame=0,poll=0;
 const cleanup:(()=>void)[]=[];
-if(solo){const tour=mountOnboardingTour(undefined,'time-limit');cleanup.push(()=>tour.dispose());}
+const tlPbKey=(m:string)=>`rubik.tl.pb.${m}`;
+const readTlPb=(m:string):number|null=>{try{const v=Number(localStorage.getItem(tlPbKey(m)));return Number.isFinite(v)&&v>0?v:null;}catch{return null;}};
+const writeTlPb=(m:string,score:number)=>{try{localStorage.setItem(tlPbKey(m),String(score));}catch{/* Optional PB storage. */}};
+let liveTicket:{mode:string;ticket:string}|null=null;
+const formatTicketBadge=(ticket:string)=>
+  ticket==='free_ticket'?translate('Đã dùng vé miễn phí')
+  :ticket==='paid_ticket'?translate('Phí lượt: 100 CB')
+  :translate('Luyện tập miễn phí');
+const syncTlModePills=()=>{
+  if(!solo)return;
+  const val=mode.value;
+  for(const pill of document.querySelectorAll<HTMLButtonElement>('[data-tl-mode]')){
+    pill.setAttribute('aria-pressed',String(pill.dataset.tlMode===val));
+    pill.disabled=mode.disabled;
+  }
+  const pbEl=document.getElementById('tl-stat-pb');
+  if(pbEl){const pb=readTlPb(val);pbEl.textContent=pb===null?'—':String(pb);}
+  const badge=document.getElementById('tl-ticket-badge');
+  if(badge){
+    badge.textContent=liveTicket&&liveTicket.mode===val
+      ?formatTicketBadge(liveTicket.ticket)
+      :val==='fullSolve'?translate('1 vé miễn phí/ngày · 100 CB'):translate('Miễn phí');
+  }
+};
+if(solo){
+  const tour=mountOnboardingTour(undefined,'time-limit');cleanup.push(()=>tour.dispose());
+  syncTlModePills();
+  const modeGroup=document.getElementById('race-lobby-controls');
+  modeGroup?.addEventListener('click',e=>{
+    const pill=(e.target as Element|null)?.closest<HTMLButtonElement>('[data-tl-mode]');
+    if(!pill||mode.disabled)return;
+    mode.value=pill.dataset.tlMode??'fullSolve';
+    mode.dispatchEvent(new Event('change',{bubbles:true}));
+    syncTlModePills();
+  });
+  mode.addEventListener('change',syncTlModePills);
+
+  // Tabbed Panel cột phải: Bảng xếp hạng | Kênh chat
+  const tabBoard=document.getElementById('tl-tab-board'),tabChat=document.getElementById('tl-tab-chat');
+  const paneBoard=document.getElementById('tl-pane-board'),paneChat=document.getElementById('tl-pane-chat');
+  const selectSide=(which:'board'|'chat',moveFocus=false)=>{
+    tabBoard?.setAttribute('aria-selected',String(which==='board'));
+    tabChat?.setAttribute('aria-selected',String(which==='chat'));
+    if(tabBoard)tabBoard.tabIndex=which==='board'?0:-1;
+    if(tabChat)tabChat.tabIndex=which==='chat'?0:-1;
+    if(paneBoard)paneBoard.hidden=which!=='board';
+    if(paneChat)paneChat.hidden=which!=='chat';
+    if(moveFocus)(which==='board'?tabBoard:tabChat)?.focus();
+  };
+  selectSide('board');
+  tabBoard?.addEventListener('click',()=>selectSide('board'));
+  tabChat?.addEventListener('click',()=>selectSide('chat'));
+  const onTabKey=(e:KeyboardEvent)=>{
+    if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
+      e.preventDefault();
+      selectSide(e.currentTarget===tabBoard?'chat':'board',true);
+    }else if(e.key==='Home'){e.preventDefault();selectSide('board',true);}
+    else if(e.key==='End'){e.preventDefault();selectSide('chat',true);}
+  };
+  tabBoard?.addEventListener('keydown',onTabKey);
+  tabChat?.addEventListener('keydown',onTabKey);
+
+  // Focus Mode
+  const focusBtn=document.getElementById('tl-focus-btn');
+  focusBtn?.addEventListener('click',()=>{
+    const active=document.body.classList.toggle('tl-focus-active');
+    focusBtn.setAttribute('aria-pressed',String(active));
+  });
+
+  // Post-Run Summary actions
+  document.getElementById('tl-summary-close')?.addEventListener('click',()=>{const s=document.getElementById('tl-summary');if(s)s.hidden=true;});
+  document.getElementById('tl-summary-replay')?.addEventListener('click',()=>{
+    const s=document.getElementById('tl-summary');if(s)s.hidden=true;
+    if(!create.disabled)create.click();
+  });
+}
 
 async function boot():Promise<void>{
   const board=solo?mountTimeLimitBoard():undefined;if(board)cleanup.push(board.dispose);
@@ -68,7 +144,11 @@ async function boot():Promise<void>{
     create.disabled=true;if(join)join.disabled=true;
     return;
   }
-  if(!account)throw new Error(translate("Phòng online cần cấu hình Supabase/Vercel. Chế độ LAN chưa phục vụ phòng này."));
+  if(!account){
+    create.disabled=true;if(join)join.disabled=true;
+    if(!solo)message.textContent=translate("Đăng nhập để chơi online");
+    return;
+  }
   cleanup.push(account.dispose,startQuestHeartbeat(account));
   const targetLabel=document.querySelector<HTMLElement>('#time-limit-target');
   const showTarget=(value:string,playing=false)=>{if(targetLabel)targetLabel.textContent=(playing?translate("Đang chơi: "):translate("Sẽ chơi: "))+({oneFace:translate("1 mặt"),f2lRush:'F2L',fullSolve:'full'} as Record<string,string>)[value];};
@@ -216,6 +296,18 @@ async function boot():Promise<void>{
     if(active)controller.unlockInput('race');else controller.lockInput('race');
     clock.textContent=!room||origin===undefined||room.abandoned?'—':t< -15000?String(Math.ceil((-15000-t)/1000)):t<0?String(Math.ceil(-t/1000)):formatTime(Math.max(0,room.durationMs-t));
     phase.textContent=!room?(solo?translate("Chưa bắt đầu"):translate("Chưa vào phòng")):room.final?translate("Kết thúc"):origin===undefined?(solo?translate("Đang đồng bộ giờ"):translate("Chờ hai người sẵn sàng")):t< -15000?translate("Đếm ngược"):t<0?translate("Inspection · chỉ x/y/z"):t<=room.durationMs?(loaded===draft.k?`${translate("Đang giải khối ")}${draft.k+1}`:translate("Chờ scramble tiếp theo…")):translate("Hết giờ · đang chốt kết quả");
+    if(solo){
+      const fill=document.getElementById('tl-progress-fill');
+      const remaining=room&&origin!==undefined&&!room.final&&t>=0?Math.max(0,room.durationMs-t):null;
+      const pct=remaining===null||!room?(room?.final?0:100):Math.max(0,Math.min(100,(remaining/room.durationMs)*100));
+      if(fill)fill.style.width=pct.toFixed(1)+'%';
+      document.body.classList.toggle('tl-danger',remaining!==null&&remaining>0&&remaining<=15000);
+      const rateEl=document.getElementById('tl-stat-rate');
+      if(rateEl&&room&&!room.final&&origin!==undefined&&t>2000){
+        const solved=room.players.find(p=>p.id===user)?.score.score??0;
+        rateEl.textContent=(solved/(t/60000)).toFixed(1);
+      }
+    }
     frame=requestAnimationFrame(draw);
   };
   const api=async(action:string,extra:Record<string,unknown>={}):Promise<Snapshot>=>{
@@ -276,12 +368,50 @@ async function boot():Promise<void>{
       return li;
     }));
     if(ready)ready.disabled=next.startMs!==null||next.final||!!next.players.find(p=>p.id===user)?.ready;
-    if(starting||(changedRound&&next.startMs!==null))el<HTMLDetailsElement>('race-lobby-controls').open=false;
-    if(next.final)el<HTMLDetailsElement>('race-lobby-controls').open=true;
+    const lobbyControls=document.getElementById('race-lobby-controls');
+    if(lobbyControls instanceof HTMLDetailsElement){
+      if(starting||(changedRound&&next.startMs!==null))lobbyControls.open=false;
+      if(next.final)lobbyControls.open=true;
+    }
     if(forfeit)forfeit.disabled=next.final;if(copy)copy.disabled=false;if(join)join.disabled=true;if(leave)leave.disabled=false;
     if(rematch){rematch.hidden=!next.final;rematch.disabled=!next.round||!next.final||!!me?.rematch||next.players.filter(p=>p.present!==false).length!==2;}
     create.disabled=!solo||!next.final;mode.value=next.nextMode??next.mode;mode.disabled=solo?!next.final:!next.round||!(next.final||next.startMs===null);
-    if(solo){create.textContent=next.final?translate("Chơi lượt mới"):translate("Đang chơi");showTarget(next.mode,!next.final);if(starting)board?.select(next.mode);if(ending)board?.refresh();}
+    if(solo){
+      syncTlModePills();
+      create.textContent=next.final?translate("Chơi lượt mới"):translate("Đang chơi");showTarget(next.mode,!next.final);if(starting)board?.select(next.mode);if(ending)board?.refresh();
+      const solvedCount=me?.score.score??0;
+      const solvedEl=document.getElementById('tl-stat-solved');if(solvedEl)solvedEl.textContent=String(solvedCount);
+      // Live Split Strip
+      const splitsEl=document.getElementById('tl-splits');
+      if(splitsEl){
+        let prevEnd=0;
+        const pills=next.runs.map((run,idx)=>{
+          const dt=Math.max(0,run.endT-prevEnd);prevEnd=run.endT;
+          const span=document.createElement('span');span.className='tl-split-pill';
+          const num=document.createElement('strong');num.textContent=`#${idx+1}`;
+          span.append(num,(dt/1000).toFixed(1)+'s');
+          return span;
+        });
+        splitsEl.replaceChildren(...pills);
+        splitsEl.scrollLeft=splitsEl.scrollWidth;
+      }
+      if(starting){const sumEl=document.getElementById('tl-summary');if(sumEl)sumEl.hidden=true;}
+      if(ending&&!next.abandoned){
+        const prevPb=readTlPb(next.mode);
+        const isNewPb=solvedCount>0&&(prevPb===null||solvedCount>prevPb);
+        if(isNewPb){writeTlPb(next.mode,solvedCount);syncTlModePills();}
+        let prevEnd=0,best=Infinity;
+        for(const run of next.runs){const dt=Math.max(0,run.endT-prevEnd);prevEnd=run.endT;if(dt<best)best=dt;}
+        const avg=solvedCount>0&&me?.score.lastEndT?(me.score.lastEndT/solvedCount/1000).toFixed(1)+'s':'—';
+        const sumTotal=document.getElementById('tl-sum-total');if(sumTotal)sumTotal.textContent=String(solvedCount);
+        const sumAvg=document.getElementById('tl-sum-avg');if(sumAvg)sumAvg.textContent=avg;
+        const sumBest=document.getElementById('tl-sum-best');if(sumBest)sumBest.textContent=Number.isFinite(best)?(best/1000).toFixed(1)+'s':'—';
+        const pbBadge=document.getElementById('tl-summary-pb');if(pbBadge)pbBadge.hidden=!isNewPb;
+        const sumEl=document.getElementById('tl-summary');if(sumEl)sumEl.hidden=false;
+        const rateEl=document.getElementById('tl-stat-rate');
+        if(rateEl)rateEl.textContent=(solvedCount/(next.durationMs/60000)).toFixed(1);
+      }
+    }
     if(stakeSelect&&stakeControls) {
       stakeControls.hidden=next.stake===undefined;
       stakeSelect.value=String(next.stake??0);
@@ -294,6 +424,8 @@ async function boot():Promise<void>{
     if(solo) {
       const reward=next.economy?.reward;
       const ticket=next.economy?.ticket;
+      liveTicket=ticket?{mode:next.mode,ticket}:null;
+      syncTlModePills();
       el('time-limit-reward').textContent=reward
         ? translate('Thưởng Time Limit')+` · ${reward.cb} CB · ${reward.zn} ZN`
         : ticket==='free_ticket' ? translate('Đã dùng vé miễn phí')
@@ -384,10 +516,11 @@ async function boot():Promise<void>{
   if(opponentRenderer)el('race-opponent-camera').onclick=()=>opponentRenderer.resetCamera();
   const speed=document.querySelector<HTMLInputElement>('#race-speed');if(speed)speed.oninput=()=>{renderer.setSpeed(Number(speed.value));el('race-speed-value').textContent=speed.value+' ms';};
   if(solo){
-    const space=(e:KeyboardEvent)=>{if(e.code==='Space'&&!e.repeat&&!e.isComposing&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&!document.querySelector('dialog[open]')&&!e.composedPath().some(t=>t instanceof HTMLElement&&(t.matches('input,textarea,select')||t.isContentEditable))){e.preventDefault();if(!create.disabled)create.click();}};
+    const interactive='input,textarea,select,button,a[href],summary,[role="button"],[role="tab"],[role="link"],[role="menuitem"],[role="option"],[tabindex]:not([tabindex="-1"])';
+    const space=(e:KeyboardEvent)=>{if(e.code==='Space'&&!e.repeat&&!e.isComposing&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&!document.querySelector('dialog[open]')&&!e.composedPath().some(t=>t instanceof HTMLElement&&(t.matches(interactive)||t.isContentEditable))){e.preventDefault();if(!create.disabled)create.click();}};
     window.addEventListener('keydown',space,true);cleanup.push(()=>window.removeEventListener('keydown',space,true));
   }
-  message.textContent=(solo?translate("Chọn danh mục rồi bấm Bắt đầu hoặc Space."):translate("Tạo phòng hoặc mở link mời từ bạn."))+(championWarning?' '+championWarning:'');
+  message.textContent=championWarning?championWarning:(solo?translate("Chọn danh mục và bắt đầu lượt chơi."):translate("Tạo phòng hoặc mở link mời từ bạn."));
   if(!solo){
     mode.disabled=true;
     const depart=()=>{if(roomId.length===8&&accessToken)void fetch('/api/race',{method:'POST',headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},body:JSON.stringify({action:'leave',id:roomId,client:connection,depart:true}),keepalive:true}).catch(()=>{});};

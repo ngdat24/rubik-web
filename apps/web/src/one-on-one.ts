@@ -20,40 +20,100 @@ import {raceComplete} from '../../../shared/race-rules.mjs';
 const modes={twoByTwo:'2×2',fullSolve:'3×3',f2lRush:'F2L',oneFace:t('1 mặt')};
 type Mode=keyof typeof modes;
 const modeOptions=Object.entries(modes).map(([key,label])=>`<option value="${key}">${label}</option>`).join('');
+const modeChips=Object.entries(modes).map(([key,label])=>`<button type="button" class="duel-chip" data-chip-for="duel-mode" data-value="${key}" aria-pressed="${key==='fullSolve'}">${label}</button>`).join('');
 const numbers=[1,2,3,4,5].map(n=>`<option value="${n}">${n}</option>`).join('');
+const limitChips=[1,3,5].map(n=>`<button type="button" class="duel-chip" data-chip-for="duel-limit" data-value="${n}" aria-pressed="${n===3}">BO${n}</button>`).join('');
+const durationChips=[1,2,3,4,5].map(n=>`<button type="button" class="duel-chip" data-chip-for="duel-duration" data-value="${n}" aria-pressed="${n===3}">${n}${t('p')}</button>`).join('');
+const currencyChips=[['',t('Không cược')],['CB','CB'],['ZN','ZN']].map(([val,label])=>`<button type="button" class="duel-chip" data-chip-for="duel-currency" data-value="${val}" aria-pressed="${val===''}">${label}</button>`).join('');
 const toggle=(name:string,title:string,enabled:boolean)=>`<fieldset><legend>${t(title)}</legend>
   <label><input type="radio" name="${name}" value="yes" ${enabled?'checked':''}><span>${t('Có')}</span></label>
   <label><input type="radio" name="${name}" value="no" ${enabled?'':'checked'}><span>${t('Không')}</span></label></fieldset>`;
+const gearSvg=`<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="3"/><path d="M16.2 12.2a1.3 1.3 0 0 0 .26 1.43l.05.05a1.6 1.6 0 1 1-2.26 2.26l-.05-.05a1.3 1.3 0 0 0-1.43-.26 1.3 1.3 0 0 0-.79 1.2v.14a1.6 1.6 0 1 1-3.2 0v-.07a1.3 1.3 0 0 0-.85-1.2 1.3 1.3 0 0 0-1.43.26l-.05.05a1.6 1.6 0 1 1-2.26-2.26l.05-.05a1.3 1.3 0 0 0 .26-1.43 1.3 1.3 0 0 0-1.2-.79H3.1a1.6 1.6 0 1 1 0-3.2h.07a1.3 1.3 0 0 0 1.2-.85 1.3 1.3 0 0 0-.26-1.43l-.05-.05a1.6 1.6 0 1 1 2.26-2.26l.05.05a1.3 1.3 0 0 0 1.43.26h.06a1.3 1.3 0 0 0 .79-1.2V3.1a1.6 1.6 0 1 1 3.2 0v.07a1.3 1.3 0 0 0 .79 1.2 1.3 1.3 0 0 0 1.43-.26l.05-.05a1.6 1.6 0 1 1 2.26 2.26l-.05.05a1.3 1.3 0 0 0-.26 1.43v.06a1.3 1.3 0 0 0 1.2.79h.14a1.6 1.6 0 1 1 0 3.2h-.07a1.3 1.3 0 0 0-1.2.79Z"/></svg>`;
 
 const main=document.querySelector('main')!;
 document.title='Rubik Lab — '+t('Đấu 1v1');
 main.querySelectorAll(':scope > :not(header)').forEach(element=>element.remove());
 main.insertAdjacentHTML('beforeend',`<div class="duel-layout">
   <div class="duel-main">
-    <section class="duel-panel" id="duel-lobby">
-      <div class="duel-toolbar">
-        <button id="duel-create" type="button" aria-controls="duel-settings" aria-expanded="false" disabled>Tạo phòng</button>
-        <form id="duel-join"><label for="duel-code">Nhập mã:</label>
-          <input id="duel-code" maxlength="8" pattern="[A-Za-z0-9]{8}" autocomplete="off" autocapitalize="characters" required>
-          <button disabled>Vào</button>
-        </form>
+    <section class="duel-panel duel-lobby-card" id="duel-lobby">
+      <div class="duel-lobby-top">
+        <div class="duel-lobby-title">
+          <h1>Sảnh đấu</h1>
+        </div>
+        <div class="duel-gear-wrap">
+          <button type="button" id="duel-gear-btn" class="duel-gear-btn" aria-label="Cài đặt hiển thị" aria-expanded="false" aria-controls="duel-prefs-popover">${gearSvg}</button>
+          <div id="duel-prefs-popover" class="duel-prefs-popover" hidden>
+            <div class="duel-prefs">${toggle('opponent-skin','Hiển thị skin đối phương',true)}${toggle('low-graphics','Giảm đồ họa',false)}</div>
+          </div>
+        </div>
       </div>
-      <div class="duel-prefs">${toggle('opponent-skin','Hiển thị skin đối phương',true)}${toggle('low-graphics','Giảm đồ họa',false)}</div>
-      <form id="duel-settings" class="duel-settings" hidden>
-        <h2>Cài đặt phòng</h2>
-        <label>Mode <select id="duel-mode">${modeOptions}</select></label>
-        <label>Số ván <select id="duel-limit">${numbers}</select></label>
-        <label>Thời gian mỗi ván <select id="duel-duration">${numbers}</select> phút</label>
-        <label>Cược <select id="duel-currency"><option value="">Không cược</option><option>CB</option><option>ZN</option></select></label>
-        <label id="duel-stake-label" hidden>Mức cược mỗi người <select id="duel-stake"></select></label>
-        <button>Lưu</button>
+
+      <form id="duel-join" class="duel-join-bar">
+        <label for="duel-code" class="duel-join-label">Vào phòng nhanh</label>
+        <input id="duel-code" maxlength="8" pattern="[A-Za-z0-9]{8}" autocomplete="off" autocapitalize="characters" placeholder="A2BC3D4E" required>
+        <button type="submit" class="duel-join-btn" disabled>Vào phòng</button>
       </form>
+
+      <div class="duel-lobby-grid">
+        <form id="duel-settings" class="duel-settings">
+          <div class="duel-field">
+            <span class="duel-field-label">Mode</span>
+            <div class="duel-chips" role="group" aria-label="Mode">${modeChips}</div>
+            <select id="duel-mode" class="sr-only" aria-label="Mode">${modeOptions}</select>
+          </div>
+          <div class="duel-field">
+            <span class="duel-field-label">Số ván</span>
+            <div class="duel-chips" role="group" aria-label="Số ván">${limitChips}</div>
+            <select id="duel-limit" class="sr-only" aria-label="Số ván">${numbers}</select>
+          </div>
+          <div class="duel-field">
+            <span class="duel-field-label">Thời gian mỗi ván</span>
+            <div class="duel-chips" role="group" aria-label="Thời gian mỗi ván">${durationChips}</div>
+            <select id="duel-duration" class="sr-only" aria-label="Thời gian mỗi ván">${numbers}</select>
+          </div>
+          <div class="duel-field">
+            <span class="duel-field-label">Cược</span>
+            <div class="duel-chips" role="group" aria-label="Cược">${currencyChips}</div>
+            <select id="duel-currency" class="sr-only" aria-label="Cược"><option value="">Không cược</option><option>CB</option><option>ZN</option></select>
+          </div>
+          <div id="duel-stake-label" class="duel-field" hidden>
+            <span class="duel-field-label">Mức cược mỗi người</span>
+            <div id="duel-stake-chips" class="duel-chips" role="group" aria-label="Mức cược mỗi người"></div>
+            <select id="duel-stake" class="sr-only" aria-label="Mức cược mỗi người"></select>
+          </div>
+        </form>
+
+        <aside class="duel-preview-card" aria-label="Xem trước kèo đấu">
+          <span class="duel-preview-eyebrow">MATCH PREVIEW</span>
+          <p id="duel-preview-summary" class="duel-preview-summary">3×3 · BO3 · 3 phút · Không cược</p>
+          <div class="duel-vs-slots">
+            <div class="duel-slot duel-slot--you">
+              <span class="duel-slot-dot"></span>
+              <div><strong>Bạn</strong><small>Chủ phòng</small></div>
+            </div>
+            <span class="duel-vs-badge">VS</span>
+            <div class="duel-slot duel-slot--wait">
+              <span class="duel-slot-dot"></span>
+              <div><strong>Chờ đối thủ…</strong><small>Mời qua mã phòng</small></div>
+            </div>
+          </div>
+          <button id="duel-create" type="button" class="duel-create-cta" disabled>Tạo phòng</button>
+        </aside>
+      </div>
     </section>
+
     <section id="duel-room" hidden>
-      <div class="duel-panel">
-        <div class="duel-toolbar">
-          <strong id="duel-room-code"></strong><button id="duel-copy" type="button" aria-label="Sao chép mã phòng">Sao chép</button>
-          <button id="duel-ready" type="button">Sẵn sàng</button><button id="duel-rematch" type="button" hidden>Đấu lại</button>
+      <div class="duel-panel duel-room-header">
+        <div class="duel-room-code-bar">
+          <strong id="duel-room-code" class="duel-room-code-badge"></strong>
+          <div class="duel-copy-group">
+            <button id="duel-copy" type="button" aria-label="Sao chép mã phòng">Copy mã</button>
+            <button id="duel-copy-link" type="button" aria-label="Sao chép link mời">Copy link mời</button>
+          </div>
+        </div>
+        <div class="duel-toolbar duel-room-actions">
+          <button id="duel-ready" type="button" class="duel-primary-btn">Sẵn sàng</button>
+          <button id="duel-rematch" type="button" class="duel-primary-btn" hidden>Đấu lại</button>
           <button id="duel-leave" type="button">Thoát</button>
         </div>
         <div class="duel-info">
@@ -73,16 +133,17 @@ main.insertAdjacentHTML('beforeend',`<div class="duel-layout">
       </div>
     </section>
     <p id="duel-status" role="status"></p>
-    <a id="duel-login" hidden>Đăng nhập Google để chơi 1v1</a>
+    <a id="duel-login" class="duel-login-cta" hidden>Đăng nhập Google để chơi 1v1</a>
   </div>
   <div class="duel-side">
-    <div class="shared-community-chat" data-community-chat></div>
+    <div class="shared-community-chat" data-community-chat data-quick-chat="true"></div>
     <section class="duel-panel" id="duel-opponent-panel" hidden>
       <h2 id="duel-opponent-name">Đối thủ</h2>
       <div id="duel-opponent" class="duel-opponent" aria-label="Rubik đối thủ"></div>
     </section>
   </div>
 </div>
+<div id="duel-toast" class="duel-toast" role="status" aria-live="polite" hidden></div>
 <dialog id="duel-exit-dialog"><form method="dialog"><h2>Thoát phòng?</h2>
   <p>Thoát giữa trận sẽ tính thua cả trận.</p><button value="cancel">Ở lại</button><button value="leave">Thoát phòng</button>
 </form></dialog>`);
@@ -147,8 +208,80 @@ async function boot(){
   const prefs=preferences();
   const accountReady=browserAccount(false).catch(()=>undefined);
   const disposeChat=mountCommunityChat(accountReady);
-  const candidate=await accountReady;
   window.addEventListener('pagehide',event=>{if(!event.persisted)disposeChat();});
+
+  // UI đồng bộ 2 chiều chip <-> select, preset, popover bánh răng và toast (chạy cả trước khi đăng nhập để xem preview mượt)
+  let toastTimer=0;
+  const showToast=(msg:string)=>{
+    const toast=el('duel-toast');
+    toast.textContent=msg;toast.hidden=false;
+    clearTimeout(toastTimer);
+    toastTimer=window.setTimeout(()=>{toast.hidden=true;},2400);
+  };
+  const gearBtn=button('duel-gear-btn'), gearPop=el('duel-prefs-popover');
+  const closeGear=()=>{gearPop.hidden=true;gearBtn.setAttribute('aria-expanded','false');};
+  gearBtn.onclick=()=>{
+    const open=gearPop.hidden;gearPop.hidden=!open;gearBtn.setAttribute('aria-expanded',String(open));
+  };
+  document.addEventListener('click',e=>{if(!gearPop.hidden&&e.target instanceof Node&&!gearPop.contains(e.target)&&!gearBtn.contains(e.target))closeGear();});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!gearPop.hidden){closeGear();gearBtn.focus();}});
+
+  const codeInput=el<HTMLInputElement>('duel-code');
+  codeInput.addEventListener('input',()=>{const pos=codeInput.selectionStart;codeInput.value=codeInput.value.toUpperCase();if(pos!==null)codeInput.setSelectionRange(pos,pos);});
+
+  const syncChips=(selectId:string)=>{
+    const val=select(selectId).value;
+    for(const chip of document.querySelectorAll<HTMLButtonElement>(`[data-chip-for="${selectId}"]`)){
+      chip.setAttribute('aria-pressed',String(chip.dataset.value===val));
+    }
+  };
+  const updatePreview=()=>{
+    const modeKey=select('duel-mode').value as Mode;
+    const limitVal=select('duel-limit').value;
+    const durVal=select('duel-duration').value;
+    const curVal=select('duel-currency').value;
+    const stakeVal=select('duel-stake').value;
+    const wagerText=curVal?`${stakeVal} ${curVal}`:t('Không cược');
+    el('duel-preview-summary').textContent=`${modes[modeKey]??modeKey} · BO${limitVal} · ${durVal} ${t('phút')} · ${wagerText}`;
+  };
+  const refreshStakes=()=>{
+    const currency=select('duel-currency').value;
+    el('duel-stake-label').hidden=!currency;
+    const amounts=currency==='CB'?[100,200,300,500]:[1,2];
+    const stakeSel=select('duel-stake');
+    const prev=stakeSel.value;
+    stakeSel.replaceChildren(...amounts.map(n=>new Option(n+' '+currency,String(n))));
+    if(amounts.map(String).includes(prev))stakeSel.value=prev;
+    el('duel-stake-chips').replaceChildren(...amounts.map(n=>{
+      const b=document.createElement('button');b.type='button';b.className='duel-chip';
+      b.dataset.chipFor='duel-stake';b.dataset.value=String(n);b.textContent=`${n} ${currency}`;
+      b.setAttribute('aria-pressed',String(stakeSel.value===String(n)));
+      return b;
+    }));
+  };
+  select('duel-mode').value='fullSolve';
+  select('duel-limit').value='3';
+  select('duel-duration').value='3';
+  select('duel-currency').value='';
+  refreshStakes();
+  updatePreview();
+
+  el('duel-lobby').addEventListener('click',e=>{
+    const chip=(e.target as Element|null)?.closest<HTMLButtonElement>('.duel-chip');
+    if(chip&&chip.dataset.chipFor){
+      const sel=select(chip.dataset.chipFor);
+      sel.value=chip.dataset.value??'';
+      sel.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+  });
+  for(const s of ['duel-mode','duel-limit','duel-duration','duel-stake']){
+    select(s).addEventListener('change',()=>{syncChips(s);updatePreview();});
+  }
+  select('duel-currency').addEventListener('change',()=>{
+    syncChips('duel-currency');refreshStakes();updatePreview();
+  });
+
+  const candidate=await accountReady;
   if(!candidate){
     const login=el<HTMLAnchorElement>('duel-login');
     login.href=accessUrl();login.hidden=false;
@@ -160,18 +293,7 @@ async function boot(){
   const wallet=mountWallet(account);
   const settings=form('duel-settings');
   const create=button('duel-create');
-  create.onclick=()=>{
-    settings.hidden=!settings.hidden;create.setAttribute('aria-expanded',String(!settings.hidden));
-    if(!settings.hidden){
-      if(!matchMedia('(prefers-reduced-motion: reduce)').matches)settings.animate([{opacity:0,transform:'translateY(-8px)'},{opacity:1,transform:'none'}],{duration:200});
-      select('duel-mode').focus();
-    }
-  };
-  select('duel-currency').onchange=()=>{
-    const currency=select('duel-currency').value;
-    el('duel-stake-label').hidden=!currency;
-    select('duel-stake').replaceChildren(...(currency==='CB'?[100,200,300,500]:[1,2]).map(n=>new Option(n+' '+currency,String(n))));
-  };
+  create.onclick=()=>{settings.requestSubmit();};
 
   let room:Snapshot|undefined, code='', origin:number|undefined, rendered='', busy=false, draft:Draft={preEvents:[],events:[]};
   let waitingForRematch=false;
@@ -422,7 +544,13 @@ async function boot(){
       durationMs:Number(select('duel-duration').value)*60000,currency,stake:currency?Number(select('duel-stake').value):0});
   };
   button('duel-copy').onclick=()=>{if(code)void navigator.clipboard.writeText(code).then(
-    ()=>{status.textContent=t('Đã sao chép mã phòng.');},()=>{status.textContent=t('Mã phòng: ')+code;});};
+    ()=>{status.textContent=t('Đã sao chép mã phòng.');showToast(t('Đã sao chép mã phòng'));},()=>{status.textContent=t('Mã phòng: ')+code;});};
+  button('duel-copy-link').onclick=()=>{
+    if(!code)return;
+    const inviteUrl=`${location.origin}/race.html?match=${code}`;
+    void navigator.clipboard.writeText(inviteUrl).then(
+      ()=>{status.textContent=t('Đã sao chép link mời.');showToast(t('Đã sao chép link mời'));},()=>{status.textContent=inviteUrl;});
+  };
   button('duel-ready').onclick=()=>{void poll('ready');};
   button('duel-rematch').onclick=()=>{void poll('rematch');};
   button('duel-forfeit').onclick=()=>{void poll('forfeit');};

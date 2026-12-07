@@ -22,6 +22,12 @@ test('language selection translates static and dynamic UI and persists across pa
     await expect(page.locator('html')).toHaveAttribute('lang','en');
     expect(await page.locator('body').innerText()).not.toMatch(vietnamese);
     await expect(page.locator('title')).not.toContainText(vietnamese);
+    const rulesPopover = page.locator('details.tl-info-popover summary');
+    if (await rulesPopover.count()) {
+      await rulesPopover.first().click();
+      expect(await page.locator('body').innerText()).not.toMatch(vietnamese);
+      await rulesPopover.first().click();
+    }
     await page.setViewportSize({width:390,height:844});
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
     await page.setViewportSize({width:1280,height:900});
