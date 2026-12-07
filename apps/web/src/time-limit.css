@@ -1,0 +1,358 @@
+/* === Đấu trường Time Limit — Esports Minimal Aurora === */
+.sr-only { position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0; }
+.tl-hidden-controls { position:fixed;right:0;bottom:0;width:2px;height:2px;opacity:0;z-index:9999;overflow:hidden;display:flex; }
+.tl-hidden-controls input { width:2px;height:2px;margin:0;padding:0; }
+
+.time-limit-page .time-limit-workspace {
+  display:grid;
+  grid-template-columns:236px minmax(0,1fr) 302px;
+  gap:18px;
+  align-items:start;
+  margin-top:0;
+}
+
+/* Focus Mode: làm dịu 2 cột bên để tập trung 100% vào Scramble & Khối 3D */
+.time-limit-page.tl-focus-active .tl-hud,
+.time-limit-page.tl-focus-active .tl-side-panel {
+  opacity:0.2;
+  transition:opacity 0.22s ease;
+}
+.time-limit-page.tl-focus-active .tl-hud:hover,
+.time-limit-page.tl-focus-active .tl-side-panel:hover {
+  opacity:0.95;
+}
+
+/* Cột trái: Compact HUD */
+.tl-hud {
+  display:grid;
+  gap:12px;
+  padding:16px;
+  border:1px solid var(--line);
+  border-radius:var(--radius-card);
+  background:var(--panel);
+  min-width:0;
+}
+.tl-hud-head {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+.tl-hud-head h1 { margin:2px 0 0;font-size:21px;font-weight:750;color:var(--text);letter-spacing:-0.01em; }
+.tl-eyebrow { display:inline-block;font:700 10px/1.2 var(--font-mono);letter-spacing:0.12em;text-transform:uppercase;color:var(--aurora-teal); }
+
+/* Popover (i) luật chơi */
+.tl-info-pop { position:relative; }
+.tl-info-pop > summary { list-style:none;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;border:1px solid var(--line);background:var(--surface);color:var(--text-soft);font:700 12px/1 var(--font-mono);cursor:pointer;transition:border-color .15s ease,color .15s ease,background-color .15s ease; }
+.tl-info-pop > summary::-webkit-details-marker { display:none; }
+.tl-info-pop[open] > summary,.tl-info-pop > summary:hover { border-color:var(--aurora-teal);color:var(--aurora-teal);background:var(--tier-blue-bg); }
+.tl-popover-body { position:absolute;left:0;top:calc(100% + 8px);z-index:40;width:min(280px,calc(100vw - 32px));padding:12px 14px;border:1px solid var(--line-hover);border-radius:var(--radius-card);background:var(--surface);box-shadow:0 16px 40px rgba(0,0,0,.68); }
+.tl-popover-body ul { margin:0;padding-left:16px;display:grid;gap:6px;font-size:12px;line-height:1.45;color:var(--text-soft); }
+
+/* Đồng hồ & trạng thái */
+.tl-clock-box {
+  padding:14px 12px;
+  border:1px solid var(--line);
+  border-radius:var(--radius-btn);
+  background:var(--surface);
+  text-align:center;
+}
+.tl-clock-label { display:block;font:700 10px/1.2 var(--font-mono);letter-spacing:0.12em;text-transform:uppercase;color:var(--muted);margin-bottom:4px; }
+.time-limit-page #race-clock {
+  display:block;
+  font:700 40px/1.1 var(--font-mono);
+  font-variant-numeric:tabular-nums;
+  letter-spacing:-0.03em;
+  color:var(--text);
+  transition:color .2s ease;
+}
+.time-limit-page.tl-danger #race-clock {
+  color:var(--aurora-rose-soft);
+  text-shadow:0 0 16px rgba(251,113,133,0.35);
+}
+.time-limit-page #race-phase {
+  margin:6px 0 0;
+  font-size:12px;
+  font-weight:600;
+  color:var(--aurora-teal);
+}
+.time-limit-page #time-limit-target {
+  margin:2px 0 0;
+  font-size:11.5px;
+  color:var(--muted);
+}
+
+/* 3 ô thông số Compact HUD */
+.tl-stats-grid {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:6px;
+}
+.tl-stat {
+  padding:8px 6px;
+  border:1px solid var(--line);
+  border-radius:9px;
+  background:var(--surface);
+  text-align:center;
+}
+.tl-stat span { display:block;font-size:10px;color:var(--muted);margin-bottom:2px; }
+.tl-stat strong { display:block;font:700 15px/1.2 var(--font-mono);font-variant-numeric:tabular-nums;color:var(--text); }
+.tl-stat--pb strong { color:var(--tier-gold); }
+
+/* Nút bắt đầu & hủy trong HUD */
+.tl-hud-actions { display:grid;gap:8px; }
+.time-limit-page #race-create { width:100%;padding:11px 14px;font-size:14px;font-weight:750; }
+.time-limit-page #race-forfeit { width:100%;padding:8px 12px;font-size:12.5px; }
+
+.tl-hud-meta { display:grid;gap:4px;font-size:12px;color:var(--muted); }
+.tl-hud-meta ol { margin:0;padding-left:16px;font-family:var(--font-mono);font-size:11.5px;color:var(--text-soft);white-space:pre-line; }
+.tl-hud-meta p { margin:0; }
+.tl-hud-meta p:empty,.tl-hud-meta ol:empty { display:none; }
+
+/* Cột giữa: Sân 3D mở rộng tối đa */
+.tl-arena {
+  display:grid;
+  gap:0;
+  border:1px solid var(--line);
+  border-radius:var(--radius-card);
+  background:var(--panel);
+  overflow:hidden;
+  min-width:0;
+  position:relative;
+}
+.tl-arena-top {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:8px 10px;
+  padding:10px 14px;
+  background:var(--surface);
+  border-bottom:1px solid var(--line);
+}
+.tl-arena-left { display:flex;align-items:center;flex-wrap:wrap;gap:8px; }
+.tl-arena-right { display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-left:auto; }
+
+/* 3 nút pill chọn mục tiêu lượt chơi */
+.time-limit-page .time-limit-mode {
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  margin:0;
+  padding:3px;
+  border:1px solid var(--line);
+  border-radius:var(--radius-pill);
+  background:var(--bg-deep);
+}
+.tl-mode-pill {
+  padding:5px 13px;
+  border:1px solid transparent;
+  border-radius:var(--radius-pill);
+  background:transparent;
+  color:var(--muted);
+  font-size:12.5px;
+  font-weight:650;
+  cursor:pointer;
+  transition:background-color .15s ease,border-color .15s ease,color .15s ease;
+}
+.tl-mode-pill:hover { color:var(--text); }
+.tl-mode-pill[aria-pressed="true"] {
+  background:var(--tier-blue-bg);
+  border-color:var(--tier-blue-border);
+  color:var(--aurora-teal);
+}
+.tl-ticket-pill {
+  display:inline-flex;
+  align-items:center;
+  padding:4px 11px;
+  border-radius:var(--radius-pill);
+  border:1px solid var(--tier-gold-border);
+  background:var(--tier-gold-bg);
+  color:var(--tier-gold);
+  font:600 11.5px/1.2 var(--font-mono);
+  font-variant-numeric:tabular-nums;
+}
+.tl-focus-btn {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  padding:5px 11px;
+  border-radius:var(--radius-pill);
+  border:1px solid var(--line);
+  background:var(--panel);
+  color:var(--text-soft);
+  font-size:12px;
+  font-weight:600;
+  cursor:pointer;
+  transition:border-color .15s ease,color .15s ease,background-color .15s ease;
+}
+.tl-focus-btn:hover,.tl-focus-btn[aria-pressed="true"] {
+  border-color:var(--tier-blue-border);
+  background:var(--tier-blue-bg);
+  color:var(--aurora-teal);
+}
+
+/* Thanh Scramble sát trên khung 3D */
+.tl-scramble-bar {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  padding:10px 16px;
+  background:var(--bg-deep);
+  border-bottom:1px solid var(--line);
+}
+.time-limit-page #scramble-text {
+  margin:0;
+  flex:1;
+  min-width:0;
+  font:600 14px/1.45 var(--font-mono);
+  letter-spacing:0.04em;
+  color:var(--text);
+  text-align:center;
+  overflow-wrap:anywhere;
+}
+.time-limit-page #race-own-name {
+  margin:0;
+  font-size:12px;
+  font-weight:600;
+  color:var(--muted);
+  white-space:nowrap;
+}
+
+/* Thanh tiến độ cực quang sát mép trên khung 3D */
+.tl-progress-track {
+  height:3px;
+  width:100%;
+  background:var(--bg-deep);
+  overflow:hidden;
+}
+.tl-progress-fill {
+  height:100%;
+  width:100%;
+  background:var(--aurora-gradient);
+  transform-origin:left center;
+  transition:width 0.25s linear,background 0.25s ease;
+}
+.time-limit-page.tl-danger .tl-progress-fill {
+  background:linear-gradient(90deg,#e11d48 0%,#f59e0b 100%);
+}
+
+.tl-scramble-bar:has(#scramble-text:empty) {
+  display:none;
+}
+/* Khung 3D đồng bộ tỉ lệ với Trang chủ */
+.time-limit-page #viewport {
+  height:clamp(340px,calc(100vh - 300px),680px);
+}
+
+/* Live Split Strip bên dưới khung 3D */
+.tl-splits {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  padding:8px 14px;
+  overflow-x:auto;
+  border-top:1px solid var(--line);
+  background:var(--surface);
+  scrollbar-width:thin;
+}
+.tl-splits:empty { display:none; }
+.tl-split-pill {
+  flex:none;
+  padding:3px 10px;
+  border-radius:var(--radius-pill);
+  border:1px solid var(--line);
+  background:var(--panel);
+  font:600 11.5px/1.3 var(--font-mono);
+  font-variant-numeric:tabular-nums;
+  color:var(--text-soft);
+}
+.tl-split-pill strong { color:var(--aurora-teal);margin-right:4px; }
+
+/* Post-Run Summary Card */
+.tl-summary {
+  margin:12px 14px;
+  padding:16px;
+  border:1.5px solid transparent;
+  border-radius:var(--radius-card);
+  background:linear-gradient(var(--surface),var(--surface)) padding-box,var(--aurora-gradient) border-box;
+  box-shadow:var(--aurora-glow);
+  display:grid;
+  gap:12px;
+}
+.tl-summary[hidden] { display:none; }
+.tl-summary-head { display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap; }
+.tl-summary-head h3 { margin:0;font-size:16px;font-weight:750;color:var(--text); }
+.tl-pb-badge { padding:3px 10px;border-radius:var(--radius-pill);border:1px solid var(--tier-gold-border);background:var(--tier-gold-bg);color:var(--tier-gold);font:700 11px/1.3 var(--font-mono);text-transform:uppercase; }
+.tl-summary-grid { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px; }
+.tl-summary-metric { padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);text-align:center; }
+.tl-summary-metric span { display:block;font-size:10.5px;color:var(--muted); }
+.tl-summary-metric strong { display:block;font:700 16px/1.25 var(--font-mono);font-variant-numeric:tabular-nums;color:var(--text);margin-top:2px; }
+.tl-summary-actions { display:flex;gap:8px;justify-content:flex-end; }
+.tl-summary-replay { border:1.5px solid transparent;background:linear-gradient(var(--bg-deep),var(--bg-deep)) padding-box,var(--aurora-gradient) border-box;color:var(--text);font-weight:700;padding:8px 16px; }
+
+/* Cột phải: Tabbed Panel (BXH | Kênh Chat) */
+.tl-side-panel {
+  border:1px solid var(--line);
+  border-radius:var(--radius-card);
+  background:var(--panel);
+  overflow:hidden;
+  min-width:0;
+}
+.tl-side-tabs {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  border-bottom:1px solid var(--line);
+  background:var(--surface);
+}
+.tl-side-tab {
+  padding:11px 10px;
+  border:0;
+  border-radius:0;
+  background:transparent;
+  color:var(--muted);
+  font-size:12.5px;
+  font-weight:650;
+  cursor:pointer;
+  transition:color .15s ease,background-color .15s ease;
+}
+.tl-side-tab + .tl-side-tab { border-left:1px solid var(--line); }
+.tl-side-tab:hover { color:var(--text);background:var(--panel-hover); }
+.tl-side-tab[aria-selected="true"] {
+  background:var(--panel);
+  color:var(--text);
+  box-shadow:inset 0 -2px 0 var(--aurora-teal);
+}
+.tl-side-pane { padding:12px; }
+.tl-side-pane[hidden] { display:none; }
+.tl-side-pane .time-limit-board { border:0;padding:0;background:transparent;border-radius:0; }
+.tl-side-pane .time-limit-board h2 { display:none; }
+.tl-side-pane .community-chat { border:0;border-radius:0;background:transparent; }
+.tl-side-pane .community-chat h2,.tl-side-pane .chat-mobile-toggle { display:none !important; }
+.tl-side-pane .chat-content { display:block !important; }
+
+.time-limit-page .time-limit-tabs { display:flex;gap:6px;margin-bottom:10px; }
+.time-limit-page .time-limit-tabs button { flex:1;padding:6px 8px;border-radius:var(--radius-pill);font-size:12px; }
+.time-limit-page .time-limit-tabs button[aria-pressed="true"] { background:var(--tier-blue-bg);border-color:var(--tier-blue-border);color:var(--aurora-teal); }
+
+@media (prefers-reduced-motion:reduce) {
+  .time-limit-page.tl-focus-active .tl-hud,
+  .time-limit-page.tl-focus-active .tl-side-panel,
+  .tl-info-pop > summary,
+  .tl-mode-pill,
+  .tl-focus-btn,
+  .tl-progress-fill,
+  .tl-side-tab,
+  .time-limit-page #race-clock { transition:none; }
+}
+@media (max-width:1100px) {
+  .time-limit-page .time-limit-workspace { grid-template-columns:230px minmax(0,1fr); }
+  .tl-side-panel { grid-column:1 / -1; }
+}
+@media (max-width:740px) {
+  .time-limit-page .time-limit-workspace { grid-template-columns:minmax(0,1fr); }
+  .tl-arena { order:-1; }
+  .time-limit-page #viewport { height:clamp(300px,48vh,440px); }
+  .tl-popover-body { left:auto;right:0; }
+}

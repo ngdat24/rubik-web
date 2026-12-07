@@ -35,13 +35,20 @@ function renderMessage(message: ChatMessage): HTMLParagraphElement {
 
 export function mountCommunityChat(accountReady: Promise<CloudAccount | undefined>): () => void {
   const host = document.querySelector<HTMLElement>('[data-community-chat]');
+  const quickChips = host?.dataset.quickChat === 'true'
+    ? ['GG', 'tuất', '36', '67']
+    : [];
   if (host) {
+    const chipsHtml = quickChips.length
+      ? `<div class="chat-quick-chips" role="group" aria-label="${t('Nhắn nhanh')}">${quickChips.map(text => `<button type="button" class="chat-quick-chip" data-quick-msg="${t(text)}">${t(text)}</button>`).join('')}</div>`
+      : '';
     host.innerHTML = `<section class="community-chat" aria-labelledby="chat-title">
       <h2 id="chat-title">${t('Kênh chat')}</h2>
       <button class="chat-mobile-toggle" type="button" aria-expanded="false">${t('Kênh chat')}</button>
       <div class="chat-content">
         <div id="chat-messages" tabindex="0" aria-label="${t('Tin nhắn')}"></div>
         <p id="chat-status" role="status" hidden></p>
+        ${chipsHtml}
         <form id="chat-form">
           <input id="chat-input" aria-label="${t('Tin nhắn')}" placeholder="${t('Ấn để trò chuyện')}" maxlength="300" autocomplete="off" required />
           <button type="submit">${t('Gửi')}</button>
@@ -149,6 +156,17 @@ export function mountCommunityChat(accountReady: Promise<CloudAccount | undefine
     }
   }
 
+  const onQuickChip = (event: Event) => {
+    const chip = (event.target as Element | null)?.closest<HTMLButtonElement>('.chat-quick-chip');
+    if (!chip) return;
+    const text = chip.dataset.quickMsg ?? chip.textContent ?? '';
+    if (!text) return;
+    input.value = text;
+    saveDraft();
+    input.focus();
+    form.requestSubmit();
+  };
+  host?.addEventListener('click', onQuickChip);
   form.addEventListener('submit', send);
   input.addEventListener('input', saveDraft);
   list.addEventListener('scroll', loadOlder);
@@ -159,6 +177,7 @@ export function mountCommunityChat(accountReady: Promise<CloudAccount | undefine
   return () => {
     abort.abort();
     clearInterval(timer);
+    host?.removeEventListener('click', onQuickChip);
     form.removeEventListener('submit', send);
     input.removeEventListener('input', saveDraft);
     list.removeEventListener('scroll', loadOlder);
