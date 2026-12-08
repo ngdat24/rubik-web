@@ -42,7 +42,10 @@ function mountLanguage(): void {
   const menu = document.createElement('details');
   menu.className = 'language-menu';
   const summary = document.createElement('summary');
-  summary.textContent = language === 'vi' ? 'Ngôn ngữ' : 'Language';
+  const langLabel = language === 'vi' ? 'Ngôn ngữ' : 'Language';
+  summary.setAttribute('aria-label', langLabel);
+  summary.title = langLabel;
+  summary.innerHTML = `<svg class="nav-globe-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a13.5 13.5 0 0 1 0 18"/><path d="M12 3a13.5 13.5 0 0 0 0 18"/></svg><span class="sr-only">${langLabel}</span>`;
   menu.append(summary);
   const choices = document.createElement('div');
   choices.className = 'language-choices';

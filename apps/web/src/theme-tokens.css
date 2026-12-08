@@ -90,18 +90,7 @@ html[data-theme="christmas"] body {
   background-attachment: fixed;
 }
 
-html[data-theme="christmas"] .site-navigation {
-  background: linear-gradient(180deg, #1b0d12 0%, #0d1f17 100%);
-}
-
-html[data-theme="christmas"] .site-navigation [aria-current],
-html[data-theme="christmas"] .site-navigation .nav-active > .nav-item,
-html[data-theme="christmas"] .site-navigation .nav-active.nav-item,
-html[data-theme="christmas"] .site-navigation .nav-modes[open] > summary {
-  background: rgba(225, 29, 72, 0.16);
-  color: #ffffff;
-  box-shadow: inset 0 -2px #ef4444;
-}
+/* Navbar Christmas overrides live in navigation.css */
 
 /* Viền Giáng sinh Đỏ - Xanh - Trắng & sương tuyết trên các khung toàn web */
 html[data-theme="christmas"] .workspace aside > section,
@@ -169,11 +158,6 @@ html[data-theme="christmas"] .brand-period {
   color: #ef4444;
 }
 
-html[data-theme="christmas"] .site-navigation .nav-help {
-  border-color: var(--line-festive, #7a1f31);
-  background: #241016;
-  color: #ffffff;
-}
 
 /* Canvas 2D tuyết rơi vật lý nằm phía sau các khung, có parallax theo lăn chuột */
 html[data-theme="christmas"] main {
