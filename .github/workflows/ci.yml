@@ -14,6 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -23,6 +25,13 @@ jobs:
         with:
           python-version: '3.11'
       - run: npm ci
+      - name: Check UI guardrails
+        env:
+          UI_GATE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          UI_GATE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          UI_GATE_BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: npm run check:ui -- --base "$UI_GATE_BASE" --head "$UI_GATE_HEAD" --branch "$UI_GATE_BRANCH"
+      - run: npm run test:ui
       - run: npm run build
       - run: npm run lint
       - run: npm run typecheck
