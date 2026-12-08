@@ -848,4 +848,7 @@ export const english: Record<string, string> = {
   "Chơi lại": "Play again",
   "Đang chơi:": "Playing:",
   "Sẽ chơi:": "Next:",
+  "❄ EVENT GIÁNG SINH": "❄ CHRISTMAS EVENT",
+  "Bật giao diện Giáng sinh": "Switch to Christmas theme",
+  "Chuyển về giao diện mặc định": "Switch to default theme",
 };
