@@ -336,6 +336,39 @@
 .time-limit-page .time-limit-tabs button { flex:1;padding:6px 8px;border-radius:var(--radius-pill);font-size:12px; }
 .time-limit-page .time-limit-tabs button[aria-pressed="true"] { background:var(--tier-blue-bg);border-color:var(--tier-blue-border);color:var(--aurora-teal); }
 
+.tl-event-badge {
+  display:none;
+  align-items:center;
+  gap:5px;
+  padding:4px 10px;
+  border-radius:var(--radius-pill);
+  border:1px solid #3d2125;
+  background:#181112;
+  color:#fbbf24;
+  font-size:11px;
+  font-weight:700;
+  letter-spacing:.04em;
+  white-space:nowrap;
+}
+html[data-theme="christmas"] .tl-event-badge { display:inline-flex; }
+html[data-theme="christmas"] .tl-clock-card {
+  background:var(--panel-festive, #181112);
+  border-color:var(--line-festive, #3d2125);
+}
+html[data-theme="christmas"] .time-limit-page #race-clock {
+  color:#fbbf24;
+  text-shadow:0 0 18px rgba(251, 191, 36, 0.24);
+}
+html[data-theme="christmas"] .tl-side-tab[aria-selected="true"] {
+  border-bottom-color:#e11d48;
+  color:#f8fafc;
+}
+html[data-theme="christmas"] .tl-ticket-pill {
+  border-color:var(--line-festive, #3d2125);
+  background:var(--panel-festive, #181112);
+  color:#fbbf24;
+}
+
 @media (prefers-reduced-motion:reduce) {
   .time-limit-page.tl-focus-active .tl-hud,
   .time-limit-page.tl-focus-active .tl-side-panel,

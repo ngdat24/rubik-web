@@ -104,6 +104,18 @@
 .esports-popover-body { position:absolute;right:0;top:calc(100% + 8px);z-index:35;width:min(310px,calc(100vw - 32px));padding:12px 14px;border:1px solid var(--line-hover);border-radius:var(--radius-card);background:var(--surface);box-shadow:0 16px 40px rgba(0,0,0,.68); }
 .esports-popover-body ul { margin:0;padding-left:18px;display:grid;gap:6px;font-size:12.5px;line-height:1.45;color:var(--text-soft); }
 
+/* Theme Giáng sinh — điểm nhấn Festive Dark cho Sảnh đấu */
+html[data-theme="christmas"] .duel-preview-card {
+  background:var(--panel-festive, #181112);
+  border-color:var(--line-festive, #3d2125);
+}
+html[data-theme="christmas"] .duel-vs-badge {
+  background:var(--panel-festive, #181112);
+  border-color:var(--line-festive, #3d2125);
+  color:#fbbf24;
+}
+html[data-theme="christmas"] .duel-preview-eyebrow { color:#fbbf24; }
+
 @media (prefers-reduced-motion:reduce) {
   .duel-gear-btn,.duel-preset,.duel-chip,.duel-create-cta,.duel-primary-btn,.duel-prefs span { transition:none; }
 }

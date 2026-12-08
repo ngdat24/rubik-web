@@ -54,3 +54,150 @@
   --radius-btn: 10px;
   --radius-pill: 999px;
 }
+
+/* === Theme Giáng sinh cổ điển — Đỏ · Xanh thông · Trắng tuyết === */
+html[data-theme="christmas"] {
+  --bg: #0a1913;
+  --bg-deep: #07120e;
+  --panel: #10231b;
+  --panel-hover: #163025;
+  --panel-festive: #241016;
+  --surface: #0d1d16;
+  --line: #234c3a;
+  --line-festive: #7a1f31;
+  --line-hover: #336b52;
+
+  --text: #ffffff;
+  --text-soft: #eef6f2;
+  --muted: #a7c4b7;
+
+  --aurora-teal: #22c55e;
+  --aurora-amber: #f8fafc;
+  --aurora-rose: #e11d48;
+  --aurora-rose-soft: #fb7185;
+  --accent: #22c55e;
+  --aurora-gradient: linear-gradient(125deg, #e11d48 0%, #ffffff 50%, #22c55e 100%);
+  --aurora-glow: 0 0 22px rgba(225, 29, 72, 0.28), 0 0 26px rgba(34, 197, 94, 0.2);
+  --aurora-glow-hover: 0 0 28px rgba(225, 29, 72, 0.38), 0 0 32px rgba(248, 250, 252, 0.24);
+}
+
+html[data-theme="christmas"] body {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(ellipse 64% 46% at 14% -4%, rgba(34, 197, 94, 0.16), transparent 64%),
+    radial-gradient(ellipse 62% 44% at 88% -4%, rgba(225, 29, 72, 0.18), transparent 62%),
+    radial-gradient(ellipse 50% 35% at 50% 108%, rgba(248, 250, 252, 0.06), transparent 65%);
+  background-attachment: fixed;
+}
+
+html[data-theme="christmas"] .site-navigation {
+  background: linear-gradient(180deg, #1b0d12 0%, #0d1f17 100%);
+}
+
+html[data-theme="christmas"] .site-navigation [aria-current],
+html[data-theme="christmas"] .site-navigation .nav-active > .nav-item,
+html[data-theme="christmas"] .site-navigation .nav-active.nav-item,
+html[data-theme="christmas"] .site-navigation .nav-modes[open] > summary {
+  background: rgba(225, 29, 72, 0.16);
+  color: #ffffff;
+  box-shadow: inset 0 -2px #ef4444;
+}
+
+/* Viền Giáng sinh Đỏ - Xanh - Trắng & sương tuyết trên các khung toàn web */
+html[data-theme="christmas"] .workspace aside > section,
+html[data-theme="christmas"] .workspace aside > details,
+html[data-theme="christmas"] .community-chat,
+html[data-theme="christmas"] .duel-panel,
+html[data-theme="christmas"] .tl-side-panel,
+html[data-theme="christmas"] .tl-stat-tile,
+html[data-theme="christmas"] .full-leaderboard section,
+html[data-theme="christmas"] .account-card {
+  border-color: var(--line);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 10px 26px rgba(0, 0, 0, 0.3);
+}
+
+/* Các khung tiêu điểm: nền đỏ rượu Noel trầm + viền đỏ/trắng/xanh sắc nét */
+html[data-theme="christmas"] #viewport,
+html[data-theme="christmas"] .duel-preview-card,
+html[data-theme="christmas"] .tl-clock-card,
+html[data-theme="christmas"] .timer-bar,
+html[data-theme="christmas"] .account-card {
+  position: relative;
+  border-color: var(--line-festive, #7a1f31);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 0 0 1px rgba(225, 29, 72, 0.22),
+    0 14px 32px rgba(0, 0, 0, 0.36);
+}
+
+html[data-theme="christmas"] .duel-preview-card::before,
+html[data-theme="christmas"] .tl-clock-card::before,
+html[data-theme="christmas"] .account-card::before,
+html[data-theme="christmas"] .tl-side-panel::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 0;
+  height: 2.5px;
+  border-radius: 0 0 2px 2px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 0%, #ef4444 20%, #ffffff 50%, #22c55e 80%, transparent 100%);
+  opacity: 0.92;
+}
+
+/* Điểm nhấn icon & logo Đỏ - Xanh - Trắng */
+html[data-theme="christmas"] .live-dot,
+html[data-theme="christmas"] .duel-slot--you .duel-slot-dot {
+  background: #22c55e;
+  box-shadow: 0 0 10px rgba(34, 197, 94, 0.7);
+}
+
+html[data-theme="christmas"] .duel-slot--wait .duel-slot-dot {
+  background: #ef4444;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.65);
+}
+
+html[data-theme="christmas"] .brand-cube {
+  color: #22c55e;
+  text-shadow: 0 0 12px rgba(34, 197, 94, 0.45);
+}
+
+html[data-theme="christmas"] .brand-period {
+  color: #ef4444;
+}
+
+html[data-theme="christmas"] .site-navigation .nav-help {
+  border-color: var(--line-festive, #7a1f31);
+  background: #241016;
+  color: #ffffff;
+}
+
+/* Canvas 2D tuyết rơi vật lý nằm phía sau các khung, có parallax theo lăn chuột */
+html[data-theme="christmas"] main {
+  position: relative;
+  z-index: 1;
+}
+
+.christmas-snow {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 0;
+  display: block;
+}
+
+html:not([data-theme="christmas"]) .christmas-snow,
+html[data-low-fx="1"] .christmas-snow {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .christmas-snow {
+    display: none;
+  }
+}

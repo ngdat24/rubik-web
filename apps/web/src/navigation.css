@@ -1,5 +1,21 @@
 .site-navigation{height:auto;min-height:56px;display:flex;align-items:stretch;gap:0;flex-wrap:wrap;padding:0;margin-bottom:24px;position:relative;border-bottom:0;background:var(--bg)}
 .site-navigation .brand{flex-shrink:0;align-self:stretch;padding:10px 22px 10px 12px;border-right:1px solid var(--line)}
+.site-navigation .brand-cube{position:relative;display:inline-block;line-height:1}
+.site-navigation .brand-santa-hat{display:none;position:absolute;top:-7px;left:-4px;width:23px;height:17px;transform:rotate(-13deg);pointer-events:none;filter:drop-shadow(0 2px 3px rgba(0,0,0,.55))}
+html[data-theme="christmas"] .site-navigation .brand-santa-hat{display:block}
+
+/* Dây đèn màu Giáng sinh treo dọc dưới thanh điều hướng */
+.nav-christmas-lights{display:none;position:absolute;left:12px;right:12px;top:calc(100% - 2px);height:16px;pointer-events:none;z-index:25;justify-content:space-between;align-items:flex-start;overflow:hidden}
+html[data-theme="christmas"] .nav-christmas-lights{display:flex}
+.nav-christmas-lights::before{content:"";position:absolute;left:0;right:0;top:2px;height:6px;background:repeating-radial-gradient(ellipse 36px 9px at 18px 0,transparent 0 7px,rgba(248,250,252,.28) 7px 8.5px,transparent 8.5px);opacity:.7}
+.xmas-bulb{position:relative;width:7px;height:10px;margin-top:4px;border-radius:40% 40% 50% 50% / 30% 30% 65% 65%;animation:xmas-twinkle 2.8s ease-in-out var(--d,0s) infinite}
+.xmas-bulb::before{content:"";position:absolute;top:-3px;left:1.5px;width:4px;height:3px;border-radius:1px;background:#334155}
+.xmas-bulb--red{background:#ef4444;box-shadow:0 2px 10px rgba(239,68,68,.9),0 0 4px rgba(255,255,255,.55)}
+.xmas-bulb--green{background:#22c55e;box-shadow:0 2px 10px rgba(34,197,94,.88),0 0 4px rgba(255,255,255,.5)}
+.xmas-bulb--white{background:#ffffff;box-shadow:0 2px 10px rgba(255,255,255,.92),0 0 5px rgba(226,232,240,.65)}
+@keyframes xmas-twinkle{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.55;transform:scale(.92)}}
+html[data-low-fx="1"] .xmas-bulb{animation:none}
+@media(prefers-reduced-motion:reduce){.xmas-bulb{animation:none}}
 .site-links{display:flex;align-items:stretch;gap:0;flex-wrap:nowrap}
 .site-navigation .nav-item,.site-navigation .language-menu summary,.site-navigation #account-open,.site-navigation #shop-open{display:flex;align-items:center;justify-content:center;min-height:56px;padding:12px 22px;box-sizing:border-box;border:0;border-radius:0;color:var(--text-soft);text-decoration:none;font:inherit;font-size:14px;white-space:nowrap;cursor:pointer;background:transparent;margin:0;transition:background-color .15s ease,color .15s ease}
 .site-links>*,.site-navigation .language-menu{border-right:1px solid var(--line)}
@@ -47,14 +63,19 @@
  .mode-options{min-width:145px}
 }
 
-/* Nút ? mở hướng dẫn nhanh (Onboarding Tour) */
-.site-navigation .nav-help{align-self:center;flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;margin:0 12px 0 auto;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--panel);color:var(--text-soft);font:700 13px/1 var(--font-mono);text-decoration:none;transition:background-color .15s ease,border-color .15s ease,color .15s ease}
+/* Nút ❄ bật/tắt Theme Giáng sinh & nút ? mở hướng dẫn nhanh */
+.site-navigation .nav-theme-toggle{align-self:center;flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;margin:0 8px 0 auto;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--panel);color:var(--text-soft);font:700 14px/1 var(--font-sans);cursor:pointer;transition:background-color .15s ease,border-color .15s ease,color .15s ease,box-shadow .18s ease}
+.site-navigation .nav-theme-toggle:hover{border-color:var(--aurora-teal);background:var(--panel-hover);color:var(--text)}
+.site-navigation .nav-theme-toggle[aria-pressed="true"]{border-color:#e11d48;background:#181112;color:#f8fafc;box-shadow:0 0 12px rgba(225,29,72,.35),0 0 6px rgba(251,191,36,.22)}
+.site-navigation .nav-theme-toggle:focus-visible{outline:2px solid var(--aurora-teal);outline-offset:2px}
+.site-navigation .nav-help{align-self:center;flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;margin:0 12px 0 0;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--panel);color:var(--text-soft);font:700 13px/1 var(--font-mono);text-decoration:none;transition:background-color .15s ease,border-color .15s ease,color .15s ease}
 .site-navigation .nav-help:hover{border-color:var(--aurora-teal);background:var(--panel-hover);color:var(--text)}
 .site-navigation .nav-help:focus-visible{outline:2px solid var(--aurora-teal);outline-offset:2px}
 .site-navigation .nav-help+.language-menu{margin-left:0}
-@media(prefers-reduced-motion:reduce){.site-navigation .nav-help{transition:none}}
+@media(prefers-reduced-motion:reduce){.site-navigation .nav-help,.site-navigation .nav-theme-toggle{transition:none}}
 @media(max-width:850px){
- header.site-navigation{grid-template-columns:auto minmax(0,1fr) auto auto}
- .site-navigation .nav-help{grid-column:3;grid-row:1;margin:0 6px 0 0}
- .site-navigation .nav-help+.language-menu{grid-column:4;grid-row:1;margin:0}
+ header.site-navigation{grid-template-columns:auto minmax(0,1fr) auto auto auto}
+ .site-navigation .nav-theme-toggle{grid-column:3;grid-row:1;margin:0 4px 0 0}
+ .site-navigation .nav-help{grid-column:4;grid-row:1;margin:0 6px 0 0}
+ .site-navigation .nav-help+.language-menu{grid-column:5;grid-row:1;margin:0}
 }
