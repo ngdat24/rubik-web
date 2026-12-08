@@ -28,8 +28,10 @@
   .mobile-xyz-controls {
     display: grid;
   }
+}
 
-  /* Extend the 3D cube frame downward and nudge canvas slightly up so the 2-row 3x2 pad sits cleanly below the cube without overlapping it. */
+@media (max-width: 768px) {
+  /* Extend the 3D cube frame downward and nudge canvas slightly up on narrow mobile viewports so the 2-row 3x2 pad sits cleanly below the cube without clipping touch viewports > 768px. */
   #viewport.has-mobile-xyz,
   .time-limit-page #viewport.has-mobile-xyz {
     height: clamp(460px, 60vh, 620px);
