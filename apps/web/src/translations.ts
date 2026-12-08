@@ -851,4 +851,6 @@ export const english: Record<string, string> = {
   "❄ EVENT GIÁNG SINH": "❄ CHRISTMAS EVENT",
   "Bật giao diện Giáng sinh": "Switch to Christmas theme",
   "Chuyển về giao diện mặc định": "Switch to default theme",
+  "Xoay toàn khối": "Rotate cube",
+  "Nút xoay toàn khối": "Whole-cube rotation controls",
 };

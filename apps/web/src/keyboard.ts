@@ -6,6 +6,19 @@ function isEditing(event: Event): boolean {
     (target.matches('input, textarea, select, [role="textbox"]') || target.isContentEditable));
 }
 
+export function applyMoveInput(
+  controller: CubeController,
+  move: string,
+  timeStamp: number,
+  transform: (move: string) => string = move => move,
+  preview?: HTMLElement,
+): boolean {
+  const modal = document.querySelector('dialog[open], [aria-modal="true"]');
+  const allowedInPreview = preview && modal?.contains(preview) && preview.contains(document.activeElement);
+  if (!controller.inputEnabled || (preview ? !allowedInPreview : Boolean(modal))) return false;
+  return controller.applyMove(transform(move), timeStamp);
+}
+
 /** Timestamp is the face-key keydown, never the earlier selector or the animation. */
 export function attachKeyboard(controller: CubeController, onMove: (move: string) => void, getKeymap: () => Keymap = () => DEFAULT_KEYMAP, transform: (move:string)=>string = move=>move, preview?:HTMLElement): () => void {
   const held = new Set<string>();
@@ -33,7 +46,7 @@ export function attachKeyboard(controller: CubeController, onMove: (move: string
       ...(layer === undefined ? {} : {layer})}, getKeymap(), controller.size);
     if (!move) return;
     event.preventDefault();
-    if (controller.applyMove(transform(move), event.timeStamp)) onMove(move);
+    if (applyMoveInput(controller, move, event.timeStamp, transform, preview)) onMove(move);
   };
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);

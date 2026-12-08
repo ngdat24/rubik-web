@@ -7,6 +7,7 @@ import './style.css';
 import { attachDrag } from './drag.js';
 
 import { attachKeyboard } from './keyboard.js';
+import { mountMobileXyzControls } from './mobile-xyz-controls.js';
 import { attachTimer } from './timer-controls.js';
 import { mountKeySettings } from './key-settings.js';
 import {mountAccount} from './account.js';
@@ -40,6 +41,7 @@ viewKeyToggle.addEventListener('change',updateViewLabel);
 const viewLabelTimer=window.setInterval(updateViewLabel,150);
 
 let detachKeyboard: (() => void) | undefined;
+let detachMobileXyz: (() => void) | undefined;
 
 const container = document.querySelector<HTMLElement>('#viewport')!;
 const loading = document.querySelector<HTMLElement>('#loading')!;
@@ -88,6 +90,8 @@ try {
     end:()=>livePrometheus?.endDrag(),resume:angle=>livePrometheus?.resumeDrag(angle),
   });
   detachKeyboard = attachKeyboard(controller, () => {}, keySettings.getKeymap,
+    move=>!viewKeyToggle.checked?viewMove(move,renderer!.getViewFaces()):move);
+  detachMobileXyz = mountMobileXyzControls(container, () => controller,
     move=>!viewKeyToggle.checked?viewMove(move,renderer!.getViewFaces()):move);
   renderer.onContextChange = available => {
     if(available) controller!.unlockInput('context'); else controller!.lockInput('context');
@@ -217,7 +221,7 @@ if(controller) timerUI=attachTimer(controller,()=>onScramble(newId()),account,
   },()=>false);
 const onPageHide = (event: PageTransitionEvent): void => {
   if (!event.persisted) {pageDisposed=true;livePrometheus?.dispose();disposeCommunityChat();}
-  if (!event.persisted) { championMotion?.dispose(); championFrame?.dispose(); wallet.dispose(); disposeDailyQuests(); weekly.dispose(); shop.dispose(); tour.dispose(); equippedEffects?.dispose(); lowFx.removeEventListener('change',onLowFx); account?.dispose();clearInterval(viewLabelTimer); timerUI?.dispose(); detachDrag?.(); detachKeyboard?.(); keySettings.dispose(); controller?.dispose(); }
+  if (!event.persisted) { championMotion?.dispose(); championFrame?.dispose(); wallet.dispose(); disposeDailyQuests(); weekly.dispose(); shop.dispose(); tour.dispose(); equippedEffects?.dispose(); lowFx.removeEventListener('change',onLowFx); account?.dispose();clearInterval(viewLabelTimer); timerUI?.dispose(); detachDrag?.(); detachKeyboard?.(); detachMobileXyz?.(); keySettings.dispose(); controller?.dispose(); }
 };
 window.addEventListener('pagehide', onPageHide);
 if (import.meta.hot) import.meta.hot.dispose(() => {
@@ -237,6 +241,7 @@ if (import.meta.hot) import.meta.hot.dispose(() => {
   timerUI?.dispose();
   detachDrag?.();
   detachKeyboard?.();
+  detachMobileXyz?.();
   keySettings.dispose();
   window.removeEventListener('pagehide', onPageHide);
   sizeSelect.removeEventListener('change', onSizeChange);

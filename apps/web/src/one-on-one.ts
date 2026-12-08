@@ -10,6 +10,7 @@ import type {RendererOptions} from '@rubik/renderer';
 import {formatTime,solvedState} from '@rubik/engine';
 import type {MoveEvent} from '@rubik/engine';
 import {attachKeyboard} from './keyboard.js';
+import {mountMobileXyzControls} from './mobile-xyz-controls.js';
 import {attachDrag} from './drag.js';
 import {bindSkinEffects,skinLayout,skinPalette,skinSurface} from './skin-effects.js';
 import type {Appearance} from './skin-effects.js';
@@ -331,6 +332,7 @@ async function boot(){
     renderer.onMoveAnimated=()=>effects?.play();
     const bindings=loadSettings(()=>localStorage).settings;
     detachers.push(attachKeyboard(controller,()=>{},()=>bindings.profiles[bindings.activeProfile]!.bindings,move=>viewMove(move,renderer!.getViewFaces())));
+    detachers.push(mountMobileXyzControls(el('duel-cube'),()=>controller,move=>viewMove(move,renderer!.getViewFaces())));
     detachers.push(attachDrag(renderer,controller,()=>{}));
     controller.setMoveGate((move,stamp)=>{
       const time=elapsed(stamp);
