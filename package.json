@@ -9,6 +9,8 @@
     "test": "npm run test --workspaces",
     "typecheck": "npm run typecheck --workspaces",
     "lint": "npm run lint --workspaces --if-present",
+    "check:ui": "node tools/check-ui-guardrails.mjs",
+    "test:ui": "node --test tools/check-ui-guardrails.test.mjs",
     "build": "npm run build --workspace=@rubik/engine && npm run build --workspace=@rubik/renderer && npm run build --workspace=@rubik/controller && npm run build --workspace=@rubik/timer && npm run build --workspace=@rubik/web",
     "dev": "npm run build --workspace=@rubik/engine && npm run build --workspace=@rubik/renderer && npm run build --workspace=@rubik/controller && npm run build --workspace=@rubik/timer && npm run dev --workspace=@rubik/web",
     "benchmark": "npm run benchmark --workspace=@rubik/engine",
@@ -19,5 +21,9 @@
     "test:cloud": "node --test --test-concurrency=1 server/account-login.test.mjs server/cloud.test.mjs server/cloud-browser.test.mjs server/drag-browser.test.mjs server/prometheus-drag-browser.test.mjs server/champion.test.mjs server/prometheus-name.test.mjs server/champion-inventory-browser.test.mjs",
     "test:race": "node --test server/race.test.mjs server/lobby.test.mjs server/race-browser.test.mjs",
     "test:time-limit": "node --test server/time-limit.test.mjs server/time-limit-browser.test.mjs"
+  },
+  "devDependencies": {
+    "postcss": "8.5.32",
+    "typescript": "^5.0.0"
   }
 }
