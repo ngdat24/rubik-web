@@ -9,6 +9,7 @@ import {formatTime,solvedState} from '@rubik/engine';
 import {raceComplete} from '../../../shared/race-rules.mjs';
 import type {MoveEvent} from '@rubik/engine';
 import {attachKeyboard} from './keyboard.js';
+import {mountMobileXyzControls} from './mobile-xyz-controls.js';
 import {attachDrag} from './drag.js';
 import {mountTimeLimitBoard} from './time-limit-board.js';
 import {bindSkinEffects,readSkinLowFx,skinLayout,skinPalette,skinSurface} from './skin-effects.js';
@@ -132,6 +133,9 @@ if(solo){
 }
 
 async function boot():Promise<void>{
+  let activeController:CubeController|undefined, activeRenderer:CubeRenderer|undefined;
+  cleanup.push(mountMobileXyzControls(el('viewport'),()=>activeController,
+    move=>!activeRenderer||el<HTMLInputElement>('race-fixed-keys').checked?move:viewMove(move,activeRenderer.getViewFaces())));
   const board=solo?mountTimeLimitBoard():undefined;if(board)cleanup.push(board.dispose);
   const accountReady=browserAccount();
   if(solo)cleanup.push(mountCommunityChat(accountReady.catch(()=>undefined)));
@@ -157,7 +161,8 @@ async function boot():Promise<void>{
   const {client}=account,user=account.id;
   const renderer=new CubeRenderer(el('viewport'));renderer.setSpeed(40);
   const controller=new CubeController(renderer);controller.lockInput('race');
-  cleanup.push(()=>controller.dispose());
+  activeRenderer=renderer;activeController=controller;
+  cleanup.push(()=>{activeController=undefined;activeRenderer=undefined;controller.dispose();});
   let championWarning='';
   const championRequest=loadEquippedChampion(account,3).catch(()=>{championWarning=translate('Không tải được quyền nhận Champion.');return undefined;});
   const profileRequest=async(name?:string)=>{

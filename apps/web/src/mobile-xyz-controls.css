@@ -1,0 +1,133 @@
+/* === Mobile Whole-Cube Rotation Controls (x, x', y, y', z, z') === */
+.has-mobile-xyz {
+  position: relative;
+}
+
+.mobile-xyz-controls {
+  display: none;
+  position: absolute;
+  left: calc(10px + env(safe-area-inset-left, 0px));
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  z-index: 12;
+  grid-template-columns: repeat(3, minmax(40px, 42px));
+  gap: 5px;
+  padding: 6px;
+  border-radius: var(--radius-card);
+  background: rgba(17, 18, 22, 0.88);
+  border: 1px solid var(--line);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (pointer: coarse), (max-width: 768px) {
+  .mobile-xyz-controls {
+    display: grid;
+  }
+}
+
+@media (max-width: 768px) {
+  /* Extend the 3D cube frame downward and nudge canvas slightly up on narrow mobile viewports so the 2-row 3x2 pad sits cleanly below the cube without clipping touch viewports > 768px. */
+  #viewport.has-mobile-xyz,
+  .time-limit-page #viewport.has-mobile-xyz {
+    height: clamp(460px, 60vh, 620px);
+    overflow: hidden;
+  }
+
+  #viewport.has-mobile-xyz > canvas,
+  .time-limit-page #viewport.has-mobile-xyz > canvas {
+    margin-top: -36px;
+  }
+
+  .race-cubes #viewport.has-mobile-xyz,
+  #duel-cube.has-mobile-xyz {
+    height: clamp(360px, 48vh, 450px);
+    overflow: hidden;
+  }
+
+  .race-cubes #viewport.has-mobile-xyz > canvas,
+  #duel-cube.has-mobile-xyz > canvas {
+    margin-top: -28px;
+  }
+}
+
+.mobile-xyz-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  min-height: 40px;
+  height: 40px;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mobile-xyz-btn:hover {
+  background: var(--panel-hover);
+  border-color: var(--line-hover);
+}
+
+.mobile-xyz-btn:active {
+  background: rgba(45, 212, 191, 0.16);
+  border-color: var(--aurora-teal);
+  color: #ffffff;
+}
+
+.mobile-xyz-btn:focus-visible {
+  outline: 2px solid var(--aurora-teal);
+  outline-offset: 2px;
+}
+
+/* --- Christmas Theme Synchronization --- */
+html[data-theme="christmas"] .mobile-xyz-controls {
+  background: rgba(24, 14, 18, 0.88);
+  border-color: var(--line-festive, #7a1f31);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.58), 0 0 14px rgba(225, 29, 72, 0.18);
+}
+
+html[data-theme="christmas"] .mobile-xyz-btn {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--text);
+}
+
+html[data-theme="christmas"] .mobile-xyz-btn:active {
+  background: rgba(225, 29, 72, 0.24);
+  border-color: var(--aurora-rose);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-xyz-btn {
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+  }
+
+  .mobile-xyz-btn:active {
+    transform: scale(0.94);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-xyz-btn {
+    animation: none;
+    transition: none;
+    transform: none;
+  }
+}
