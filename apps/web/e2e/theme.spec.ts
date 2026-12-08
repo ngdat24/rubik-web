@@ -34,6 +34,22 @@ test('Christmas theme toggles via snowflake button, persists across pages, suppo
   await page.goto('/time-limit.html?theme=christmas&lang=en');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'christmas');
   await expect(page.locator('.tl-event-badge')).toHaveText('❄ CHRISTMAS EVENT');
+
+  // Kiểm tra thanh điều hướng mobile với ví ở cả VI/EN trong theme Giáng sinh không vượt 110px
+  for (const lang of ['vi', 'en']) {
+    await page.goto(`/?theme=christmas&lang=${lang}`);
+    const nav = page.locator('.site-navigation');
+    const wallet = nav.locator('#economy-wallet');
+    await wallet.evaluate((node) => {
+      (node as HTMLOutputElement).hidden = false;
+      node.innerHTML = '<span>300 CB</span><span>7 ZN</span>';
+    });
+    for (const width of [320, 360, 390, 430, 625, 850]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect((await nav.boundingBox())!.height).toBeLessThanOrEqual(110);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    }
+  }
 });
 
 test('Christmas snow actually stops drawing on low-fx, duel yes/no setting, and live reduced-motion changes', async ({ page }) => {
