@@ -33,6 +33,12 @@ test('profile dialog and account access page render modern controls cleanly in b
       document.getElementById('access-status')!.textContent = '';
       document.getElementById('login')!.hidden = false;
     });
+    await expect(page.locator('#guest-continue')).toBeVisible();
+    await expect(page.locator('#guest-continue')).toHaveAttribute('href','/?lang=vi');
+    await expect(page.locator('#login input[name=name]')).toBeVisible();
+    await expect(page.locator('#login input[name=password]')).toBeVisible();
+    await expect(page.locator('#login, #signup, #link').locator('input[type=email]')).toHaveCount(0);
+    await expect(page.locator('#forgot input[type=email]')).toHaveCount(1);
     await expect(page.locator('#google-sign-in')).toBeVisible();
     await expect(page.locator('#google-sign-in svg')).toHaveCount(1);
     await expect(page.locator('#login .auth-tabs a')).toHaveCount(2);
@@ -48,6 +54,10 @@ test('profile dialog and account access page render modern controls cleanly in b
     await expect(page.locator('#google-sign-up')).toBeVisible();
     await expect(page.locator('#google-sign-up svg')).toHaveCount(1);
 
+    await expect(page.locator('#signup button[type=submit]')).toHaveText('Tạo tài khoản');
+    await expect(page.locator('#signup input[required]')).toHaveCount(3);
+    await expect(page.locator('#link input[required]')).toHaveCount(3);
+    await expect(page.locator('#guest-continue')).toBeVisible();
     // Mobile 375px zero horizontal overflow
     await page.setViewportSize({ width: 375, height: 812 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -59,5 +69,12 @@ test('profile dialog and account access page render modern controls cleanly in b
   await page.evaluate(() => {
     document.getElementById('login')!.hidden = false;
   });
-  expect(await page.locator('.account-card').innerText()).not.toMatch(vietnamese);
+  await expect(page.locator('#guest-continue')).toHaveText('Continue as guest (no account)');
+  await expect(page.locator('#guest-continue')).toHaveAttribute('href','/?lang=en');
+  for(const id of ['login','signup','link']){
+    await page.evaluate(active=>{
+      for(const name of ['login','signup','link'])document.getElementById(name)!.hidden=name!==active;
+    },id);
+    expect(await page.locator('.account-card').innerText()).not.toMatch(vietnamese);
+  }
 });
