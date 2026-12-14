@@ -1,20 +1,435 @@
+/* === Modern Account Access (Login / Sign Up / Google OAuth / Link) === */
+.account-access {
+  padding-bottom: 40px;
+}
+
 .account-card {
+  position: relative;
   width: min(100%, 440px);
   margin: 28px auto;
-  padding: 24px;
+  padding: 28px 26px 22px;
+  box-sizing: border-box;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: var(--radius-card);
+  border-radius: 16px;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.52);
+  overflow: hidden;
 }
-.account-card h1 { margin: 0 0 14px; font-size: 24px; color: var(--text); }
-.account-card h2 { margin: 0 0 14px; color: var(--text); }
-.account-card form:not([hidden]), .account-card fieldset:not([hidden]) { display: grid; gap: 12px; }
-.account-card fieldset { border: 1px solid var(--line); border-radius: var(--radius-btn); background: var(--surface); padding: 14px; margin: 0; }
-.account-card label { display: grid; gap: 5px; color: var(--text-soft); font-size: 14px; }
-.account-card [data-password-flow][hidden] { display: none; }
-.account-card input { min-width: 0; width: 100%; }
-.account-card button[type=submit] { width: 100%; font-weight: 700; }
-.account-card > a { display: inline-block; margin-top: 16px; color: var(--text-soft); text-decoration: underline; text-decoration-color: var(--line-hover); text-underline-offset: 4px; }
-.account-card > a:hover { color: var(--text); text-decoration-color: var(--aurora-teal); }
-.account-card p { line-height: 1.55; overflow-wrap: anywhere; color: var(--muted); }
-.account-card #access-status:empty { display: none; }
+
+.account-card::after {
+  content: "";
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  top: 0;
+  height: 2px;
+  border-radius: 0 0 2px 2px;
+  background: var(--aurora-gradient);
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+html[data-theme="christmas"] .account-card {
+  border-color: var(--line-festive, #7a1f31);
+}
+
+.auth-card-head {
+  text-align: center;
+  margin-bottom: 20px;
+}
+
+.auth-brand-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: rgba(45, 212, 191, 0.12);
+  border: 1px solid rgba(45, 212, 191, 0.28);
+  color: var(--aurora-teal);
+  font-size: 24px;
+  line-height: 1;
+}
+
+html[data-theme="christmas"] .auth-brand-badge {
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(34, 197, 94, 0.34);
+  color: #22c55e;
+}
+
+.account-card h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.auth-subtitle {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.account-card h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.account-card .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.account-card #access-status {
+  margin: 0 0 16px;
+  padding: 10px 13px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  color: #fde68a;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.account-card #access-status:empty {
+  display: none;
+}
+
+/* Segmented Login / Sign Up Tabs */
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+
+.auth-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--muted);
+  text-decoration: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.auth-tab:hover {
+  color: var(--text);
+}
+
+.auth-tab.is-active {
+  background: var(--panel-hover);
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+html[data-theme="christmas"] .auth-tab.is-active {
+  background: rgba(159, 18, 57, 0.38);
+  box-shadow: inset 0 0 0 1px rgba(225, 29, 72, 0.35);
+}
+
+/* Official-style Google OAuth Button */
+.auth-google-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  height: 44px;
+  padding: 0 16px;
+  margin: 0;
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: #ffffff;
+  color: #111827;
+  font: 600 14px/1 var(--font-sans);
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+  transition: background-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+}
+
+.auth-google-btn:hover:not(:disabled) {
+  background: #f3f4f6;
+  border-color: #ffffff;
+  color: #111827;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
+}
+
+.auth-google-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.auth-google-icon {
+  display: block;
+  flex: none;
+}
+
+/* Divider */
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 2px 0;
+  color: var(--muted);
+  font-size: 12px;
+  text-transform: lowercase;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+/* Form Layout & Fields */
+.account-card form:not([hidden]),
+.account-card fieldset:not([hidden]) {
+  display: grid;
+  gap: 12px;
+}
+
+.account-card fieldset {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 14px;
+  margin: 0;
+}
+
+.account-card fieldset legend {
+  padding: 0 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+
+.account-card label {
+  display: grid;
+  gap: 6px;
+  color: var(--text-soft);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.account-card [data-password-flow][hidden] {
+  display: none;
+}
+
+.account-card input {
+  min-width: 0;
+  width: 100%;
+  height: 42px;
+  padding: 0 13px;
+  margin: 0;
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.account-card input:focus-visible {
+  outline: none;
+  border-color: var(--aurora-teal);
+  box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.15);
+}
+
+.auth-inline-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -4px;
+}
+
+.auth-submit-btn,
+.account-card button[type=submit] {
+  width: 100%;
+  height: 44px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 700;
+  border: 1.5px solid transparent;
+  background:
+    linear-gradient(180deg, #1b1e27 0%, #13151c 100%) padding-box,
+    var(--aurora-gradient) border-box;
+  color: #ffffff;
+  box-shadow: var(--aurora-glow);
+  cursor: pointer;
+  transition: filter 0.15s ease, box-shadow 0.18s ease;
+}
+
+.auth-submit-btn:hover:not(:disabled),
+.account-card button[type=submit]:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow: var(--aurora-glow-hover);
+}
+
+html[data-theme="christmas"] .auth-submit-btn,
+html[data-theme="christmas"] .account-card button[type=submit] {
+  border: 1.5px solid #d97757;
+  background: linear-gradient(180deg, #621724 0%, #3f0e17 100%);
+  box-shadow: 0 0 18px rgba(225, 29, 72, 0.3);
+}
+
+.auth-text-link {
+  color: var(--aurora-teal);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.auth-text-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.auth-switch-hint {
+  margin: 4px 0 0;
+  text-align: center;
+  font-size: 13px;
+}
+
+.auth-helper {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+/* Linked Account Panel */
+.auth-linked-panel:not([hidden]) {
+  display: grid;
+  gap: 12px;
+  text-align: center;
+}
+
+.auth-verified-pill {
+  justify-self: center;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--tier-blue-bg);
+  border: 1px solid var(--tier-blue-border);
+  color: var(--tier-blue);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.auth-linked-name {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: var(--text);
+}
+
+.auth-linked-name:empty {
+  display: none;
+}
+
+.auth-linked-actions {
+  display: grid;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.auth-secondary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 42px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.auth-secondary-btn:hover {
+  background: var(--panel-hover);
+  border-color: var(--line-hover);
+}
+
+.auth-danger-btn {
+  width: 100%;
+  height: 42px;
+  border-radius: 10px;
+  border: 1px solid var(--tier-red-border);
+  background: var(--tier-red-bg);
+  color: var(--tier-red);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.auth-danger-btn:hover:not(:disabled) {
+  background: rgba(225, 29, 72, 0.24);
+  border-color: var(--aurora-rose);
+  color: #ffffff;
+}
+
+/* Footer */
+.auth-card-footer {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  text-align: center;
+}
+
+.auth-home-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.auth-home-link:hover {
+  color: var(--text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-tab,
+  .auth-google-btn,
+  .account-card input,
+  .auth-submit-btn,
+  .account-card button[type=submit],
+  .auth-secondary-btn {
+    transition: none;
+  }
+}

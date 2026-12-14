@@ -853,4 +853,13 @@ export const english: Record<string, string> = {
   "Chuyển về giao diện mặc định": "Switch to default theme",
   "Xoay toàn khối": "Rotate cube",
   "Nút xoay toàn khối": "Whole-cube rotation controls",
+  "Quản lý tên hiển thị và bảo mật tài khoản": "Manage your display name and account security",
+  "Đồng bộ lịch sử giải, BXH và kho skin trên mọi thiết bị": "Sync solve history, leaderboard, and skins across devices",
+  "Chế độ tài khoản": "Account mode",
+  "hoặc": "or",
+  "Đăng nhập với Google": "Sign in with Google",
+  "Đăng ký với Google": "Sign up with Google",
+  "Liên kết với Google": "Link with Google",
+  "Đã bảo vệ": "Protected",
+  "← Về Trang chủ": "← Back to home",
 };
