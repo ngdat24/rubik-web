@@ -109,8 +109,49 @@
       <p>Đồng hồ vẫn chạy khi hộp thoại mở. Hết inspection vẫn bị DNF. Xác nhận hủy sẽ bỏ lượt và tạo scramble mới; Space để bắt đầu inspection.</p>
       <button id="timer-keep" type="button">Tiếp tục lượt</button><button id="timer-confirm-cancel" type="button">Xác nhận hủy</button>
     </dialog>
-    <dialog id="player-dialog" aria-labelledby="player-title"><h2 id="player-title">Tên của bạn trong phòng</h2><p>Tên và kết quả được lưu trên server. Mỗi trình duyệt nhớ một hồ sơ riêng; tên đã có người dùng thì cần chọn tên khác.</p><form id="player-form"><label for="player-name">Tên hiển thị</label><input id="player-name" maxlength="30" required autocomplete="nickname" /><p id="player-error" role="alert"></p><div class="toolbar"><button type="submit">Lưu tên</button><button id="player-close" type="button">Để sau</button></div></form></dialog>
-    <dialog id="account-dialog" aria-labelledby="account-title"><h2 id="account-title">Hồ sơ của bạn</h2><p id="account-legacy-note">Chỉ cần đặt tên duy nhất, không cần email hay mật khẩu. Trình duyệt này tự nhớ hồ sơ. Đổi thiết bị, dùng tab ẩn danh hoặc xóa dữ liệu web sẽ cần tên mới; tên cũ vẫn thuộc hồ sơ cũ.</p><button id="account-rename" type="button">Đặt / đổi tên</button> <a id="account-credentials" href="/account-access.html?mode=link" hidden>Bảo mật tài khoản</a><details><summary>Xóa hồ sơ và dữ liệu server</summary><p>Xóa vĩnh viễn hồ sơ, lịch sử, thành tích và phòng đấu liên quan trên server. Bản local không tự xóa.</p><label for="account-delete-confirm">Nhập XÓA để xác nhận</label><input id="account-delete-confirm" autocomplete="off" /><button id="account-delete" type="button">Xóa hồ sơ</button></details><p id="account-message" role="status"></p><button id="account-close" type="button">Đóng</button></dialog>
+    <dialog id="player-dialog" class="account-modal" aria-labelledby="player-title">
+      <div class="account-modal-head">
+        <div class="account-modal-badge" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg></div>
+        <div>
+          <h2 id="player-title">Tên của bạn trong phòng</h2>
+          <p class="account-modal-sub">Tên và kết quả được lưu trên server. Mỗi trình duyệt nhớ một hồ sơ riêng; tên đã có người dùng thì cần chọn tên khác.</p>
+        </div>
+      </div>
+      <form id="player-form" class="account-modal-form">
+        <label class="account-field" for="player-name"><span>Tên hiển thị</span><input id="player-name" maxlength="30" required autocomplete="nickname" /></label>
+        <p id="player-error" role="alert"></p>
+        <div class="account-modal-footer">
+          <button id="player-close" type="button" class="account-btn-ghost">Để sau</button>
+          <button type="submit" class="account-btn-primary">Lưu tên</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="account-dialog" class="account-modal" aria-labelledby="account-title">
+      <div class="account-modal-head">
+        <div class="account-modal-badge" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><circle cx="12" cy="8.2" r="4"/><path d="M4.5 19.5c.8-3.6 3.7-5.5 7.5-5.5s6.7 1.9 7.5 5.5z"/></svg></div>
+        <div>
+          <h2 id="account-title">Hồ sơ của bạn</h2>
+          <p class="account-modal-sub">Quản lý tên hiển thị và bảo mật tài khoản</p>
+        </div>
+      </div>
+      <p id="account-legacy-note" class="account-info-note">Chỉ cần đặt tên duy nhất, không cần email hay mật khẩu. Trình duyệt này tự nhớ hồ sơ. Đổi thiết bị, dùng tab ẩn danh hoặc xóa dữ liệu web sẽ cần tên mới; tên cũ vẫn thuộc hồ sơ cũ.</p>
+      <div class="account-actions-list">
+        <button id="account-rename" type="button" class="account-action-row"><span class="account-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg></span><span class="account-action-label">Đặt / đổi tên</span><span class="account-action-chevron" aria-hidden="true">›</span></button>
+        <a id="account-credentials" class="account-action-row" href="/account-access.html?mode=link" hidden><span class="account-action-icon account-action-icon--shield" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg></span><span class="account-action-label">Bảo mật tài khoản</span><span class="account-action-chevron" aria-hidden="true">›</span></a>
+      </div>
+      <details class="account-danger-zone">
+        <summary><span class="account-danger-title"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>Xóa hồ sơ và dữ liệu server</span></summary>
+        <div class="account-danger-body">
+          <p>Xóa vĩnh viễn hồ sơ, lịch sử, thành tích và phòng đấu liên quan trên server. Bản local không tự xóa.</p>
+          <label class="account-field" for="account-delete-confirm"><span>Nhập XÓA để xác nhận</span><input id="account-delete-confirm" autocomplete="off" /></label>
+          <button id="account-delete" type="button" class="account-btn-danger">Xóa hồ sơ</button>
+        </div>
+      </details>
+      <p id="account-message" role="status"></p>
+      <div class="account-modal-footer">
+        <button id="account-close" type="button" class="account-btn-ghost">Đóng</button>
+      </div>
+    </dialog>
     <footer style="padding: 1rem; text-align: center">
       <a href="/privacy.html">Chính sách quyền riêng tư</a>
     </footer>

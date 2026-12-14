@@ -10,62 +10,93 @@
   <main class="account-access">
     <header></header>
     <section class="account-card" aria-labelledby="access-title">
-      <h1 id="access-title">Tài khoản Rubik Lab</h1>
+      <div class="auth-card-head">
+        <span class="auth-brand-badge" aria-hidden="true">▦</span>
+        <h1 id="access-title">Tài khoản Rubik Lab</h1>
+        <p class="auth-subtitle">Đồng bộ lịch sử giải, BXH và kho skin trên mọi thiết bị</p>
+      </div>
       <p id="access-status" role="status">Đang kiểm tra phiên…</p>
+
       <form method="post" id="login" hidden>
-        <h2>Đăng nhập</h2>
-        <label data-password-flow>Tên đăng nhập<input name="name" autocomplete="username" required maxlength="30" /></label>
-        <label data-password-flow>Mật khẩu<input name="password" type="password" autocomplete="current-password" required maxlength="72" /></label>
-        <button data-password-flow type="submit">Đăng nhập</button>
-        <button id="google-sign-in" type="button">Đăng nhập với Google</button>
-        <a data-password-flow data-mode="forgot" href="?mode=forgot">Quên mật khẩu?</a>
-        <a data-password-flow data-mode="signup" href="?mode=signup">Chưa có tài khoản? Đăng ký</a>
+        <div class="auth-tabs" data-password-flow role="navigation" aria-label="Chế độ tài khoản">
+          <a class="auth-tab is-active" data-mode="login" href="?mode=login" aria-current="page">Đăng nhập</a>
+          <a class="auth-tab" data-mode="signup" href="?mode=signup">Đăng ký</a>
+        </div>
+        <h2 class="sr-only">Đăng nhập</h2>
+        <button id="google-sign-in" type="button" class="auth-google-btn"><svg class="auth-google-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg><span>Đăng nhập với Google</span></button>
+        <div class="auth-divider" data-password-flow><span>hoặc</span></div>
+        <label data-password-flow><span>Tên đăng nhập</span><input name="name" autocomplete="username" required maxlength="30" /></label>
+        <label data-password-flow><span>Mật khẩu</span><input name="password" type="password" autocomplete="current-password" required maxlength="72" /></label>
+        <div class="auth-inline-row" data-password-flow>
+          <a class="auth-text-link" data-mode="forgot" href="?mode=forgot">Quên mật khẩu?</a>
+        </div>
+        <button data-password-flow type="submit" class="auth-submit-btn">Đăng nhập</button>
+        <p class="auth-switch-hint" data-password-flow><a class="auth-text-link" data-mode="signup" href="?mode=signup">Chưa có tài khoản? Đăng ký</a></p>
       </form>
+
       <form method="post" id="signup" hidden>
-        <h2>Đăng ký</h2>
-        <label>Tên đăng nhập<input name="name" autocomplete="username" autocapitalize="none" pattern="[A-Za-z0-9_]{3,30}" title="3–30 ký tự a–z, 0–9 hoặc dấu gạch dưới" required maxlength="30" /></label>
-        <label>Email<input name="email" type="email" autocomplete="email" required maxlength="254" /></label>
-        <label>Mật khẩu<input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="72" required /></label>
-        <label>Nhập lại mật khẩu<input name="confirmation" type="password" autocomplete="new-password" minlength="10" maxlength="72" required /></label>
-        <button type="submit">Gửi email xác minh</button>
-        <a data-mode="login" href="?mode=login">Đã có tài khoản? Đăng nhập</a>
+        <div class="auth-tabs" data-password-flow role="navigation" aria-label="Chế độ tài khoản">
+          <a class="auth-tab" data-mode="login" href="?mode=login">Đăng nhập</a>
+          <a class="auth-tab is-active" data-mode="signup" href="?mode=signup" aria-current="page">Đăng ký</a>
+        </div>
+        <h2 class="sr-only">Đăng ký</h2>
+        <button id="google-sign-up" type="button" class="auth-google-btn"><svg class="auth-google-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg><span>Đăng ký với Google</span></button>
+        <div class="auth-divider" data-password-flow><span>hoặc</span></div>
+        <label><span>Tên đăng nhập</span><input name="name" autocomplete="username" autocapitalize="none" pattern="[A-Za-z0-9_]{3,30}" title="3–30 ký tự a–z, 0–9 hoặc dấu gạch dưới" required maxlength="30" /></label>
+        <label><span>Email</span><input name="email" type="email" autocomplete="email" required maxlength="254" /></label>
+        <label><span>Mật khẩu</span><input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="72" required /></label>
+        <label><span>Nhập lại mật khẩu</span><input name="confirmation" type="password" autocomplete="new-password" minlength="10" maxlength="72" required /></label>
+        <button type="submit" class="auth-submit-btn">Gửi email xác minh</button>
+        <p class="auth-switch-hint"><a class="auth-text-link" data-mode="login" href="?mode=login">Đã có tài khoản? Đăng nhập</a></p>
       </form>
+
       <form method="post" id="forgot" hidden>
         <h2>Quên mật khẩu</h2>
-        <label>Email đã liên kết<input name="email" type="email" autocomplete="email" required maxlength="254" /></label>
-        <button type="submit">Gửi liên kết đặt lại</button>
-        <a data-mode="login" href="?mode=login">Quay lại đăng nhập</a>
+        <label><span>Email đã liên kết</span><input name="email" type="email" autocomplete="email" required maxlength="254" /></label>
+        <button type="submit" class="auth-submit-btn">Gửi liên kết đặt lại</button>
+        <p class="auth-switch-hint"><a class="auth-text-link" data-mode="login" href="?mode=login">Quay lại đăng nhập</a></p>
       </form>
+
       <form method="post" id="link" hidden>
         <h2>Liên kết tài khoản cũ</h2>
-        <p data-password-flow>Xác minh email trước. Sau đó bạn sẽ đặt mật khẩu và tên đăng nhập riêng.</p>
-        <button id="google-link" type="button">Liên kết với Google</button>
-        <label data-password-flow>Email<input name="email" type="email" autocomplete="email" required maxlength="254" /></label>
-        <button data-password-flow type="submit">Gửi email xác minh</button>
+        <p class="auth-helper" data-password-flow>Xác minh email trước. Sau đó bạn sẽ đặt mật khẩu và tên đăng nhập riêng.</p>
+        <button id="google-link" type="button" class="auth-google-btn"><svg class="auth-google-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg><span>Liên kết với Google</span></button>
+        <div class="auth-divider" data-password-flow><span>hoặc</span></div>
+        <label data-password-flow><span>Email</span><input name="email" type="email" autocomplete="email" required maxlength="254" /></label>
+        <button data-password-flow type="submit" class="auth-submit-btn">Gửi email xác minh</button>
       </form>
+
       <form method="post" id="finish" hidden>
         <h2>Hoàn tất tài khoản</h2>
-        <label>Tên đăng nhập<input name="name" autocomplete="username" autocapitalize="none" pattern="[A-Za-z0-9_]{3,30}" title="3–30 ký tự a–z, 0–9 hoặc dấu gạch dưới" required maxlength="30" /></label>
+        <label><span>Tên đăng nhập</span><input name="name" autocomplete="username" autocapitalize="none" pattern="[A-Za-z0-9_]{3,30}" title="3–30 ký tự a–z, 0–9 hoặc dấu gạch dưới" required maxlength="30" /></label>
         <fieldset id="finish-password">
           <legend>Đặt mật khẩu</legend>
-          <label>Mật khẩu<input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="72" required /></label>
-          <label>Nhập lại mật khẩu<input name="confirmation" type="password" autocomplete="new-password" minlength="10" maxlength="72" required /></label>
+          <label><span>Mật khẩu</span><input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="72" required /></label>
+          <label><span>Nhập lại mật khẩu</span><input name="confirmation" type="password" autocomplete="new-password" minlength="10" maxlength="72" required /></label>
         </fieldset>
-        <button type="submit">Hoàn tất</button>
+        <button type="submit" class="auth-submit-btn">Hoàn tất</button>
       </form>
+
       <form method="post" id="recovery" hidden>
         <h2>Đặt lại mật khẩu</h2>
-        <label>Mật khẩu mới<input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="72" required /></label>
-        <label>Nhập lại mật khẩu<input name="confirmation" type="password" autocomplete="new-password" minlength="10" maxlength="72" required /></label>
-        <button type="submit">Lưu mật khẩu mới</button>
+        <label><span>Mật khẩu mới</span><input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="72" required /></label>
+        <label><span>Nhập lại mật khẩu</span><input name="confirmation" type="password" autocomplete="new-password" minlength="10" maxlength="72" required /></label>
+        <button type="submit" class="auth-submit-btn">Lưu mật khẩu mới</button>
       </form>
-      <section id="linked" hidden>
+
+      <section id="linked" class="auth-linked-panel" hidden>
+        <span class="auth-verified-pill">Đã bảo vệ</span>
         <h2>Tài khoản đã liên kết</h2>
-        <p id="linked-name"></p>
-        <a data-password-flow data-mode="forgot" href="?mode=forgot">Đặt lại mật khẩu</a>
-        <button id="sign-out" type="button">Đăng xuất</button>
+        <p id="linked-name" class="auth-linked-name"></p>
+        <div class="auth-linked-actions">
+          <a class="auth-secondary-btn" data-password-flow data-mode="forgot" href="?mode=forgot">Đặt lại mật khẩu</a>
+          <button id="sign-out" type="button" class="auth-danger-btn">Đăng xuất</button>
+        </div>
       </section>
-      <a id="access-home" href="/">Về Trang chủ</a>
+
+      <div class="auth-card-footer">
+        <a id="access-home" class="auth-home-link" href="/">← Về Trang chủ</a>
+      </div>
     </section>
   </main>
   <script type="module" src="/src/account-access.ts"></script>

@@ -90,8 +90,9 @@ async function boot(): Promise<void> {
     if(error||!current||current.user.id!==user?.id)throw new Error(t('Phiên hồ sơ đã đổi hoặc hết hạn. Hãy tải lại trang.'));
     return current;
   };
-  for(const linking of [false,true]){
-    const button=document.querySelector<HTMLButtonElement>(linking?'#google-link':'#google-sign-in')!;
+  for(const [selector,linking] of [['#google-sign-in',false],['#google-sign-up',false],['#google-link',true]] as const){
+    const button=document.querySelector<HTMLButtonElement>(selector);
+    if(!button)continue;
     button.onclick=async()=>{
       button.disabled=true;
       announce('');

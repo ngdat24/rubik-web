@@ -838,13 +838,283 @@ dialog input {
 
 #account-message,
 #cloud-message {
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: 12px;
+  line-height: 1.55;
   color: var(--muted);
 }
 
-#account-dialog details {
-  margin: 18px 0;
+#account-message:empty,
+#player-error:empty {
+  display: none;
+}
+
+/* === HỘP THOẠI HỒ SƠ & ĐỔI TÊN HIỆN ĐẠI === */
+dialog.account-modal {
+  width: min(92vw, 440px);
+  padding: 24px;
+  border-radius: 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  color: var(--text);
+}
+
+html[data-theme="christmas"] dialog.account-modal {
+  border-color: var(--line-festive, #7a1f31);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(225, 29, 72, 0.22);
+}
+
+.account-modal-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.account-modal-head h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.account-modal-sub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.account-modal-badge {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(45, 212, 191, 0.12);
+  border: 1px solid rgba(45, 212, 191, 0.28);
+  color: var(--aurora-teal);
+}
+
+html[data-theme="christmas"] .account-modal-badge {
+  background: rgba(225, 29, 72, 0.15);
+  border-color: rgba(225, 29, 72, 0.36);
+  color: #fb7185;
+}
+
+.account-info-note {
+  margin: 0 0 16px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.account-actions-list {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.account-action-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  margin: 0;
+  box-sizing: border-box;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+
+.account-action-row:hover {
+  background: var(--panel-hover);
+  border-color: var(--aurora-teal);
+  color: #ffffff;
+}
+
+html[data-theme="christmas"] .account-action-row:hover {
+  border-color: var(--aurora-rose);
+}
+
+.account-action-icon {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--aurora-teal);
+}
+
+.account-action-icon--shield {
+  color: #fbbf24;
+}
+
+.account-action-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.account-action-chevron {
+  font-size: 18px;
+  line-height: 1;
+  color: var(--muted);
+}
+
+#account-dialog .account-danger-zone {
+  margin: 0 0 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(225, 29, 72, 0.28);
+  background: rgba(225, 29, 72, 0.05);
+  overflow: hidden;
+}
+
+#account-dialog .account-danger-zone > summary {
+  list-style: none;
+  padding: 12px 14px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #fda4af;
+}
+
+#account-dialog .account-danger-zone > summary::-webkit-details-marker {
+  display: none;
+}
+
+#account-dialog .account-danger-zone > summary::after {
+  content: "▾";
+  font-size: 12px;
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+#account-dialog .account-danger-zone[open] > summary::after {
+  transform: rotate(180deg);
+}
+
+.account-danger-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.account-danger-body {
+  display: grid;
+  gap: 10px;
+  padding: 0 14px 14px;
+  border-top: 1px solid rgba(225, 29, 72, 0.18);
+}
+
+.account-danger-body p {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.account-modal-form {
+  display: grid;
+  gap: 12px;
+}
+
+.account-field {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-soft);
+}
+
+.account-field input {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  margin: 0;
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.account-field input:focus-visible {
+  outline: none;
+  border-color: var(--aurora-teal);
+  box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.14);
+}
+
+.account-btn-danger {
+  width: 100%;
+  height: 40px;
+  border-radius: 10px;
+  font-weight: 700;
+}
+
+.account-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.account-btn-ghost {
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.account-btn-ghost:hover {
+  background: var(--panel-hover);
+  border-color: var(--line-hover);
+  color: var(--text);
+}
+
+.account-btn-primary {
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 10px;
+  border: 1.5px solid transparent;
+  background:
+    linear-gradient(180deg, #1b1e27 0%, #13151c 100%) padding-box,
+    var(--aurora-gradient) border-box;
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 #account-delete,
@@ -859,6 +1129,13 @@ dialog input {
   background: rgba(225, 29, 72, 0.24);
   border-color: var(--aurora-rose);
   color: #ffffff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .account-action-row,
+  #account-dialog .account-danger-zone > summary::after {
+    transition: none;
+  }
 }
 
 /* === PHÒNG 1v1 & TIME LIMIT === */
