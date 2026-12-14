@@ -5,7 +5,7 @@ import {parseChampionClaim,championErrors} from './champion.mjs';
 import {handleRace} from './race.mjs';
 import {handleTimeLimit,TIME_LIMIT_MODES} from './time-limit.mjs';
 import {preparePracticeAction,practiceErrorMessages} from './practice.mjs';
-import {normalizeLoginName,signInByLoginName} from './account-login.mjs';
+import {normalizeLoginName,signInByLoginName,signUpByLoginName} from './account-login.mjs';
 
 class HttpError extends Error {constructor(status,message){super(message);this.status=status;}}
 export function createCloudHandler({env=process.env,fetcher=fetch}={}){
@@ -90,8 +90,9 @@ export function createCloudHandler({env=process.env,fetcher=fetch}={}){
         return value;
       };
       const url=new URL(req.url,'https://'+req.headers.host),route=url.pathname.split('/').at(-1);
-      if(route==='session-login'||route==='login-name'){
+      if(route==='session-login'||route==='session-signup'||route==='login-name'){
         if(env.ACCOUNT_LOGIN_ENABLED!=='1')throw new HttpError(404,'Không có API này.');
+        if(route==='session-signup')return await signUpByLoginName(req,{env,request,fetcher,send});
         if(route==='session-login')return await signInByLoginName(req,{env,request,fetcher,send});
         if(!['GET','POST'].includes(req.method))throw new HttpError(405,'Phương thức không hợp lệ.');
       }

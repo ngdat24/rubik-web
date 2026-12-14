@@ -401,6 +401,14 @@ html[data-theme="christmas"] .account-card button[type=submit] {
   color: #ffffff;
 }
 
+#guest-continue {
+  width: 100%;
+  min-height: 44px;
+  height: auto;
+  padding: 8px;
+  box-sizing: border-box;
+}
+
 /* Footer */
 .auth-card-footer {
   margin-top: 20px;

@@ -39,9 +39,8 @@ export async function loginName(token: string, name?: string, signal?: AbortSign
 }
 
 export async function remindAccountUpgrade(client: SupabaseClient, session: Session, signal: AbortSignal): Promise<void> {
-  if (!accountLoginEnabled) return;
+  if (!accountLoginEnabled || hasGoogleIdentity(session.user)) return;
   if (googleOnlyAccountLogin) {
-    if (hasGoogleIdentity(session.user)) return;
     const {data, error} = await client.auth.getUser(session.access_token);
     if (error || data.user?.id !== session.user.id || hasGoogleIdentity(data.user)) return;
     const {data: {session: current}} = await client.auth.getSession();
@@ -58,7 +57,7 @@ export async function remindAccountUpgrade(client: SupabaseClient, session: Sess
   const detail = document.createElement('p');
   detail.textContent = t(googleOnlyAccountLogin
     ? 'Liên kết Google để giữ quyền truy cập vào hồ sơ khi đổi thiết bị.'
-    : 'Thêm email, mật khẩu và tên đăng nhập để giữ quyền truy cập vào hồ sơ khi đổi thiết bị.');
+    : 'Liên kết Google hoặc tạo tên đăng nhập và mật khẩu để giữ hồ sơ khi đổi thiết bị.');
   const link = document.createElement('a');
   link.href = accessUrl('link');
   link.textContent = t('Liên kết ngay');

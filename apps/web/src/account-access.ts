@@ -5,6 +5,7 @@ import {accessUrl, accountLoginEnabled, createAuthClient, googleOnlyAccountLogin
 
 const status = document.querySelector<HTMLElement>('#access-status')!;
 const home = document.querySelector<HTMLAnchorElement>('#access-home')!;
+const guest = document.querySelector<HTMLAnchorElement>('#guest-continue')!;
 const finishPassword = document.querySelector<HTMLFieldSetElement>('#finish-password')!;
 const googleAttemptKey = 'rubik-google-auth-attempt';
 const modes = ['login','signup','forgot','link','finish','recovery','linked'] as const;
@@ -13,10 +14,13 @@ const panel = (name:Mode) => document.getElementById(name)!;
 const form = (name:Exclude<Mode,'linked'>) => panel(name) as HTMLFormElement;
 const announce = (message:string) => {status.textContent=t(message);};
 const show = (name:Mode) => {
+  guest.hidden = name !== 'login' && name !== 'signup';
+  home.hidden = !guest.hidden;
   for (const mode of modes) panel(mode).hidden = mode !== name;
   if (panel(name) instanceof HTMLFormElement) panel(name).querySelector('input')?.focus();
 };
-home.href = '/?lang='+language;
+guest.href = home.href = '/?lang='+language;
+home.hidden = true;
 for (const link of document.querySelectorAll<HTMLAnchorElement>('[data-mode]')) link.href=accessUrl(link.dataset.mode);
 
 function bind(name:Exclude<Mode,'linked'>, submit:(fields:FormData)=>Promise<void>) {
@@ -36,7 +40,7 @@ function bind(name:Exclude<Mode,'linked'>, submit:(fields:FormData)=>Promise<voi
 function confirmedPassword(data:FormData): string {
   const password=String(data.get('password')??'');
   if(password!==data.get('confirmation'))throw new Error(t('Hai mật khẩu chưa trùng nhau.'));
-  if(password.length<10||new TextEncoder().encode(password).length>72)
+  if([...password].length<10||new TextEncoder().encode(password).length>72)
     throw new Error(t('Mật khẩu cần ít nhất 10 ký tự và tối đa 72 byte.'));
   return password;
 }
@@ -127,15 +131,29 @@ async function boot(): Promise<void> {
     returnHome();
   });
 
-  bind('signup',async fields=>{
-    const name=String(fields.get('name')).trim().toLowerCase();
-    const {error}=await client.auth.signUp({email:String(fields.get('email')).trim(),password:confirmedPassword(fields),
-      options:{emailRedirectTo:accessUrl('signup-confirmed'),data:{rubik_signup_name:name}}});
-    if(error&&error.status===429)throw new Error(t('Bạn đã gửi quá nhiều yêu cầu. Hãy thử lại sau.'));
-    if(error&&error.code!=='user_already_exists'&&error.code!=='email_exists')throw new Error(t('Không gửi được email xác minh. Hãy thử lại.'));
-    form('signup').reset();
-    announce('Hãy kiểm tra email để xác minh. Nếu đã đăng ký trước đó, bạn có thể dùng Quên mật khẩu.');
-  });
+  const register=async(fields:FormData, token?:string)=>{
+    const password=confirmedPassword(fields);
+    const response=await fetch('/api/session-signup',{
+      method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
+      body:JSON.stringify({name:fields.get('name'),password}),signal:AbortSignal.timeout(30000),
+    });
+    const result=await response.json();
+    if(!response.ok){
+      // The guest may already have been upgraded before a competing name claim.
+      if(token && response.status===409){
+        const {data}=await client.auth.getUser();
+        if(data.user && data.user.id===user?.id && !data.user.is_anonymous){
+          finishPassword.hidden=finishPassword.disabled=true;
+          show('finish');
+        }
+      }
+      throw new Error(t(result.error??'Không thể tạo tài khoản. Hãy thử lại.'));
+    }
+    const {error}=await client.auth.setSession({access_token:result.access_token,refresh_token:result.refresh_token});
+    if(error)throw new Error(t('Không thể tạo phiên. Hãy thử đăng nhập lại.'));
+    returnHome();
+  };
+  bind('signup',fields=>register(fields));
 
   bind('forgot',async fields=>{
     const {error}=await client.auth.resetPasswordForEmail(String(fields.get('email')).trim(),{redirectTo:accessUrl('recovery')});
@@ -157,11 +175,9 @@ async function boot(): Promise<void> {
   });
 
   bind('link',async fields=>{
-    await checkedSession();
+    const current=await checkedSession();
     if(!user?.is_anonymous)throw new Error(t('Hãy tải lại trang để tiếp tục liên kết.'));
-    const {error}=await client.auth.updateUser({email:String(fields.get('email')).trim()},{emailRedirectTo:accessUrl('link')});
-    if(error)throw new Error(t('Không thể gửi email liên kết. Kiểm tra email và thử lại.'));
-    announce('Mở liên kết trong email để tiếp tục. Hồ sơ hiện tại vẫn dùng được trên thiết bị này.');
+    await register(fields,current.access_token);
   });
 
   bind('finish',async fields=>{
@@ -185,10 +201,10 @@ async function boot(): Promise<void> {
 
   announce('');
   if(googleCallback&&callbackError)announce('Không thể hoàn tất xác thực Google. Hãy thử lại.');
+  if(googleCallback&&!callbackError&&user&&hasGoogleIdentity(user)){returnHome();return;}
   if(googleOnlyAccountLogin){
     if(user?.is_anonymous){show('link');return;}
     if(user){
-      if(googleCallback&&!callbackError&&hasGoogleIdentity(user)){returnHome();return;}
       show('linked');
       return;
     }
@@ -213,7 +229,10 @@ async function boot(): Promise<void> {
     show('link');
     return;
   }
+  const resetLink=panel('linked').querySelector<HTMLElement>('[data-mode=forgot]')!;
+  resetLink.hidden=Boolean(user.email?.endsWith('@users.rubiklab.internal'));
   const existing=await loginName(session.access_token);
+  if(!existing&&hasGoogleIdentity(user)){resetLink.hidden=true;show('linked');return;}
   if(existing){
     document.querySelector('#linked-name')!.textContent=t('Tên đăng nhập')+': '+existing;
     show('linked');
