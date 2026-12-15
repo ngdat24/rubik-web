@@ -1,7 +1,35 @@
 import {expect,it} from 'vitest';
 import {Cube,FACE_NAMES} from '@rubik/engine';
-import {FACE_NORMALS,viewFaces,viewMove} from '../src/view.js';
+import {FACE_NORMALS,viewFaces,viewMove,inverseViewMove,displayMove3x3,viewRotation} from '../src/view.js';
 import type {FaceName,FaceView} from '../src/view.js';
+
+it('describes every camera transition with equivalent rotations of the centres',()=>{
+ const faces = (cube:Cube) => Object.fromEntries([...FACE_NAMES].map((face,i)=>
+   [face,FACE_NAMES[cube.state[i*9+4]!]])) as Record<FaceName,FaceName>;
+ const views: Cube[] = [];
+ for(const tilt of ['', 'x', 'x2', "x'", 'z', "z'"]) for(const yaw of ['', 'y', 'y2', "y'"]) {
+  views.push(new Cube().applyMoves([tilt,yaw].filter(Boolean).join(' ')));
+ }
+ for(const a of views) for(const b of views) {
+  const moves=viewRotation(faces(a),faces(b));
+  expect(faces(a.clone().applyMoves(moves))).toEqual(faces(b));
+ }
+});
+
+it('labels all 3x3 layers without changing their physical turn',()=>{
+ const start = new Cube().applyMoves("R U2 F' L D B2");
+ for (const face of 'URFDLB') for (const layer of ['1','2','3']) for (const suffix of ['',"'","2"]) {
+  const move = layer+face+suffix;
+  const label = displayMove3x3(move);
+  expect(label).toMatch(/^[URFDLBMES]['2]?$/);
+  expect(start.clone().applyMove(label).state,move).toEqual(start.clone().applyMove(move).state);
+ }
+ expect(displayMove3x3('3F')).toBe("B'");
+ expect(displayMove3x3("3F'")).toBe('B');
+ for (const body of ['Rw','Lw','Uw','Dw','Fw','Bw','M','E','S','x','y','z']) {
+  for (const suffix of ['',"'","2"]) expect(displayMove3x3(body+suffix)).toBe(body+suffix);
+ }
+});
 const sample=(values:Partial<Record<FaceName,{area:number;x:number;y:number}>>):FaceView[]=>(Object.keys(FACE_NORMALS) as FaceName[]).map(face=>({face,area:0,x:0,y:0,...values[face]}));
 it('uses largest projected face; ties prefer top then left',()=>{
  expect(viewFaces(sample({F:{area:0.5,x:0,y:0},R:{area:0.3,x:1,y:0},U:{area:0.2,x:0,y:1}})).F).toBe('F');
@@ -18,6 +46,7 @@ it('maps face, wide, slice and rotation moves consistently in all 24 orientation
   seen.add(JSON.stringify(faces));
   for(const body of ['U','R','F','D','L','B','Rw','2R','M','E','S','x','y','z'])for(const suffix of ['',"'",'2']){
    const move=body+suffix,base="R U2 F' L D B2";
+   expect(viewMove(inverseViewMove(move,faces),faces)).toBe(move);
    const expected=new Cube().applyMoves(base).applyMove(move).applyMoves(orientation);
    const actual=new Cube().applyMoves(base).applyMoves(orientation).applyMove(viewMove(move,faces));
    expect(actual.state,`${orientation}: ${move}`).toEqual(expected.state);

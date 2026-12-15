@@ -1,4 +1,6 @@
 import { FACE_NORMALS, viewFaces } from './view.js';
+import { CoachOverlay } from './coach-overlay.js';
+import type { CameraPose, CoachHighlight } from './coach-overlay.js';
 import type { FaceName, FaceView } from './view.js';
 import {
   AmbientLight, Box3, BoxGeometry, CylinderGeometry, DirectionalLight, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, OctahedronGeometry,
@@ -116,6 +118,7 @@ export class CubeRenderer {
   private instances: InstancedCube | undefined;
   private readonly instancing: boolean;
   private size = 0;
+  private coach: CoachOverlay | undefined;
   private stickerColors = new Uint8Array(0);
   private artwork: StickerArtwork | undefined;
   private artworkGeometries: ShapeGeometry[] = [];
@@ -232,6 +235,7 @@ export class CubeRenderer {
   beginDrag(move: Move): void {
     if (this.pendingMoveCount) throw new Error('Wait for animation');
     const parsed=parseMove(move,this.size), selection=layerSlots(parsed,this.size);
+    this.clearCoachOverlays();
     this.rotationAxis.set(...rotationFor(parsed).axis);
     if (this.instances) this.instances.begin(selection);
     else {this.cubeGroup.add(this.pivot); for(const i of selection.cubieIndices)this.pivot.add(this.bodies[i]!);for(const i of selection.stickerIndices)this.pivot.add(this.stickers[i]!);}
@@ -343,15 +347,70 @@ export class CubeRenderer {
     this.onContextChange(true);
   };
 
+  private coachOverlay(): CoachOverlay {
+    this.assertActive();
+    if (this.size !== 3 || this.pendingMoveCount || this.dragAngle !== undefined) {
+      throw new Error('Coach requires an idle 3x3');
+    }
+    if (!this.coach) {
+      this.coach = new CoachOverlay(buildLayout(3,this.optionsForSize(3)),this.stickers);
+      this.scene.add(this.coach.group);
+    }
+    return this.coach;
+  }
+
+  setCoachHighlight(selection: CoachHighlight): void {
+    this.coachOverlay().setHighlight(selection);
+    this.requestDraw();
+  }
+
+  setCoachArrow(move: Move | null): void {
+    this.coachOverlay().setArrow(move);
+    this.requestDraw();
+  }
+
+  clearCoachOverlays(): void {
+    if (!this.coach) return;
+    this.coach.clear();
+    this.requestDraw();
+  }
+
+  getCameraPose(): CameraPose {
+    return {position: this.camera.position.toArray()};
+  }
+
+  /** Instant by design, including reduced-motion mode. Recreate controls to drop inertia. */
+  setCameraPose({position}: CameraPose): void {
+    this.assertActive();
+    if (position.length !== 3 || !position.every(Number.isFinite) || !Math.hypot(...position)) {
+      throw new RangeError('Invalid camera position');
+    }
+    this.mouseCamera.cancel();
+    const enabled = this.controls.enabled;
+    this.controls.dispose();
+    this.camera.position.set(...position);
+    this.camera.up.set(0,1,0);
+    this.camera.lookAt(0,0,0);
+    this.controls = this.createControls();
+    this.controls.enabled = enabled;
+    this.requestDraw();
+  }
+
+  peekSticker(index: number): CameraPose {
+    this.assertActive();
+    if (this.size !== 3 || !Number.isInteger(index) || !this.stickers[index]) throw new RangeError('Invalid sticker');
+    const previous = this.getCameraPose();
+    const slot = buildLayout(3,this.optionsForSize(3)).slots[index]!;
+    const direction = new Vector3(...slot.position).addScaledVector(new Vector3(...slot.normal),.35);
+    if (!direction.x && !direction.z) direction.z = .4;
+    this.setCameraPose({position: direction.setLength(this.camera.position.length()).toArray()});
+    return previous;
+  }
+
   setCameraView(view: 'ufr' | 'dbl'): void {
     this.assertActive();
     if (view !== 'ufr' && view !== 'dbl') throw new RangeError('Unknown camera view');
-    this.mouseCamera.cancel();
-    const enabled=this.controls.enabled;
-    this.controls.dispose();
-    this.camera.up.set(0,1,0);
-    this.camera.position.set(view === 'ufr' ? 6 : -6, view === 'ufr' ? 5 : -5, view === 'ufr' ? 7 : -7);
-    this.controls=this.createControls();this.controls.enabled=enabled;this.requestDraw();
+    this.setCameraPose({position: view === 'ufr' ? [6,5,7] : [-6,-5,-7]});
   }
 
   /** Rebuild only the cube; preserve the camera, canvas, controls and render loop. */
@@ -396,6 +455,7 @@ export class CubeRenderer {
   }
 
   private paint(state: Uint8Array): void {
+    this.coach?.clear();
     this.requestDraw();
     if (this.instances) { this.instances.paint(state, this.theme); return; }
     this.stickerColors.set(state);
@@ -472,6 +532,7 @@ export class CubeRenderer {
     if (this.active || this.disposed) return;
     const item = this.queue.shift();
     if (!item) return;
+    this.coach?.clear();
     this.rotationAxis.set(...item.rotation.axis);
     this.pivot.quaternion.identity();
     if (this.instances) this.instances.begin(item.selection);
@@ -510,6 +571,7 @@ export class CubeRenderer {
   setTheme(theme: ColorTheme): void {
     this.assertActive();
     validateTheme(theme);
+    this.releaseCoach();
     this.theme = [...theme];
     if (this.surfaceMaterials) this.surfaceMaterials.setTheme(this.theme);
     else for (let color = 0; color < 6; color++) this.materials[color]!.color.setHex(theme[color]!);
@@ -519,6 +581,7 @@ export class CubeRenderer {
   setSurface(surface?: CubeSurface): void {
     this.assertActive();
     if (this.surface === surface) return;
+    this.releaseCoach();
     this.surface = surface;
     this.applySurface();
   }
@@ -550,7 +613,13 @@ export class CubeRenderer {
     if (this.disposed) throw new Error('Renderer has been disposed');
   }
 
+  private releaseCoach(): void {
+    this.coach?.dispose();
+    this.coach = undefined;
+  }
+
   private releaseCube(): void {
+    this.releaseCoach();
     this.decorations?.dispose();this.decorations=undefined;
     this.bodyGeometries.forEach(geometry=>geometry.dispose());this.bodyGeometries.length=0;
     this.cancelPending();

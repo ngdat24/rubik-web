@@ -4,6 +4,7 @@
 
 | Trang hoặc vùng | Entry point và CSS | Selector cốt lõi |
 | --- | --- | --- |
+| AI Coach · learn.html | learn.ts · learn.css | #viewport, #examples, #actions, #key-hint |
 | Trang chủ / luyện tập · index.html | main.ts, timer-controls.ts, keyboard.ts, drag.ts · style.css | #viewport, #timer-start, #timer-readout, #timer-phase, #key-settings-open, #key-settings, #skin-low-fx |
 | Cửa hàng / kho skin · index.html | shop.ts · shop.css | #shop-open, #economy-wallet, #shop-dialog |
 | 1v1 · race.html | race-entry.ts → one-on-one.ts nếu bật VITE_ONE_ON_ONE_MATCHES và không có room; còn lại race.ts · one-on-one.css, style.css | #duel-create, #duel-join, #duel-mode, [data-chip-for]; dự phòng #race-create, #race-join-form, #race-mode, #race-lobby-controls |

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cross trắng · Rubik Lab</title>
+</head>
+<body>
+  <header>
+    <a href="/" aria-label="Về trang chủ Rubik Lab">
+      <svg viewBox="0 0 32 34" width="32" height="34" aria-hidden="true">
+        <path fill="#bcabff" d="M16 1 30 9 16 17 2 9Z"/>
+        <path fill="#8664ff" d="M1 11 15 19V33L1 25Z"/>
+        <path fill="#5bebd2" d="M31 11 17 19V33L31 25Z"/>
+      </svg>Rubik Lab
+    </a>
+    <span class="divider"></span>AI Coach
+    <span class="badge">Thử nghiệm 3D</span>
+  </header>
+  <main>
+    <section class="stage" aria-label="Thực hành trên khối 3D">
+      <div id="viewport"></div>
+      <div class="legend"><span>Viên cần tìm</span><span>Vị trí đích</span></div>
+      <div id="view-turn" role="status"></div>
+      <div class="orbit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-2 8M20 4v6h-6"/></svg>
+        <span>Kéo chuột trái để xoay lớp · Chuột phải để đổi góc nhìn</span><span>Vuốt trên khối để xoay lớp · Vuốt nền để đổi góc</span>
+      </div>
+    </section>
+    <section class="panel" aria-labelledby="lesson">
+      <small>BEGINNER &nbsp; / &nbsp; 3 × 3</small>
+      <h1 id="lesson">Cross trắng</h1>
+      <p id="prompt"></p>
+      <div id="examples" role="group" aria-label="Chọn thế khối">
+        <button id="rd">R D</button><button id="fd">F D</button>
+      </div>
+      <div id="actions">
+        <button id="mark"><svg viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/><circle cx="12" cy="12" r="4"/></svg>Viền hướng dẫn</button>
+        <button id="dim"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z"/></svg>Làm mờ ô khác</button>
+        <button id="arrow"><svg viewBox="0 0 24 24"><path d="M4 19v-4a8 8 0 0 1 8-8h8m-5-5 5 5-5 5"/></svg>Mũi tên 3D</button>
+      </div>
+      <button id="peek"><svg viewBox="0 0 24 24"><path d="M2 12Q12-3 22 12 12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><span></span></button>
+      <div class="step"><span><span id="step-label">Nước gợi ý</span> <b id="move"></b></span><kbd id="key-hint"></kbd></div>
+      <div class="controls">
+        <button id="undo" hidden>Hoàn tác</button>
+        <button id="turn">Làm mẫu</button>
+      </div>
+      <div id="feedback" role="status"></div>
+    </section>
+  </main>
+  <script type="module" src="/src/learn.ts"></script>
+</body>
+</html>
