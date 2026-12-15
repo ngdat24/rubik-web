@@ -32,6 +32,34 @@ import { WESTERN_COLORS } from '../src/colors.js';
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 describe('R0 renderer lifetime without a GPU', () => {
+  it('isolates coach materials, restores the view and clears cues on a turn',()=>{
+    vi.stubGlobal('window',{devicePixelRatio:1,addEventListener:mocks.add,removeEventListener:mocks.removeListener});
+    vi.stubGlobal('requestAnimationFrame',mocks.request);vi.stubGlobal('cancelAnimationFrame',mocks.cancel);
+    vi.stubGlobal('ResizeObserver',class {observe=mocks.observe;disconnect=mocks.disconnect;});
+    const renderer=new CubeRenderer({clientWidth:800,clientHeight:500,append:mocks.append} as unknown as HTMLElement);
+    const pose=renderer.peekSticker(48);
+    expect(renderer.getCameraPose()).not.toEqual(pose);
+    renderer.setCameraPose(pose);
+    expect(renderer.getCameraPose()).toEqual(pose);
+    renderer.setCoachHighlight({highlight:[0],target:[1],dim:true});
+    renderer.setCoachArrow("R'");
+    const draw=mocks.request.mock.calls[0]![0] as unknown as (time:number)=>void;
+    draw(0);
+    const groups=mocks.render.mock.calls.at(-1)![0].children.filter((child:unknown)=>child instanceof Group) as Group[];
+    const stickers=groups[0]!.children.filter((mesh):mesh is Mesh<ShapeGeometry,MeshStandardMaterial>=>mesh instanceof Mesh&&mesh.geometry instanceof ShapeGeometry);
+    const overlay=groups[1]!;
+    expect(overlay.children.map(group=>group.children.length)).toEqual([2,2]);
+    expect(stickers[0]!.material.color.getHex()).toBe(WESTERN_COLORS[0]);
+    expect(stickers[2]!.material).not.toBe(stickers[0]!.material);
+    const dispose=vi.spyOn(stickers[2]!.material,'dispose');
+    renderer.enqueueMove('R',new Cube().applyMove('R').state);
+    expect(stickers[2]!.material).toBe(stickers[0]!.material);
+    expect(overlay.children.map(group=>group.children.length)).toEqual([0,0]);
+    renderer.setSize(4);
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(overlay.parent).toBeNull();
+    renderer.dispose();
+  });
   it('changes decoration on the same canvas and keeps the supplied controller snapshot',()=>{
     vi.stubGlobal('window',{devicePixelRatio:1,addEventListener:mocks.add,removeEventListener:mocks.removeListener});
     vi.stubGlobal('requestAnimationFrame',mocks.request);vi.stubGlobal('cancelAnimationFrame',mocks.cancel);

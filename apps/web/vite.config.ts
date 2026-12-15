@@ -5,6 +5,7 @@ export default defineConfig({
       input: {
         leaderboard: 'leaderboard.html',
         main: 'index.html',
+        learn: 'learn.html',
         race: 'race.html',
         timeLimit: 'time-limit.html',
         champion: 'champion.html',

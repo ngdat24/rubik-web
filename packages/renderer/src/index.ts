@@ -10,4 +10,5 @@ export type { CubeSurface } from './surface.js';
 
 export { pickedSlot, dragTurn } from './layout.js';
 
-export { viewFaces, viewMove } from './view.js';
+export { viewFaces, viewMove, inverseViewMove, displayMove3x3, viewRotation } from './view.js';
+export type { CoachHighlight, CameraPose } from './coach-overlay.js';

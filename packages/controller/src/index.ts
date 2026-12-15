@@ -55,6 +55,26 @@ export class CubeController {
     this.lastInput = undefined;
     this.#notifyReplaced();
   }
+  /** Restore a practice session only from a bounded log of legal 3x3 moves. */
+  loadHistory(history: unknown): boolean {
+    if (!this.inputEnabled || this.#gate || this.size !== 3 || this.renderer.isAnimating) return false;
+    if (!history || typeof history !== 'object' || Array.isArray(history)) return false;
+    const {version, scrambleMoves, userMoves} = history as Record<string, unknown>;
+    if (version !== 1 || !Array.isArray(scrambleMoves) || !Array.isArray(userMoves)
+        || scrambleMoves.length + userMoves.length > 2000) return false;
+    const cube = new Cube(3);
+    try {
+      for (const move of [...scrambleMoves, ...userMoves]) {
+        if (typeof move !== 'string' || move.length > 16) return false;
+        cube.applyMove(parseMove(move, 3));
+      }
+    } catch { return false; }
+    this.renderer.setState(cube.state);
+    this.#cube = cube;
+    this.lastInput = undefined;
+    this.#notifyReplaced();
+    return true;
+  }
   reset(): void {
     const cube = new Cube(this.#cube.size);
     this.renderer.setState(cube.state);

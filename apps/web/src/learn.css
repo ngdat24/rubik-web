@@ -1,0 +1,66 @@
+* { box-sizing:border-box }
+:root { color-scheme:dark; font:16px/1.45 "Segoe UI",system-ui,sans-serif; color:#f5f4ff; background:#0e101b }
+body { margin:0; min-height:100svh; background:radial-gradient(ellipse at 30% 42%,#242345,transparent 58%) }
+header,main { width:min(1120px,92%); margin:auto; display:flex; align-items:center }
+header { height:80px; gap:16px; color:#b4b5cc; font-weight:600; border-bottom:1px solid #ffffff14 }
+a,button,.orbit,.legend,.step { display:flex; align-items:center; gap:10px }
+a { text-decoration:none; color:white; font-size:21px; letter-spacing:-.8px; font-weight:750 }
+.divider { height:22px; border-left:1px solid #ffffff30 }
+.badge { margin-left:auto; color:#cfc3ff; background:#a78bfa14; border:1px solid #b797ff38; border-radius:24px; padding:5px 13px; font-size:13px }
+main { gap:4%; padding:32px 0; min-height:calc(100svh - 80px) }
+.stage { flex:1; height:clamp(470px,68vh,730px); position:relative; isolation:isolate }
+.stage::before { content:""; position:absolute; inset:0; background:radial-gradient(#c4baff40 1px,transparent 1px) center/22px 22px; mask-image:radial-gradient(ellipse,#000,transparent 72%); z-index:-1 }
+#viewport { position:absolute; inset:20px 0; touch-action:none }
+canvas { display:block; width:100%; height:100% }
+.legend,.orbit { position:absolute; width:100%; justify-content:center; color:#c8c8df; font-size:14px; pointer-events:none }
+.legend { gap:24px; top:0 }
+.legend span::before { display:inline-block; margin-right:7px; content:""; width:10px; height:10px; border-radius:3px; border:2px solid #38fbea; vertical-align:-1px }
+.legend span+span::before { border-color:#ffbb48 }
+.orbit { bottom:0; color:#a9abc6 }
+#view-turn:not(:empty) { position:absolute; top:26px; left:50%; transform:translateX(-50%); white-space:nowrap; font-size:14px; color:#beb1ff; pointer-events:none }
+.orbit span:last-child { display:none }
+@media(pointer:coarse), (max-width:760px) {
+ .orbit span:last-child { display:inline }
+ .orbit span:first-of-type { display:none }
+}
+.panel { width:360px; background:#1b1d30; border:1px solid #ffffff17; box-shadow:0 18px 50px #07091840; border-radius:24px; padding:28px }
+small { font-weight:700; color:#b6a2ff; letter-spacing:1.8px; font-size:12px }
+h1 { font-size:32px; margin:4px 0; line-height:1.3; letter-spacing:-1px }
+p { margin:6px 0 18px; color:#c5c6db }
+button { color:inherit; font:inherit; font-weight:600; cursor:pointer; background:transparent; border:0; padding:0; border-radius:10px; min-height:44px; width:100%; justify-content:center }
+button:hover:enabled { background:#ffffff0c }
+button:disabled { opacity:.52; cursor:default }
+button:focus-visible,a:focus-visible { outline:3px solid #67ffe7; outline-offset:3px }
+#examples { display:flex; background:#111322; padding:4px; border-radius:13px; margin-bottom:12px }
+#examples button { font:600 17px monospace }
+#examples [aria-pressed=true] { color:#ded6ff; background:#403565 }
+button svg,.orbit svg { width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round }
+#actions button { justify-content:start; font-size:15px; font-weight:500 }
+#actions svg { color:#b3a0ff }
+#actions button::after { content:""; width:37px; height:22px; border-radius:16px; margin-left:auto; background:radial-gradient(circle at 11px,#fff 7px,transparent 8px),#50526a }
+#actions [aria-pressed=true]::after { background:radial-gradient(circle at 26px,#fff 7px,transparent 8px),#8864fa }
+#peek { border:1px solid #ffffff29; margin:10px 0 20px; font-size:15px }
+.step { border-top:1px solid #ffffff18; padding:18px 0 12px; justify-content:space-between; font-size:14px; color:#c7c9dc }
+b { color:white; font:700 19px monospace; margin-left:5px }
+kbd { border-radius:6px; background:#292c42; border:1px solid #ffffff1c; padding:3px 8px }
+.controls { display:flex; gap:10px }
+#undo[hidden] { display:none }
+#undo { border:1px solid #ffffff29 }
+#turn { background:#7754ec; min-height:48px }
+#turn:hover { background:#8967fc }
+#feedback:not(:empty) { margin-top:10px; font-size:14px; color:#61f2d9; text-align:center }
+@media(max-width:760px) {
+ header { height:58px; gap:9px; font-size:14px }
+ a { font-size:17px; gap:5px }
+ a svg { width:24px }
+ .badge { font-size:11px; padding:4px 7px }
+ main { flex-direction:column; padding:16px 0 30px; gap:16px }
+ .stage { width:100%; flex:none; height:clamp(254px,33svh,420px) }
+ .legend,.orbit { font-size:12px }
+ .panel { width:100%; max-width:480px; padding:15px; border-radius:18px }
+ h1 { font-size:26px }
+ p { font-size:15px; margin-bottom:10px }
+ #examples { margin:0 0 5px }
+ #peek { margin:6px 0 12px }
+ .step { padding:10px 0 }
+}
