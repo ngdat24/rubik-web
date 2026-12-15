@@ -1,6 +1,7 @@
-import {t} from './i18n.js';
+import {t, language} from './i18n.js';
 import { newId } from './id.js';
-import { ENGINE_VERSION } from '@rubik/engine';
+import { writeHandoff } from './coach/handoff.js';
+import { Cube, ENGINE_VERSION } from '@rubik/engine';
 import { CubeRenderer, viewMove } from '@rubik/renderer';
 import { CubeController } from '@rubik/controller';
 import './style.css';
@@ -68,6 +69,15 @@ const sizeSelect = document.querySelector<HTMLSelectElement>('#cube-size')!;
 
 const description = document.querySelector<HTMLElement>('#cube-description')!;
 const resetButton = document.querySelector<HTMLButtonElement>('#reset')!;
+const coachButton = document.querySelector<HTMLButtonElement>('#coach-open');
+let currentScrambleMoves: string[] = [];
+let practiceMoves: string[] = [];
+const syncCoachButton = (): void => {
+  if (!coachButton) return;
+  const blocked = !controller || controller.size !== 3 || Boolean(timerUI?.isRunning());
+  coachButton.disabled = blocked;
+  coachButton.hidden = controller ? controller.size !== 3 : false;
+};
 const scrambleText = document.querySelector<HTMLElement>('#scramble-text')!;
 const moveControls = document.querySelector<HTMLFieldSetElement>('#move-controls')!;
 const speed = document.querySelector<HTMLInputElement>('#speed')!;
@@ -85,6 +95,10 @@ try {
   if (diagnosticsEnabled) Object.defineProperty(window, 'rubikDiagnostics', {value: (picking=false) => ({...renderer?.getDiagnostics(),...(picking?{pickTargets:renderer?.getPickTargets()}:{})}), configurable: true});
   renderer.setSpeed(Number(speed.value));
   controller = new CubeController(renderer,3);
+  controller.onMoveApplied(({move}) => {
+    if (controller?.size === 3) practiceMoves.push(move);
+  });
+  syncCoachButton();
   detachDrag = attachDrag(renderer,controller,() => {},(move,stamp,x,y)=>championMotion?championMotion.commit(move,stamp,x,y):controller!.applyMove(move,stamp),{
     begin:move=>livePrometheus?.beginDrag(move),update:angle=>livePrometheus?.updateDrag(angle),
     end:()=>livePrometheus?.endDrag(),resume:angle=>livePrometheus?.resumeDrag(angle),
@@ -156,6 +170,9 @@ const onSizeChange = (): void => {
   try {
     const size = Number(sizeSelect.value);
     controller?.setSize(size);
+    currentScrambleMoves = [];
+    practiceMoves = [];
+    syncCoachButton();
     updateAppearance();
     description.textContent = `Rubik ${size}×${size}${t(" · Trạng thái đã giải")}`;
     scrambleText.textContent = '';
@@ -168,14 +185,46 @@ const onSizeChange = (): void => {
 sizeSelect.addEventListener('change', onSizeChange);
 const onReset = (): void => {
   controller?.reset();
+  currentScrambleMoves = [];
+  practiceMoves = [];
+  syncCoachButton();
   description.textContent = `Rubik ${sizeSelect.value}×${sizeSelect.value}${t(" · Trạng thái đã giải")}`;
   scrambleText.textContent = '';
 };
+const onOpenCoach = (): void => {
+  if (!controller || controller.size !== 3 || timerUI?.isRunning()) return;
+  if (currentScrambleMoves.length > 0 || practiceMoves.length > 0) {
+    let movesToPass = practiceMoves.slice();
+    try {
+      const replayed = new Cube(3).applyMoves([...currentScrambleMoves, ...movesToPass]);
+      if (!replayed.equals(controller.cube)) movesToPass = [];
+    } catch {
+      movesToPass = [];
+    }
+    const saved = writeHandoff({
+      version: 1,
+      sessionId: newId(),
+      scrambleMoves: currentScrambleMoves.slice(),
+      userMoves: movesToPass,
+    });
+    if (!saved) {
+      description.textContent = t('Không thể chuyển scramble do bộ nhớ tạm trình duyệt đang bị chặn.');
+      return;
+    }
+  }
+  const target = new URL('/learn.html', location.href);
+  if (language === 'en') target.searchParams.set('lang', 'en');
+  location.assign(target.href);
+};
+coachButton?.addEventListener('click', onOpenCoach);
 const onScramble = (seed: string): void|Promise<void> => {
   if(livePrometheus){
     const display=livePrometheus;
     return display.prepareScramble(seed).then(moves=>{
       if(!moves||pageDisposed||livePrometheus!==display)return;
+      currentScrambleMoves = moves.slice();
+      practiceMoves = [];
+      syncCoachButton();
       timerUI?.scrambled(seed);
       scrambleText.textContent=moves.join(' ');
       description.textContent=`Rubik 3×3${t(' · Đã trộn')}`;
@@ -183,6 +232,9 @@ const onScramble = (seed: string): void|Promise<void> => {
   }
   const moves = controller?.scramble(seed);
   if (!moves) return;
+  currentScrambleMoves = moves.slice();
+  practiceMoves = [];
+  syncCoachButton();
   timerUI?.scrambled(seed);
   scrambleText.textContent = moves.join(' ');
   description.textContent = `Rubik ${sizeSelect.value}×${sizeSelect.value}${t(" · Đã trộn")}`;
@@ -246,6 +298,7 @@ if (import.meta.hot) import.meta.hot.dispose(() => {
   window.removeEventListener('pagehide', onPageHide);
   sizeSelect.removeEventListener('change', onSizeChange);
   resetButton.removeEventListener('click', onReset);
+  coachButton?.removeEventListener('click', onOpenCoach);
   speed.removeEventListener('input', onSpeed);
   instant.removeEventListener('change', onInstant);
 

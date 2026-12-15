@@ -13,6 +13,7 @@ interface Lesson {
 }
 export interface CoachRequest extends Ticket, Lesson {
   intent: 'hint' | 'why' | 'alternative';
+  preferredGoal?: string;
 }
 export interface ProgressRecord extends Lesson {
   version: 1;
@@ -38,11 +39,12 @@ export interface VerifiedStep {
   evidence: Evidence[];
 }
 export type CoachReply = Ticket & (
-  | { status: 'ready'; step: VerifiedStep; alternative?: VerifiedStep }
+  | { status: 'ready'; step: VerifiedStep; alternative?: VerifiedStep; alternatives?: VerifiedStep[] }
   | { status: 'goalReached' | 'solved' | 'unsupported' | 'timeout' | 'invalid' }
 );
 export type ProgressAction = { action: 'save'; record: ProgressRecord } |
-  { action: 'read' | 'delete'; sessionId: string };
+  { action: 'read' | 'delete'; sessionId: string } |
+  { action: 'clear' };
 export type ProgressResult =
   | {status: 'saved' | 'stale' | 'found'; record: ProgressRecord}
   | {status: 'deleted' | 'missing' | 'invalid' | 'quota' | 'blocked' | 'unavailable'};
@@ -84,8 +86,10 @@ function validLesson(value: unknown, extra: string[]): boolean {
 }
 
 export function isCoachRequest(value: unknown): value is CoachRequest {
-  return isTicket(value) && validLesson(value,['intent','requestId']) &&
-    ['hint','why','alternative'].includes((value as CoachRequest).intent);
+  if (!isTicket(value) || !validLesson(value,['intent','requestId','preferredGoal'])) return false;
+  const req = value as CoachRequest;
+  return ['hint','why','alternative'].includes(req.intent) &&
+    (req.preferredGoal === undefined || validId(req.preferredGoal));
 }
 export function isProgressRecord(value: unknown): value is ProgressRecord {
   if (!validLesson(value,['version','profileId','lessonId','assistance','completed'])) return false;
@@ -122,6 +126,8 @@ export function isCoachReply(value:unknown):value is CoachReply {
   if (!isTicket(value)) return false;
   const reply=value as CoachReply;
   return reply.status==='ready'
-    ? validStep(reply.step) && (reply.alternative===undefined || validStep(reply.alternative))
+    ? validStep(reply.step)
+      && (reply.alternative===undefined || validStep(reply.alternative))
+      && (reply.alternatives===undefined || (Array.isArray(reply.alternatives) && reply.alternatives.length<=6 && reply.alternatives.every(validStep)))
     : ['goalReached','solved','unsupported','timeout','invalid'].includes(reply.status);
 }

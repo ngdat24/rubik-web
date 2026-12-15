@@ -10,7 +10,7 @@
   </head>
   <body>
     <main>
-<header><a class="brand" href="/" aria-label="Rubik Lab"><span class="brand-cube" aria-hidden="true">▦</span> rubik<span class="brand-light">lab</span><span class="brand-period">.</span></a><span class="header-mode">Không gian luyện tập <span class="live-dot"></span></span><span class="stage">XOAY. TẬP TRUNG. TIẾN BỘ.</span><a class="leaderboard-link" href="/leaderboard.html">Bảng xếp hạng</a><nav class="mode-links" aria-label="Chế độ chơi"><a href="/time-limit.html">Time Limit</a><a href="/race.html">Đấu 1v1</a></nav><button id="account-open" type="button" hidden>Hồ sơ</button><button id="shop-open" type="button"><span>Ví &amp; Cửa hàng</span><output id="economy-wallet" aria-live="polite" hidden></output></button></header>
+<header><a class="brand" href="/" aria-label="Rubik Lab"><span class="brand-cube" aria-hidden="true">▦</span> rubik<span class="brand-light">lab</span><span class="brand-period">.</span></a><span class="header-mode">Không gian luyện tập <span class="live-dot"></span></span><span class="stage">XOAY. TẬP TRUNG. TIẾN BỘ.</span><a class="leaderboard-link" href="/leaderboard.html">Bảng xếp hạng</a><nav class="mode-links" aria-label="Chế độ chơi"><a href="/learn.html">AI Coach</a><a href="/time-limit.html">Time Limit</a><a href="/race.html">Đấu 1v1</a></nav><button id="account-open" type="button" hidden>Hồ sơ</button><button id="shop-open" type="button"><span>Ví &amp; Cửa hàng</span><output id="economy-wallet" aria-live="polite" hidden></output></button></header>
 <div class="workspace practice-workspace"><aside aria-label="Phiên giải và cài đặt">
 <details id="quest-panel">
   <summary class="history-panel">Nhiệm vụ ngày</summary>
@@ -56,7 +56,7 @@
         <option value="2">2×2</option><option value="3" selected>3×3</option><option value="4">4×4</option>
         <option value="5">5×5</option><option value="6">6×6</option><option value="7">7×7</option>
         <option value="8">8×8</option><option value="9">9×9</option><option value="10">10×10</option>
-      </select></div><p id="scramble-text" aria-live="polite"></p><button id="reset" type="button">Đặt lại</button></div>
+      </select></div><p id="scramble-text" aria-live="polite"></p><button id="coach-open" type="button">Học với scramble này</button><button id="reset" type="button">Đặt lại</button></div>
 <section id="viewport" aria-label="Cảnh Rubik 3D"><p id="loading" role="status">Đang khởi tạo cảnh 3D…</p></section>
 <p class="gesture-hint">Chuột trái xoay Rubik <span>·</span> Chuột phải xoay góc nhìn <span>·</span> Cuộn để thu phóng</p><p id="context-message" role="status" hidden></p>
 <section class="timer-panel" aria-label="Đồng hồ giải"><div class="time-display"><span class="eyebrow">THỜI GIAN</span><output id="timer-readout" aria-label="Thời gian">0.00</output></div><div class="timer-actions"><p id="timer-phase" role="status" aria-live="polite">Chờ scramble</p><div><button id="timer-start" type="button">Chuẩn bị scramble</button><button id="timer-cancel" type="button" disabled>Hủy lượt</button></div><p id="timer-message" role="status"></p></div></section>

@@ -33,7 +33,7 @@ export function attachTimer(controller: CubeController, newScramble: () => void|
   const sync=():void=>{
     // Mở xoay tự do mọi lúc trừ khi đã bấm Space trộn (Sẵn sàng chờ inspection) hoặc đang chuẩn bị/ăn mừng.
     if(armedWaiting()||preparingNext||celebrating)controller.lockInput('timer');else controller.unlockInput('timer');
-    for(const node of document.querySelectorAll<HTMLButtonElement|HTMLSelectElement>('#cube-size,#reset,#key-settings-open')) node.disabled=running()||celebrating||preparingNext;
+    for(const node of document.querySelectorAll<HTMLButtonElement|HTMLSelectElement>('#cube-size,#reset,#key-settings-open,#coach-open')) node.disabled=running()||celebrating||preparingNext;
     start.disabled=running()||celebrating||preparingNext;cancel.disabled=!running();
     start.textContent=preparingNext?t('Đang chuẩn bị scramble…'):timer.phase==='finished'||!timer.armed?t("Chuẩn bị scramble"):t("Bắt đầu inspection");
     phaseLabel.textContent={idle:timer.armed?t("Sẵn sàng · Space để inspection"):t("Chờ scramble"),inspecting:t("Inspection · nước xoay lớp đầu tiên bắt đầu giải"),solving:t("Đang giải"),finished:t("Đã kết thúc")}[timer.phase];

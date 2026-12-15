@@ -8,10 +8,10 @@ function failure(error:unknown):ProgressResult {
 }
 
 export function progress(action:ProgressAction):Promise<ProgressResult> {
-  if (!action || !['save','read','delete'].includes(action.action)) return Promise.resolve({status:'invalid'});
+  if (!action || !['save','read','delete','clear'].includes(action.action)) return Promise.resolve({status:'invalid'});
   if (action.action==='save' && !isProgressRecord(action.record)) return Promise.resolve({status:'invalid'});
-  const id=action.action==='save' ? action.record.sessionId : action.sessionId;
-  if (!validId(id)) return Promise.resolve({status:'invalid'});
+  const id=action.action==='clear' ? '' : action.action==='save' ? action.record.sessionId : action.sessionId;
+  if (action.action!=='clear' && !validId(id)) return Promise.resolve({status:'invalid'});
 
   return new Promise(resolve=>{
     let blocked=false;
@@ -34,6 +34,11 @@ export function progress(action:ProgressAction):Promise<ProgressResult> {
           // Requests can succeed before the transaction fails (e.g. quota on commit).
           tx.oncomplete=()=>resolve(result);
           tx.onabort=()=>resolve(failure(tx.error));
+          if (action.action==='clear') {
+            store.clear();
+            result={status:'deleted'};
+            return;
+          }
           if (action.action==='delete') {
             store.delete(id);
             result={status:'deleted'};

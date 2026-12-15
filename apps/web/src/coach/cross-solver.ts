@@ -100,17 +100,20 @@ function search(edge:Edge, keep:Edge[], back:number, deadline:number, alternativ
 const pair = (i:number)=>[i,mate.get(i)!];
 
 // Reconstruct the explanation from engine snapshots, independently of search scores.
-export function verifyStep(start:Cube,targetCenter:number,sideCenter:number,moves:string[]):VerifiedStep | undefined {
+export function verifyStep(
+  start:Cube,targetCenter:number,sideCenter:number,moves:string[],restored:Edge[]=[],
+):VerifiedStep | undefined {
   if (!moves.length || moves.length>7 || moves.some(m=>!turns.some(t=>t.move===m))) return;
   const face=faceFor(start,targetCenter);
   const edges=crossEdges(start,face);
   const target=edges.find(e=>e.colors[1]===sideCenter);
   if (!target || target.from===target.to) return;
   const keep=edges.filter(e=>e.from===e.to);
+  const extra=restored.filter(r=>r.id!==target.id && !keep.some(k=>k.id===r.id));
   const frames=[start];
   for (const move of moves) frames.push(frames.at(-1)!.clone().applyMove(move));
   const last=frames.length-1, end=frames[last]!;
-  if ([target,...keep].some(e=>locate(end,e.colors)!==e.to)) return;
+  if ([target,...keep,...extra].some(e=>locate(end,e.colors)!==e.to)) return;
   const positions=frames.map(c=>locate(c,target.colors));
   const evidence:Evidence[]=[];
   function record(reason:ReasonId,steps:number[],borrowed?:Edge) {
@@ -147,17 +150,65 @@ const timeout = Symbol('search timeout');
 export function solveCross(request:CoachRequest,budgetMs=1500):CoachReply {
   const ticket=ticketOf(request);
   if (!isCoachRequest(request)) return {...ticket,status:'invalid'};
-  const cube=new Cube(3).applyMoves([...request.scrambleMoves,...request.userMoves]);
+  const allMoves=[...request.scrambleMoves,...request.userMoves];
+  const cube=new Cube(3).applyMoves(allMoves);
   if (cube.isSolved()) return {...ticket,status:'solved'};
   const face=faceFor(cube,request.targetCenter);
   if (crossSolved(cube.state,face)) return {...ticket,status:'goalReached'};
   const back=opposite(faceFor(cube,request.frontCenter));
   const edges=crossEdges(cube,face);
   const keep=edges.filter(e=>e.from===e.to);
+  const prev1=request.userMoves.length>0 ? new Cube(3).applyMoves(allMoves.slice(0,-1)) : undefined;
   const deadline=performance.now()+budgetMs;
   const candidates:Candidate[]=[];
   const alternatives:Candidate[]=[];
+  const borrowCandidates:Candidate[]=[];
+  const borrowAlternatives:Candidate[]=[];
+  const restorePriorityIds=new Set<string>();
+  let restored:Edge[]=[];
+  let singleDisplaced=false;
   try {
+    // Detect if recent user move(s) temporarily displaced solved Cross edge(s) to insert another edge,
+    // or just finished inserting the new edge and now need to immediately restore the parked borrowed edge.
+    const maxBack=Math.min(3,request.userMoves.length);
+    for (let k=1;k<=maxBack;k++) {
+      const past=k===1 && prev1 ? prev1 : new Cube(3).applyMoves(allMoves.slice(0,allMoves.length-k));
+      const pastFace=faceFor(past,request.targetCenter);
+      const pastEdges=crossEdges(past,pastFace);
+      const pastKeep=pastEdges.filter(e=>e.from===e.to);
+      const displacedFromPast=pastKeep.filter(p=>!keep.some(e=>e.id===p.id));
+      if (!displacedFromPast.length) continue;
+      const newlySolved=keep.filter(e=>!pastKeep.some(p=>p.id===e.id));
+
+      // Stage 2: A new edge was just inserted while a previously solved edge is still parked waiting for restore.
+      if (newlySolved.length>0) {
+        for (const d of displacedFromPast) restorePriorityIds.add(d.id);
+        continue;
+      }
+
+      // Stage 1: No new edge solved yet; check if a new edge has an active borrow-and-restore continuation.
+      if (k===1 && displacedFromPast.length===1) singleDisplaced=true;
+      const anchorKeepNow=edges.filter(e=>pastKeep.some(p=>p.id===e.id));
+      const displacedNow=anchorKeepNow.filter(e=>e.from!==e.to);
+      const pastBack=opposite(faceFor(past,request.frontCenter));
+      for (const edge of edges) {
+        if (pastKeep.some(p=>p.id===edge.id)) continue;
+        if (performance.now()>=deadline) throw timeout;
+        const pastEdge=pastEdges.find(p=>p.id===edge.id)!;
+        const [anchorBest]=search(pastEdge,pastKeep,pastBack,deadline,false);
+        const [contFirst,contSecond]=search(edge,anchorKeepNow,back,deadline,request.intent==='alternative');
+        const maxLen=anchorBest ? anchorBest.moves.length-Math.max(0,k-1) : 6;
+        if (contFirst && contFirst.moves.length<=maxLen
+            && (!prev1 || !cube.clone().applyMove(contFirst.moves[0]!).equals(prev1))) {
+          borrowCandidates.push(contFirst);
+          if (contSecond) borrowAlternatives.push(contSecond);
+        }
+      }
+      if (borrowCandidates.length>0) {
+        restored=displacedNow;
+        break;
+      }
+    }
     for (const edge of edges) {
       if (edge.from===edge.to) continue;
       if (performance.now()>=deadline) throw timeout;
@@ -169,18 +220,56 @@ export function solveCross(request:CoachRequest,budgetMs=1500):CoachReply {
     if (error!==timeout) throw error;
     return {...ticket,status:'timeout'};
   }
-  let step:VerifiedStep | undefined;
-  const [preferred,...rest]=candidates.sort(compare);
+  const isPureUndo=(c:Candidate)=>Boolean(singleDisplaced && prev1 && cube.clone().applyMoves(c.moves).equals(prev1));
+  const isPendingRestore=(c:Candidate)=>restorePriorityIds.has(c.edge.id) && c.moves.length<=2 && !isPureUndo(c);
+  const justMoved=(c:Candidate)=>Boolean(prev1 && !isPureUndo(c) && locate(prev1,c.edge.colors)!==c.edge.from);
+  const rankRegular=(a:Candidate,b:Candidate)=>
+    Number(isPureUndo(a))-Number(isPureUndo(b)) ||
+    Number(!isPendingRestore(a))-Number(!isPendingRestore(b)) ||
+    compare(a,b) ||
+    Number(!justMoved(a))-Number(!justMoved(b));
+  type Tagged = { candidate: Candidate; restore: Edge[] };
+  const promoteGoal=(list:Tagged[])=>{
+    if (!request.preferredGoal) return list;
+    const idx=list.findIndex(item=>item.candidate.edge.id===request.preferredGoal && !isPureUndo(item.candidate));
+    if (idx<=0) return list;
+    const picked=list[idx]!;
+    return [picked,...list.slice(0,idx),...list.slice(idx+1)];
+  };
+  const primaryPool:Tagged[] = [
+    ...promoteGoal(borrowCandidates.sort(compare).map(candidate=>({candidate,restore:restored}))),
+    ...promoteGoal(candidates.sort(rankRegular).map(candidate=>({candidate,restore:[]}))),
+  ];
+  const secondaryPool:Tagged[] = [
+    ...borrowAlternatives.sort(compare).map(candidate=>({candidate,restore:restored})),
+    ...alternatives.sort(rankRegular).map(candidate=>({candidate,restore:[]})),
+  ];
+  const [preferred,...rest]=primaryPool;
   if (!preferred) return {...ticket,status:'unsupported'};
-  for (const {edge,moves} of [preferred,...rest.concat(alternatives).sort(compare)]) {
-    const verified=verifyStep(cube,request.targetCenter,edge.colors[1]!,moves);
+  let step:VerifiedStep | undefined;
+  const ordered=[preferred,...rest,...secondaryPool];
+  const altList:VerifiedStep[]=[];
+  const seenMoves=new Set<string>();
+  const seenGoals=new Set<string>();
+  const distinctEdges=new Set(primaryPool.map(p=>p.candidate.edge.id)).size;
+  for (const {candidate:{edge,moves},restore} of ordered) {
+    const key=moves.join(' ');
+    if (seenMoves.has(key)) continue;
+    if (distinctEdges>1 && step && seenGoals.has(edge.id) && altList.length<distinctEdges-1) continue;
+    const verified=verifyStep(cube,request.targetCenter,edge.colors[1]!,moves,restore);
     if (!verified) continue;
+    seenMoves.add(key);
+    seenGoals.add(edge.id);
     if (!step) {
       step=verified;
       if (request.intent!=='alternative') break;
-    } else if (moves.join(' ')!==step.moves.join(' ')) {
-      return {...ticket,status:'ready',step,alternative:verified};
+    } else {
+      altList.push(verified);
+      if (altList.length>=5) break;
     }
   }
-  return step ? {...ticket,status:'ready',step} : {...ticket,status:'unsupported'};
+  if (!step) return {...ticket,status:'unsupported'};
+  return altList.length
+    ? {...ticket,status:'ready',step,alternative:altList[0]!,alternatives:altList}
+    : {...ticket,status:'ready',step};
 }
