@@ -1,0 +1,127 @@
+import { parseMove } from '@rubik/engine';
+
+export type Method = 'beginner' | 'cfop';
+const reasons = ['direct_insert','align_then_insert','borrow_and_restore','flip_in_place','setup_to_layer'] as const;
+export type ReasonId = typeof reasons[number];
+export interface Ticket { sessionId: string; revision: number; requestId: string }
+interface Lesson {
+  scrambleMoves: string[];
+  userMoves: string[];
+  method: Method;
+  targetCenter: number;
+  frontCenter: number;
+}
+export interface CoachRequest extends Ticket, Lesson {
+  intent: 'hint' | 'why' | 'alternative';
+}
+export interface ProgressRecord extends Lesson {
+  version: 1;
+  sessionId: string;
+  revision: number;
+  profileId: string;
+  lessonId: string;
+  assistance: 0 | 1 | 2 | 3;
+  completed: string[];
+}
+export interface Evidence {
+  reason: ReasonId;
+  pieces: { role: 'target' | 'borrowed' | 'blocker'; colors: number[] }[];
+  steps: number[];
+}
+export interface VerifiedStep {
+  goal: string;
+  moves: string[];
+  focus: { colors: number[]; from: number[]; to: number[] }[];
+  preserved: string[];
+  after: string;
+  reasonIds: ReasonId[];
+  evidence: Evidence[];
+}
+export type CoachReply = Ticket & (
+  | { status: 'ready'; step: VerifiedStep; alternative?: VerifiedStep }
+  | { status: 'goalReached' | 'solved' | 'unsupported' | 'timeout' | 'invalid' }
+);
+export type ProgressAction = { action: 'save'; record: ProgressRecord } |
+  { action: 'read' | 'delete'; sessionId: string };
+export type ProgressResult =
+  | {status: 'saved' | 'stale' | 'found'; record: ProgressRecord}
+  | {status: 'deleted' | 'missing' | 'invalid' | 'quota' | 'blocked' | 'unavailable'};
+
+export function validId(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 128 && !!value.trim();
+}
+function revision(value: unknown) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+export function isTicket(value: unknown): value is Ticket {
+  if (!value || typeof value !== 'object') return false;
+  const t = value as Partial<Ticket>;
+  return validId(t.sessionId) && validId(t.requestId) && revision(t.revision);
+}
+export function ticketOf({sessionId,revision,requestId}: Ticket): Ticket {
+  return {sessionId,revision,requestId};
+}
+export function sameTicket(a: Ticket,b: Ticket) {
+  return a.sessionId === b.sessionId && a.revision === b.revision && a.requestId === b.requestId;
+}
+
+const lessonKeys = ['sessionId','revision','method','targetCenter','frontCenter','scrambleMoves','userMoves'];
+function validLesson(value: unknown, extra: string[]): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const allowed = [...lessonKeys,...extra];
+  if (Object.keys(value).some(key=>!allowed.includes(key))) return false;
+  const {sessionId,revision:rev,method,targetCenter:a,frontCenter:b,scrambleMoves,userMoves} = value as CoachRequest;
+  if (!validId(sessionId) || !revision(rev) || (method !== 'beginner' && method !== 'cfop')) return false;
+  if (![a,b].every(n=>Number.isInteger(n) && n>=0 && n<6) || a%3===b%3) return false;
+  if (!Array.isArray(scrambleMoves) || !Array.isArray(userMoves) || scrambleMoves.length+userMoves.length>2000) return false;
+  try {
+    for (const moves of [scrambleMoves,userMoves]) for (const move of moves) {
+      if (typeof move !== 'string' || move.length>16) return false;
+      parseMove(move,3);
+    }
+    return true;
+  } catch { return false; }
+}
+
+export function isCoachRequest(value: unknown): value is CoachRequest {
+  return isTicket(value) && validLesson(value,['intent','requestId']) &&
+    ['hint','why','alternative'].includes((value as CoachRequest).intent);
+}
+export function isProgressRecord(value: unknown): value is ProgressRecord {
+  if (!validLesson(value,['version','profileId','lessonId','assistance','completed'])) return false;
+  const r = value as ProgressRecord;
+  return r.version===1 && validId(r.profileId) && validId(r.lessonId) &&
+    [0,1,2,3].includes(r.assistance) && Array.isArray(r.completed) &&
+    r.completed.length<=256 && Array.from(r.completed).every(validId);
+}
+
+function numbers(items:unknown,count:number,limit:number):items is number[] {
+  return Array.isArray(items) && items.length===count &&
+    Array.from(items).every(i=>Number.isInteger(i) && i>=0 && i<limit);
+}
+
+// The worker verifies semantics by replay. Check the wire format before the UI
+// uses indices or selects a translation, even for a correctly addressed reply.
+function validStep(step:VerifiedStep):boolean {
+  if (!step || !validId(step.goal) || !Array.isArray(step.moves) || !step.moves.length ||
+      step.moves.length>7 || !step.moves.every(m=>typeof m==='string' && /^[URFDLB]['2]?$/.test(m)) ||
+      typeof step.after!=='string' || !/^[0-5]{54}$/.test(step.after)) return false;
+  if (!Array.isArray(step.focus) || !step.focus.length || !step.focus.every(f=>f &&
+      numbers(f.colors,2,6) && numbers(f.from,2,54) && numbers(f.to,2,54))) return false;
+  if (!Array.isArray(step.preserved) || !step.preserved.every(validId) ||
+      !Array.isArray(step.reasonIds) || !Array.isArray(step.evidence)) return false;
+  return step.evidence.every(e=>e && reasons.includes(e.reason) && step.reasonIds.includes(e.reason) &&
+    Array.isArray(e.steps) && e.steps.length>=2 && numbers(e.steps,e.steps.length,step.moves.length+1) &&
+    Array.isArray(e.pieces) && e.pieces.every(p=>p && ['target','borrowed','blocker'].includes(p.role) &&
+      numbers(p.colors,2,6)) && e.pieces.some(p=>p.role==='target') &&
+    (e.reason!=='borrow_and_restore' || e.pieces.some(p=>p.role==='borrowed'))) &&
+    step.reasonIds.every(id=>step.evidence.some(e=>e.reason===id));
+}
+
+export function isCoachReply(value:unknown):value is CoachReply {
+  if (!isTicket(value)) return false;
+  const reply=value as CoachReply;
+  return reply.status==='ready'
+    ? validStep(reply.step) && (reply.alternative===undefined || validStep(reply.alternative))
+    : ['goalReached','solved','unsupported','timeout','invalid'].includes(reply.status);
+}
