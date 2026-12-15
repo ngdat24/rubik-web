@@ -3,48 +3,141 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cross trắng · Rubik Lab</title>
+  <title>AI Coach · Learning Hub · Rubik Lab</title>
 </head>
 <body>
   <header>
-    <a href="/" aria-label="Về trang chủ Rubik Lab">
-      <svg viewBox="0 0 32 34" width="32" height="34" aria-hidden="true">
+    <a id="home-link" href="/" aria-label="Về trang chủ Rubik Lab">
+      <svg viewBox="0 0 32 34" width="30" height="32" aria-hidden="true">
         <path fill="#bcabff" d="M16 1 30 9 16 17 2 9Z"/>
         <path fill="#8664ff" d="M1 11 15 19V33L1 25Z"/>
         <path fill="#5bebd2" d="M31 11 17 19V33L31 25Z"/>
       </svg>Rubik Lab
     </a>
-    <span class="divider"></span>AI Coach
-    <span class="badge">Thử nghiệm 3D</span>
+    <span class="divider"></span>
+    <span id="header-title">AI Coach</span>
+    <span id="milestone-badge" class="badge">Mốc 1 · Cross 3×3</span>
+    <span id="local-badge" class="badge badge-local">Chạy cục bộ · 0 request</span>
+    <button id="coach-lang" type="button" class="lang-btn" aria-label="Chuyển sang tiếng Anh">EN</button>
   </header>
+
   <main>
     <section class="stage" aria-label="Thực hành trên khối 3D">
       <div id="viewport"></div>
-      <div class="legend"><span>Viên cần tìm</span><span>Vị trí đích</span></div>
+      <div class="legend">
+        <span id="legend-piece">Viên cần tìm</span>
+        <span id="legend-slot">Vị trí đích</span>
+      </div>
       <div id="view-turn" role="status"></div>
-      <div class="orbit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-2 8M20 4v6h-6"/></svg>
-        <span>Kéo chuột trái để xoay lớp · Chuột phải để đổi góc nhìn</span><span>Vuốt trên khối để xoay lớp · Vuốt nền để đổi góc</span>
+      <p id="context-message" class="context-banner" role="status" hidden></p>
+      <div class="orbit">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-2 8M20 4v6h-6"/></svg>
+        <span id="orbit-desktop">Kéo chuột trái để xoay lớp · Chuột phải để đổi góc nhìn</span>
+        <span id="orbit-mobile">Vuốt trên khối để xoay lớp · Vuốt nền để đổi góc</span>
       </div>
     </section>
-    <section class="panel" aria-labelledby="lesson">
-      <small>BEGINNER &nbsp; / &nbsp; 3 × 3</small>
-      <h1 id="lesson">Cross trắng</h1>
-      <p id="prompt"></p>
-      <div id="examples" role="group" aria-label="Chọn thế khối">
-        <button id="rd">R D</button><button id="fd">F D</button>
+
+    <section id="coach-panel" class="panel" aria-labelledby="lesson-heading">
+      <details id="learning-hub" class="hub-drawer">
+        <summary id="hub-summary">Lộ trình học (Learning Hub)</summary>
+        <div id="hub-tracks" class="hub-tracks"></div>
+        <p id="scope-notice" class="muted-note"></p>
+      </details>
+
+      <div class="panel-head">
+        <small id="lesson-eyebrow">BEGINNER &nbsp;/&nbsp; 3 × 3</small>
+        <h1 id="lesson-heading">Cross trắng</h1>
       </div>
-      <div id="actions">
-        <button id="mark"><svg viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/><circle cx="12" cy="12" r="4"/></svg>Viền hướng dẫn</button>
-        <button id="dim"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z"/></svg>Làm mờ ô khác</button>
-        <button id="arrow"><svg viewBox="0 0 24 24"><path d="M4 19v-4a8 8 0 0 1 8-8h8m-5-5 5 5-5 5"/></svg>Mũi tên 3D</button>
+
+      <div id="method-group" class="segmented" role="group" aria-label="Phương pháp">
+        <button id="method-beginner" type="button" aria-pressed="true">Beginner (Trắng U)</button>
+        <button id="method-cfop" type="button" aria-pressed="false">CFOP (Trắng D)</button>
       </div>
-      <button id="peek"><svg viewBox="0 0 24 24"><path d="M2 12Q12-3 22 12 12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><span></span></button>
-      <div class="step"><span><span id="step-label">Nước gợi ý</span> <b id="move"></b></span><kbd id="key-hint"></kbd></div>
+
+      <div id="method-switch-bar" class="choice-bar" hidden>
+        <p id="method-switch-text"></p>
+        <div class="choice-actions">
+          <button id="method-keep" type="button" class="btn-secondary">Giữ thế hiện tại</button>
+          <button id="method-reset" type="button" class="btn-secondary">Quay về đầu scramble</button>
+        </div>
+      </div>
+
+      <div id="handoff-bar" class="choice-bar" hidden>
+        <p id="handoff-text"></p>
+        <div class="choice-actions">
+          <button id="start-from-scramble" type="button" class="btn-secondary">Từ đầu scramble</button>
+          <button id="start-from-current" type="button" class="btn-secondary">Từ thế hiện tại</button>
+        </div>
+      </div>
+
+      <div class="scramble-bar">
+        <div class="scramble-head">
+          <span id="scramble-label">Đề luyện tập</span>
+          <div id="examples" class="preset-row" role="group" aria-label="Chọn thế khối">
+            <button id="preset-rd" type="button">R D</button>
+            <button id="preset-fd" type="button">F D</button>
+            <button id="new-scramble" type="button">Đề mới</button>
+          </div>
+        </div>
+        <code id="scramble-display" class="scramble-code"></code>
+      </div>
+
+      <p id="self-practice-banner" class="solo-banner" hidden></p>
+
+      <p id="coach-status" class="status-box" role="status" aria-live="polite"></p>
+
+      <div id="retry-wrap" class="retry-wrap" hidden>
+        <button id="coach-retry" type="button" class="btn-secondary">Thử lại</button>
+      </div>
+
+      <div class="assist-section">
+        <span id="assist-label" class="section-label">Mức trợ giúp (chủ động mở)</span>
+        <div id="assist-levels" class="assist-grid" role="group" aria-label="Mức trợ giúp">
+          <button id="level-0" type="button" aria-pressed="true">Tự thử</button>
+          <button id="level-1" type="button" aria-pressed="false">1. Tìm viên</button>
+          <button id="level-2" type="button" aria-pressed="false">2. Chỉ nước</button>
+          <button id="coach-demo" type="button" aria-pressed="false">3. Làm mẫu</button>
+        </div>
+      </div>
+
+      <button id="peek" type="button" class="btn-outline" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12-3 22 12 12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+        <span id="peek-label">Nhìn gần viên khuất</span>
+      </button>
+
+      <div class="step">
+        <div class="step-main">
+          <span id="step-label">Nước gợi ý</span>
+          <b id="move"></b>
+        </div>
+        <kbd id="key-hint"></kbd>
+      </div>
+      <p id="step-cluster" class="cluster-line" hidden></p>
+
+      <div class="intent-row">
+        <button id="coach-why" type="button" class="btn-secondary" aria-expanded="false">Vì sao?</button>
+        <button id="coach-alt" type="button" class="btn-secondary">Cách khác</button>
+      </div>
+
+      <div id="why-box" class="info-card" hidden>
+        <strong id="why-heading">Giải thích nước xoay</strong>
+        <ul id="why-list"></ul>
+      </div>
+
+      <div id="completion-card" class="completion-card" hidden>
+        <p id="completion-badge" class="completion-tag"></p>
+        <button id="coach-blind-next" type="button" class="btn-primary">Thử tự làm scramble mới (ẩn gợi ý)</button>
+      </div>
+
       <div class="controls">
-        <button id="undo" hidden>Hoàn tác</button>
-        <button id="turn">Làm mẫu</button>
+        <button id="undo" type="button" class="btn-outline" hidden>Hoàn tác</button>
+        <button id="restart" type="button" class="btn-outline">Làm lại từ đầu</button>
       </div>
-      <div id="feedback" role="status"></div>
+
+      <footer class="panel-footer">
+        <p id="coach-storage-notice" class="muted-note" role="status"></p>
+        <button id="coach-clear-progress" type="button" class="btn-link">Xóa tiến độ Coach</button>
+      </footer>
     </section>
   </main>
   <script type="module" src="/src/learn.ts"></script>

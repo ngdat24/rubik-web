@@ -9,12 +9,13 @@ afterEach(()=>vi.unstubAllGlobals());
 // Drive request and commit separately so an early acknowledgement is observable.
 function database(current?:ProgressRecord) {
   const read={result:current,onsuccess:vi.fn()};
-  const store={get:vi.fn(()=>read),put:vi.fn(),delete:vi.fn()};
+  const store={get:vi.fn(()=>read),put:vi.fn(),delete:vi.fn(),clear:vi.fn()};
   const tx={objectStore:()=>store,oncomplete:vi.fn(),onabort:vi.fn(),error:new DOMException('full','QuotaExceededError')};
   const db={transaction:vi.fn(()=>tx),close:vi.fn()};
   const open={result:db,onsuccess:vi.fn(),onblocked:vi.fn()};
-  vi.stubGlobal('indexedDB',{open:()=>open});
-  return {open,db,tx,store,read};
+  const openSpy=vi.fn(()=>open);
+  vi.stubGlobal('indexedDB',{open:openSpy});
+  return {open,openSpy,db,tx,store,read};
 }
 it('acknowledges a new session only after transaction completion',async()=>{
   const {open,db,tx,store,read}=database();
@@ -57,4 +58,38 @@ it('reports blocked, quota and invalid data without acknowledging a save',async(
   open.onsuccess();read.onsuccess();tx.onabort();
   expect(await quota).toEqual({status:'quota'});
   expect(await progress({action:'save',record:{...record,userMoves:['bad']}})).toEqual({status:'invalid'});
+});
+
+it('clears all coach sessions only in rubik-coach DB after commit and reports errors accurately',async()=>{
+  const {open,openSpy,tx,store}=database(record);
+  const received=vi.fn();
+  const clearing=progress({action:'clear'}).then(received);
+  open.onsuccess();
+  expect(openSpy).toHaveBeenCalledWith('rubik-coach',1);
+  expect(store.clear).toHaveBeenCalledTimes(1);
+  await Promise.resolve();
+  expect(received).not.toHaveBeenCalled();
+  tx.oncomplete();
+  await clearing;
+  expect(received).toHaveBeenCalledWith({status:'deleted'});
+
+  const failed=progress({action:'clear'});
+  open.onsuccess();
+  tx.onabort();
+  expect(await failed).toEqual({status:'quota'});
+});
+
+it('persists bumped assistance level when revision increments while preserving stale guard',async()=>{
+  const initial:ProgressRecord={...record,revision:0,assistance:0};
+  const {open,tx,store,read}=database(initial);
+  const staleSameRev=progress({action:'save',record:{...initial,assistance:1}});
+  open.onsuccess();read.onsuccess();tx.oncomplete();
+  expect(await staleSameRev).toEqual({status:'stale',record:initial});
+  expect(store.put).not.toHaveBeenCalled();
+
+  const bumped:ProgressRecord={...initial,revision:1,assistance:1};
+  const saved=progress({action:'save',record:bumped});
+  open.onsuccess();read.onsuccess();tx.oncomplete();
+  expect(store.put).toHaveBeenCalledWith(bumped);
+  expect(await saved).toEqual({status:'saved',record:bumped});
 });

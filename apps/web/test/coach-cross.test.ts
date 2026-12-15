@@ -1,5 +1,6 @@
 import { expect,it } from 'vitest';
 import { buildPredicateTables, crossSolved, Cube, FACE_NAMES, scrambleAt } from '@rubik/engine';
+import { explainStep } from '../src/coach/copy';
 import { solveCross, verifyStep } from '../src/coach/cross-solver';
 import { isCoachReply, isCoachRequest } from '../src/coach/protocol';
 import type { CoachRequest, ReasonId } from '../src/coach/protocol';
@@ -36,10 +37,15 @@ it('replans on deviation and distinguishes a completed Cross from a solved cube'
   }
   expect(solveCross({...base,userMoves:["D'","R'"]}).status).toBe('solved');
   expect(ready({...base,scrambleMoves:['U']}).step.moves).toEqual(["U'"]);
-  const {step,alternative}=ready({...base,intent:'alternative'});
+  const {step,alternative,alternatives}=ready({...base,intent:'alternative'});
   expect(alternative?.moves).not.toEqual(step.moves);
+  expect(alternatives?.[0]).toEqual(alternative);
   expect(alternative?.preserved).toEqual(step.preserved);
   expect(new Cube().applyMoves(base.scrambleMoves).applyMoves(alternative!.moves).toString()).toBe(alternative!.after);
+  // Multi-edge scramble returns distinct edge options for circular switching
+  const multi=ready({...base,scrambleMoves:['R','U','F','L'],intent:'alternative'});
+  expect((multi.alternatives?.length ?? 0)).toBeGreaterThanOrEqual(2);
+  expect(new Set([multi.step.goal,...(multi.alternatives ?? []).map(s=>s.goal)]).size).toBeGreaterThanOrEqual(3);
 });
 
 const cases:[ReasonId,string,number,string][]=[
@@ -107,4 +113,55 @@ it('strictly grows the Cross on seeded scrambles and preserves every completed e
     }
     expect(crossSolved(cube.state,face)).toBe(true);
   }
+});
+
+it('continues inserting the target edge instead of ping-ponging when a solved edge is moved aside',()=>{
+  // Setup: UF (white-green) is solved; UL (white-orange) sits at DF needing F L' F' (borrowing UF)
+  // Inverse of F L' F' from solved is F L F'; also scramble UR/UB so Cross isn't trivial
+  const scrambleMoves = ['R2', 'B2', 'F', 'L', "F'"];
+  // Before user moves: UF is solved, UL needs F L' F'
+  const initial = ready({ ...base, scrambleMoves, userMoves: [] });
+  const preCube = new Cube().applyMoves(scrambleMoves);
+  expect(preCube.state[7]).toBe(0); // UF white on U
+  expect(preCube.state[19]).toBe(2); // UF green on F
+
+  // Player moves UF (white-green) aside with 'F' to insert UL (white-orange) first!
+  const afterBorrowSetup = ready({ ...base, scrambleMoves, userMoves: ['F'] });
+  // Must NOT tell player to undo with F' back to preCube! Must insert white-orange (UL) and restore UF!
+  expect(afterBorrowSetup.step.goal).toBe('UL');
+  expect(afterBorrowSetup.step.moves[0]).not.toBe("F'");
+  expect(afterBorrowSetup.step.moves).toEqual(["L'", "F'"]);
+  // UF was already displaced at step 0: must NOT claim UF was preserved or emit borrow_and_restore!
+  expect(afterBorrowSetup.step.preserved).not.toContain('UF');
+  expect(afterBorrowSetup.step.reasonIds).not.toContain('borrow_and_restore');
+  const viLines = explainStep(afterBorrowSetup.step, 'vi').join(' ');
+  const enLines = explainStep(afterBorrowSetup.step, 'en').join(' ');
+  expect(viLines).toContain('trắng–cam');
+  expect(viLines).not.toContain('Tạm mượn đường');
+  expect(enLines).toContain('white–orange');
+  expect(enLines).not.toContain('Temporarily move');
+  // Applying L' F' still solves both UL and restores UF
+  const afterBoth = new Cube().applyMoves([...scrambleMoves, 'F', ...afterBorrowSetup.step.moves]);
+  expect(afterBoth.state[7]).toBe(0);
+  expect(afterBoth.state[19]).toBe(2);
+  expect(afterBoth.state[3]).toBe(0);
+  expect(afterBoth.state[37]).toBe(4);
+
+  // Player executes L' (inserting white-orange); next step restores white-green with F'
+  const afterInsert = ready({ ...base, scrambleMoves, userMoves: ['F', "L'"] });
+  expect(afterInsert.step.goal).toBe('UF');
+  expect(afterInsert.step.moves).toEqual(["F'"]);
+  expect(initial).toBeDefined();
+
+  // Even when a user rotates U to push white-orange (at UR) toward UL, displacing UF (no 2-move restore),
+  // solver finishes inserting white-orange ('U') rather than telling user to undo 'U''!
+  const ulAtUrScramble = ['R2', 'B2', 'L2', 'D2', 'R2'];
+  const afterPushU = ready({ ...base, scrambleMoves: ulAtUrScramble, userMoves: ['U'] });
+  expect(afterPushU.step.goal).toBe('UL');
+  expect(afterPushU.step.moves).toEqual(['U']);
+
+  // Preferred goal keeps multi-move edge sticky across moves
+  const sticky = ready({ ...base, scrambleMoves: ['R', 'L2', 'D'], userMoves: ["D'"], preferredGoal: 'UL' });
+  expect(sticky.step.goal).toBe('UL');
+  expect(sticky.step.moves).toEqual(['L2']);
 });
