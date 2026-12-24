@@ -1,10 +1,10 @@
 import { expect, it } from 'vitest';
-import { buildPredicateTables, compileMove } from '@rubik/engine';
+import { buildPredicateTables, compileMove, Cube } from '@rubik/engine';
 import { buildLayout } from '@rubik/renderer';
 import { Vector3 } from 'three';
 import { explainEvidence, explainStep, formatKeyHint, summarizeComparison } from '../src/coach/copy';
 import {
-  clearHandoffIfCommitted, clearTabProgress, HANDOFF_KEY, readHandoff, readTabBackup, saveTabBackup, writeHandoff,
+  cfopMoves, clearHandoffIfCommitted, clearTabProgress, HANDOFF_KEY, readHandoff, readTabBackup, saveTabBackup, writeHandoff,
 } from '../src/coach/handoff';
 import { computePieceArrow, landingStickers } from '../src/coach/piece-arrow';
 import type { Evidence, ProgressRecord, VerifiedStep } from '../src/coach/protocol';
@@ -98,8 +98,26 @@ it('keeps handoff until IndexedDB commit matches latest revision and supports ta
   };
   expect(saveTabBackup(record, store)).toBe(true);
   expect(readTabBackup(store)).toEqual(record);
+  const cfop = { ...record, method: 'cfop' as const, sessionId: 's2', userMoves: ['z2', 'D'] };
+  expect(saveTabBackup(cfop, store)).toBe(true);
+  expect(readTabBackup(store)).toEqual(cfop);
+  expect(store.getItem('rubik.coach.backup.legacy.v1')).toEqual(JSON.stringify(record));
   clearTabProgress(store);
   expect(readTabBackup(store)).toBeUndefined();
+  expect(store.getItem('rubik.coach.backup.legacy.v1')).toBeNull();
+});
+
+it('replays a white-up lesson in the CFOP frame without changing the original moves', () => {
+  const scramble = ['R', 'D'];
+  for (const moves of [[], ['U', "R'", 'D2'], ['M', 'E', "E'", "M'", 'F'], ['z2', 'z2']]) {
+    const old = new Cube(3).applyMoves([...scramble, ...moves]);
+    const replay = cfopMoves(scramble, moves);
+    expect(replay[0]).toBe('z2');
+    expect(new Cube(3).applyMoves([...scramble, ...replay]).equals(old.applyMove('z2'))).toBe(true);
+    expect(replay).toHaveLength(moves.length + 1);
+  }
+  expect(cfopMoves(scramble, ['x'])).toEqual(['x']);
+  expect(cfopMoves(scramble, Array(1998).fill('U'))).toHaveLength(1998);
 });
 
 it('anchors every 3D arrow directly from the moving piece sticker to its landing destination', () => {

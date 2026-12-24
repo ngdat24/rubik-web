@@ -1472,6 +1472,9 @@ html[data-theme="christmas"] .account-action-row:hover {
 }
 
 .practice-workspace .toolbar-actions button {
+  font: 600 13px/1.3 var(--font-sans);
+  min-height: 36px;
+  padding: 8px 12px;
   white-space: nowrap;
 }
 
@@ -1514,12 +1517,6 @@ html[data-theme="christmas"] .account-action-row:hover {
   line-height: 1.5;
   letter-spacing: 0.025em;
   max-height: 6em;
-}
-
-.practice-workspace #reset {
-  white-space: nowrap;
-  font-size: 11px;
-  padding: 7px 10px;
 }
 
 .practice-workspace .gesture-hint {
