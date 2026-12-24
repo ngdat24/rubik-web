@@ -1,5 +1,5 @@
 import { moveHtmCost, parseMove } from '@rubik/engine';
-import type { Evidence, Method, ReasonId, VerifiedStep } from './protocol';
+import type { Evidence, ReasonId, VerifiedStep } from './protocol';
 
 export type CoachLang = 'vi' | 'en';
 
@@ -147,7 +147,6 @@ export function summarizeComparison(step: VerifiedStep, alt: VerifiedStep | unde
 
 export interface LessonTrack {
   id: string;
-  method: Method;
   active: boolean;
   title: Record<CoachLang, string>;
   subtitle: Record<CoachLang, string>;
@@ -155,32 +154,28 @@ export interface LessonTrack {
 
 export const LEARNING_TRACKS: readonly LessonTrack[] = [
   {
-    id: 'beginner-cross',
-    method: 'beginner',
-    active: true,
-    title: { vi: 'Beginner · Cross trắng (trên U)', en: 'Beginner · White Cross (top U)' },
-    subtitle: { vi: 'Ghép từng cạnh trắng khớp tâm bên hông', en: 'Place each white edge aligned with side centers' },
-  },
-  {
     id: 'cfop-cross',
-    method: 'cfop',
     active: true,
     title: { vi: 'CFOP · Cross trắng (đáy D)', en: 'CFOP · White Cross (bottom D)' },
     subtitle: { vi: 'Giải dấu cộng trắng ở mặt đáy chuẩn tốc độ', en: 'Build the white cross on the bottom face' },
   },
   {
-    id: 'beginner-full',
-    method: 'beginner',
+    id: 'cfop-f2l',
     active: false,
-    title: { vi: 'Beginner · Tầng 1, Tầng 2 & Tầng cuối', en: 'Beginner · First Layer, F2L & Last Layer' },
-    subtitle: { vi: 'Mốc 2 · Đang phát triển', en: 'Milestone 2 · Coming next' },
+    title: { vi: 'F2L · Ghép bốn cặp', en: 'F2L · Solve four pairs' },
+    subtitle: { vi: 'Ghép góc và cạnh rồi đưa vào đúng khe', en: 'Pair a corner and edge, then insert them into their slot' },
   },
   {
-    id: 'cfop-full',
-    method: 'cfop',
+    id: 'cfop-oll',
     active: false,
-    title: { vi: 'CFOP · F2L, OLL & PLL', en: 'CFOP · F2L, OLL & PLL' },
-    subtitle: { vi: 'Mốc 3 · Sau hoàn thiện Beginner', en: 'Milestone 3 · Planned after Beginner' },
+    title: { vi: 'OLL · Định hướng tầng cuối', en: 'OLL · Orient the last layer' },
+    subtitle: { vi: 'Đưa màu vàng lên trên theo hai bước', en: 'Turn all yellow stickers up in two steps' },
+  },
+  {
+    id: 'cfop-pll',
+    active: false,
+    title: { vi: 'PLL · Hoán vị tầng cuối', en: 'PLL · Permute the last layer' },
+    subtitle: { vi: 'Đổi chỗ các viên và chỉnh mặt U', en: 'Position the pieces and align the U face' },
   },
 ];
 
@@ -201,12 +196,6 @@ export const UI_COPY = {
     hubSummary: 'Lộ trình học (Learning Hub)',
     activeTag: 'Đang mở',
     soonTag: 'Sắp ra mắt',
-    methodLabel: 'Phương pháp',
-    methodBeginner: 'Beginner (Trắng U)',
-    methodCfop: 'CFOP (Trắng D)',
-    switchMethodPrompt: 'Bạn muốn đổi phương pháp theo cách nào?',
-    switchKeepState: 'Giữ thế hiện tại',
-    switchResetScramble: 'Quay về đầu scramble',
     startSourcePrompt: 'Bạn mang sang một thế đang xoay dở từ trang chủ:',
     startFromScramble: 'Từ đầu scramble',
     startFromCurrent: 'Từ thế hiện tại',
@@ -261,7 +250,7 @@ export const UI_COPY = {
     storageMemoryOnly: 'Không thể lưu vào IndexedDB hoặc bộ nhớ tab — bạn vẫn học bình thường nhưng F5 sẽ mất tiến độ.',
     storageSavedLocal: 'Tiến độ lưu cục bộ trên thiết bị (xóa dữ liệu trình duyệt hoặc đổi thiết bị có thể làm mất).',
     contextLost: 'Kết nối đồ họa 3D tạm mất. Đang chờ trình duyệt khôi phục…',
-    scopeNotice: 'Mốc 1 hỗ trợ bài Cross trắng 3×3 (Beginner & CFOP). Các giai đoạn tiếp theo sẽ mở ở các mốc kế tiếp.',
+    scopeNotice: 'Hiện có bài Cross trắng 3×3. Bài tiếp theo là F2L.',
   },
   en: {
     pageTitle: 'AI Coach · Learning Hub · Rubik Lab',
@@ -279,12 +268,6 @@ export const UI_COPY = {
     hubSummary: 'Learning Hub Roadmap',
     activeTag: 'Available',
     soonTag: 'Upcoming',
-    methodLabel: 'Method',
-    methodBeginner: 'Beginner (White U)',
-    methodCfop: 'CFOP (White D)',
-    switchMethodPrompt: 'How would you like to switch method?',
-    switchKeepState: 'Keep current state',
-    switchResetScramble: 'Restart scramble',
     startSourcePrompt: 'Imported an in-progress scramble from Home:',
     startFromScramble: 'From scramble start',
     startFromCurrent: 'From current state',
@@ -339,6 +322,6 @@ export const UI_COPY = {
     storageMemoryOnly: 'Both IndexedDB and tab storage are unavailable — you can still practice, but reloading will lose progress.',
     storageSavedLocal: 'Progress is stored locally on this device (clearing browser data or changing devices may remove it).',
     contextLost: '3D graphics context was temporarily lost. Waiting for browser recovery…',
-    scopeNotice: 'Milestone 1 covers 3×3 White Cross (Beginner & CFOP). Later stages unlock in upcoming milestones.',
+    scopeNotice: 'The 3×3 White Cross lesson is available now. F2L is next.',
   },
 } as const;

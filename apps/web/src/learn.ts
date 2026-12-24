@@ -8,11 +8,11 @@ import {
 } from './coach/copy.js';
 import type { CoachLang } from './coach/copy.js';
 import {
-  clearHandoffIfCommitted, clearTabProgress, readActiveSessionId, readHandoff, readTabBackup, saveActiveSessionId, saveTabBackup,
+  cfopMoves, clearHandoffIfCommitted, clearTabProgress, readActiveSessionId, readHandoff, readTabBackup, saveActiveSessionId, saveTabBackup,
 } from './coach/handoff.js';
 import type { CoachHandoff } from './coach/handoff.js';
 import { landingStickers, mountPieceArrow } from './coach/piece-arrow.js';
-import type { CoachReply, Method, ProgressRecord, VerifiedStep } from './coach/protocol.js';
+import type { CoachReply, ProgressRecord, VerifiedStep } from './coach/protocol.js';
 import './theme-tokens.css';
 import { mountNavigation } from './navigation.js';
 import { attachDrag } from './drag.js';
@@ -38,7 +38,8 @@ let lang: CoachLang = readCoachLang();
 let sessionId = newId();
 let revision = 0;
 let requestSeq = 0;
-let method: Method = 'beginner';
+const method = 'cfop';
+let lessonReady = false;
 const targetCenter = 0; // White
 const frontCenter = 2; // Green
 let scrambleMoves: string[] = ['F', 'D'];
@@ -48,7 +49,6 @@ let maxAssistanceUsed: 0 | 1 | 2 | 3 = 0;
 let completed: string[] = [];
 let selfPractice = false;
 let pendingHandoff: CoachHandoff | undefined;
-let pendingMethodSwitch: Method | undefined;
 
 let currentStep: VerifiedStep | undefined;
 let stepBaseCube: Cube | undefined;
@@ -109,7 +109,7 @@ function buildRecord(): ProgressRecord {
 
 function persistProgress(immediate = false): void {
   clearTimeout(saveTimer);
-  if (disposed || demo || progressCleared) return;
+  if (!lessonReady || disposed || demo || progressCleared) return;
   const gen = saveGen;
   const run = () => {
     if (disposed || demo || progressCleared || gen !== saveGen) return;
@@ -166,11 +166,10 @@ function renderHubTracks(): void {
     item.type = 'button';
     item.className = 'hub-item';
     item.disabled = !track.active;
-    item.dataset.active = String(track.active && track.method === method);
+    item.dataset.active = String(track.active);
     item.innerHTML = `<span><span class="hub-item-title">${track.title[lang]}</span><span class="hub-item-sub">${track.subtitle[lang]}</span></span><span class="hub-tag ${track.active ? 'hub-tag-open' : ''}">${track.active ? c.activeTag : c.soonTag}</span>`;
     if (track.active) {
       item.onclick = () => {
-        requestMethodSwitch(track.method);
         (el('learning-hub') as HTMLDetailsElement).open = false;
       };
     }
@@ -194,9 +193,13 @@ function mountSharedHeader(): void {
   langBtn.onclick = () => {
     lang = lang === 'vi' ? 'en' : 'vi';
     saveCoachLang(lang);
+    const url = new URL(location.href);
+    url.searchParams.set('lang', lang);
+    history.replaceState(history.state, '', url);
     mountSharedHeader();
     renderStaticText();
     renderState();
+    button('coach-lang').focus({ preventScroll: true });
   };
   const profile = header.querySelector('#nav-profile-panel');
   if (profile) profile.before(langBtn);
@@ -204,8 +207,7 @@ function mountSharedHeader(): void {
   for (const link of header.querySelectorAll<HTMLAnchorElement>('a[href]')) {
     const target = new URL(link.href, location.href);
     if (target.origin === location.origin && !target.hash) {
-      if (lang === 'en') target.searchParams.set('lang', 'en');
-      else target.searchParams.delete('lang');
+      target.searchParams.set('lang', lang);
       link.href = target.href;
     }
   }
@@ -231,12 +233,6 @@ function renderStaticText(): void {
   el('scope-notice').textContent = c.scopeNotice;
   el('lesson-eyebrow').textContent = `${method.toUpperCase()}  /  3 × 3`;
   el('lesson-heading').textContent = lang === 'vi' ? 'Cross trắng' : 'White Cross';
-  el('method-group').setAttribute('aria-label', c.methodLabel);
-  button('method-beginner').textContent = c.methodBeginner;
-  button('method-cfop').textContent = c.methodCfop;
-  el('method-switch-text').textContent = c.switchMethodPrompt;
-  button('method-keep').textContent = c.switchKeepState;
-  button('method-reset').textContent = c.switchResetScramble;
   el('handoff-text').textContent = c.startSourcePrompt;
   button('start-from-scramble').textContent = c.startFromScramble;
   button('start-from-current').textContent = c.startFromCurrent;
@@ -349,10 +345,6 @@ function renderState(): void {
   el('scramble-display').textContent = scrambleMoves.join(' ') || '—';
   el('self-practice-banner').hidden = !selfPractice || finished;
   el('handoff-bar').hidden = !pendingHandoff;
-  el('method-switch-bar').hidden = !pendingMethodSwitch;
-
-  button('method-beginner').setAttribute('aria-pressed', String(method === 'beginner'));
-  button('method-cfop').setAttribute('aria-pressed', String(method === 'cfop'));
   button('level-0').setAttribute('aria-pressed', String(assistance === 0 && !demo));
   button('level-1').setAttribute('aria-pressed', String(assistance === 1 && !demo));
   button('level-2').setAttribute('aria-pressed', String(assistance === 2 && !demo));
@@ -361,7 +353,7 @@ function renderState(): void {
   demoBtn.dataset.running = String(Boolean(demo));
   demoBtn.textContent = demo ? c.stopDemo : c.level3;
 
-  for (const id of ['method-beginner', 'method-cfop', 'preset-rd', 'preset-fd', 'new-scramble',
+  for (const id of ['preset-rd', 'preset-fd', 'new-scramble',
     'level-0', 'level-1', 'level-2', 'coach-why', 'coach-alt', 'undo', 'restart', 'peek', 'coach-blind-next']) {
     button(id).disabled = busy || Boolean(demo);
   }
@@ -374,13 +366,13 @@ function renderState(): void {
     button('coach-alt').disabled = true;
   }
 
-  button('undo').hidden = userMoves.length === 0 || Boolean(demo);
+  const lastMove = lastPlayerMove();
+  button('undo').hidden = !lastMove || Boolean(demo);
   const canPeek = !finished && assistance >= 1 && Boolean(currentStep?.focus[0]?.from[0] !== undefined);
   button('peek').hidden = !canPeek && !peekReturnPose;
   el('peek-label').textContent = peekReturnPose ? c.peekBack : c.peekOpen;
 
   // Step readout
-  const lastMove = userMoves.at(-1);
   if (!finished && assistance >= 2 && currentStep?.moves[0]) {
     el('step-label').textContent = c.stepSuggested;
     el('move').textContent = displayMove3x3(currentStep.moves[0]);
@@ -554,7 +546,6 @@ function applySessionState(next: {
   sessionId?: string;
   scramble: string[];
   moves: string[];
-  method: Method;
   resetCamera?: boolean;
   selfPractice?: boolean;
   keepRevision?: number;
@@ -571,7 +562,7 @@ function applySessionState(next: {
   if (next.sessionId) sessionId = next.sessionId;
   scrambleMoves = next.scramble.slice();
   userMoves = next.moves.slice();
-  method = next.method;
+  lessonReady = true;
   selfPractice = Boolean(next.selfPractice);
   revision = next.keepRevision ?? revision + 1;
   assistance = 0;
@@ -586,7 +577,6 @@ function applySessionState(next: {
   noAltNotice = false;
   lastStatus = 'idle';
   whyOpen = false;
-  pendingMethodSwitch = undefined;
   peekReturnPose = undefined;
   customFooterNote = '';
   progressCleared = false;
@@ -605,44 +595,27 @@ function generateUnsolvedCrossScramble(): string[] {
   for (let i = 0; i < 32; i++) {
     const moves = scrambleAt(newId(), 3, i);
     const cube = new Cube(3).applyMoves(moves);
-    if (method === 'cfop') cube.applyMove('z2');
+    cube.applyMove('z2');
     if (!crossSolved(cube.state, whiteFaceIndex(cube))) return moves;
   }
   return ['R', 'U', 'F', 'D', "L'"];
 }
 
+// The v1 CFOP record stores the initial z2 before any player moves.
+function lastPlayerMove(): string | undefined {
+  return userMoves.length === 1 && userMoves[0] === 'z2' ? undefined : userMoves.at(-1);
+}
+
 function startFreshLesson(moves: string[], solo = false): void {
   pendingHandoff = undefined;
-  const initialUserMoves = method === 'cfop' ? ['z2'] : [];
   applySessionState({
     sessionId: newId(),
     scramble: moves,
-    moves: initialUserMoves,
-    method,
+    moves: ['z2'],
     selfPractice: solo,
     keepRevision: 0,
     maxAssist: 0,
     completed: [],
-  });
-}
-
-function requestMethodSwitch(nextMethod: Method): void {
-  if (nextMethod === method) return;
-  const hasProgress = userMoves.filter(m => m !== 'z2').length > 0;
-  if (hasProgress) {
-    pendingMethodSwitch = nextMethod;
-    renderState();
-    return;
-  }
-  method = nextMethod;
-  const initialUser = method === 'cfop' ? ['z2'] : [];
-  applySessionState({
-    scramble: scrambleMoves,
-    moves: initialUser,
-    method,
-    selfPractice,
-    maxAssist: maxAssistanceUsed,
-    completed,
   });
 }
 
@@ -747,7 +720,6 @@ controller.onMoveApplied(({ move }) => {
   altLoadedForRev = -1;
   noAltNotice = false;
   pendingHandoff = undefined;
-  pendingMethodSwitch = undefined;
   customFooterNote = '';
   progressCleared = false;
 
@@ -767,36 +739,6 @@ controller.onMoveApplied(({ move }) => {
   }
 });
 
-button('method-beginner').onclick = () => requestMethodSwitch('beginner');
-button('method-cfop').onclick = () => requestMethodSwitch('cfop');
-
-button('method-keep').onclick = () => {
-  if (!pendingMethodSwitch) return;
-  const nextMethod = pendingMethodSwitch;
-  pendingMethodSwitch = undefined;
-  method = nextMethod;
-  revision += 1;
-  progressCleared = false;
-  currentStep = undefined;
-  stepRing = [];
-  ringIndex = 0;
-  altLoadedForRev = -1;
-  noAltNotice = false;
-  renderStaticText();
-  renderState();
-  persistProgress(true);
-  if (assistance >= 1) void requestAnalysis('hint');
-};
-
-button('method-reset').onclick = () => {
-  if (!pendingMethodSwitch) return;
-  const nextMethod = pendingMethodSwitch;
-  pendingMethodSwitch = undefined;
-  method = nextMethod;
-  const initialUser = method === 'cfop' ? ['z2'] : [];
-  applySessionState({ scramble: scrambleMoves, moves: initialUser, method, selfPractice: false });
-};
-
 button('start-from-scramble').onclick = () => {
   if (!pendingHandoff) return;
   const h = pendingHandoff;
@@ -804,8 +746,7 @@ button('start-from-scramble').onclick = () => {
   applySessionState({
     sessionId: h.sessionId,
     scramble: h.scrambleMoves,
-    moves: method === 'cfop' ? ['z2'] : [],
-    method,
+    moves: ['z2'],
     selfPractice: false,
   });
 };
@@ -872,12 +813,13 @@ button('peek').onclick = () => {
 };
 
 button('undo').onclick = () => {
-  const last = userMoves.at(-1);
+  const last = lastPlayerMove();
   if (!last || !controller.inputEnabled || renderer.isAnimating || demo) return;
   const inv = invert([last])[0]!;
   // Pop last move before applying its inverse, then remove the inverse pushed by onMoveApplied.
   if (controller.applyMove(inv, performance.now())) {
     userMoves.splice(-2);
+    renderState();
     persistProgress();
   }
 };
@@ -885,8 +827,7 @@ button('undo').onclick = () => {
 button('restart').onclick = () => {
   applySessionState({
     scramble: scrambleMoves,
-    moves: method === 'cfop' ? ['z2'] : [],
-    method,
+    moves: ['z2'],
     selfPractice,
   });
 };
@@ -923,7 +864,7 @@ const keyPoll = window.setInterval(updateKeyHint, 150);
 
 window.addEventListener('pagehide', event => {
   stopDemo();
-  if (!progressCleared) {
+  if (lessonReady && !progressCleared) {
     const record = buildRecord();
     saveActiveSessionId(record.sessionId);
     saveTabBackup(record);
@@ -970,46 +911,32 @@ async function bootstrap(): Promise<void> {
     best = tabBackup;
   }
 
-  if (handoff) {
-    if (best && best.sessionId === handoff.sessionId && best.revision > 0) {
-      applySessionState({
-        sessionId: best.sessionId,
-        scramble: best.scrambleMoves,
-        moves: best.userMoves,
-        method: best.method,
-        keepRevision: best.revision,
-        maxAssist: best.assistance,
-        completed: best.completed,
-      });
-      return;
-    }
+  if (handoff && (!best || best.sessionId !== handoff.sessionId ||
+    (best.method === method && best.revision === 0))) {
     if (handoff.userMoves.length > 0) pendingHandoff = handoff;
     applySessionState({
       sessionId: handoff.sessionId,
       scramble: handoff.scrambleMoves,
-      moves: handoff.userMoves,
-      method: 'beginner',
+      moves: cfopMoves(handoff.scrambleMoves, handoff.userMoves),
       keepRevision: 0,
-      maxAssist: 0,
-      completed: [],
     });
     return;
   }
 
   if (best) {
+    // Fork the old lesson. Never relabel or overwrite its saved record.
+    const legacy = best.method !== method;
     applySessionState({
-      sessionId: best.sessionId,
+      sessionId: legacy ? newId() : best.sessionId,
       scramble: best.scrambleMoves,
-      moves: best.userMoves,
-      method: best.method,
-      keepRevision: best.revision,
+      moves: legacy ? cfopMoves(best.scrambleMoves, best.userMoves) : best.userMoves,
+      keepRevision: legacy ? 0 : best.revision,
       maxAssist: best.assistance,
       completed: best.completed,
     });
     return;
   }
 
-  // Default 1-minute sample (F D -> F')
   startFreshLesson(['F', 'D'], false);
 }
 

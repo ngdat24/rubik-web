@@ -1,10 +1,22 @@
-import { parseMove } from '@rubik/engine';
+import { Cube, parseMove } from '@rubik/engine';
+import { viewMove } from '@rubik/renderer';
 import { isProgressRecord, validId } from './protocol';
 import type { ProgressRecord } from './protocol';
 
 export const HANDOFF_KEY = 'rubik.coach.handoff.v1';
 export const ACTIVE_SESSION_KEY = 'rubik.coach.active.v1';
 export const TAB_BACKUP_KEY = 'rubik.coach.backup.v1';
+const LEGACY_BACKUP_KEY = 'rubik.coach.backup.legacy.v1';
+
+/** Rotate the entire replay into the white-down frame, including slice moves.
+ * Keep an explicitly reoriented position and never exceed the v1 replay limit. */
+export function cfopMoves(scramble: string[], moves: string[]): string[] {
+  if (scramble.length + moves.length >= 2000) return moves.slice();
+  const cube = new Cube(3).applyMoves([...scramble, ...moves]);
+  if (cube.state[4] !== 0) return moves.slice();
+  const flipped = { U: 'D', D: 'U', F: 'F', B: 'B', L: 'R', R: 'L' } as const;
+  return ['z2', ...moves.map(move => viewMove(move, flipped))];
+}
 
 export interface CoachHandoff {
   version: 1;
@@ -116,6 +128,12 @@ export function saveTabBackup(record: ProgressRecord, storage?: Storage): boolea
   const store = getStorage(storage);
   if (!store) return false;
   try {
+    if (record.method === 'cfop') {
+      const previous = readTabBackup(store);
+      if (previous?.method === 'beginner') {
+        store.setItem(LEGACY_BACKUP_KEY, JSON.stringify(previous));
+      }
+    }
     store.setItem(TAB_BACKUP_KEY, JSON.stringify(record));
     return true;
   } catch {
@@ -143,5 +161,6 @@ export function clearTabProgress(storage?: Storage): void {
     store.removeItem(HANDOFF_KEY);
     store.removeItem(ACTIVE_SESSION_KEY);
     store.removeItem(TAB_BACKUP_KEY);
+    store.removeItem(LEGACY_BACKUP_KEY);
   } catch { /* Best-effort cleanup. */ }
 }
