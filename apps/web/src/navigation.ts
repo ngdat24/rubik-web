@@ -22,10 +22,11 @@ function buildChristmasLightsSvg():string{
  return `<svg class="nav-lights-svg" viewBox="0 0 ${width} 24" preserveAspectRatio="xMidYMin slice" aria-hidden="true"><path class="xmas-wire" d="${parts.join(' ')}" fill="none"/>${bulbs.join('')}</svg>`;
 }
 
-export function mountNavigation(en:boolean){
+export function mountNavigation(en:boolean):()=>void{
  initTheme();
- const header=document.querySelector('header');if(!header)return;
+ const header=document.querySelector('header');if(!header)return()=>{};
  const home=location.pathname==='/'||location.pathname.endsWith('/index.html');
+ const learn=location.pathname.endsWith('/learn.html');
  const board=location.pathname.endsWith('/leaderboard.html');
  const race=location.pathname.endsWith('/race.html'),solo=location.pathname.endsWith('/time-limit.html');
  const account=header.querySelector<HTMLElement>('#account-open');
@@ -36,6 +37,7 @@ export function mountNavigation(en:boolean){
   `<a class="brand" href="/" aria-label="Rubik Lab"><span class="brand-cube" aria-hidden="true">▦<svg class="brand-santa-hat" viewBox="0 0 36 26" aria-hidden="true"><path d="M5 19 C7 7 18 2 29 9 C25 11 23 14 23.5 19 Z" fill="#e11d48" stroke="#9f1239" stroke-width="1.2" stroke-linejoin="round"/><path d="M3.5 18.5 Q14 15.5 24.8 18.5 Q25.6 21 24 22 Q14 19.6 4.2 22 Q2.6 21 3.5 18.5 Z" fill="#ffffff" stroke="#e2e8f0" stroke-width="0.6"/><circle cx="30.5" cy="10.5" r="3.4" fill="#ffffff" stroke="#e2e8f0" stroke-width="0.6"/></svg></span>rubik<span class="brand-light">lab</span><span class="brand-period">.</span></a>`+
   `<nav class="site-links" aria-label="${en?'Navigation':'Điều hướng'}">`+
    `<a class="nav-item" data-nav="home" href="/">${en?'Main':'Trang chủ'}</a>`+
+   `<a class="nav-item" data-nav="learn" href="/learn.html">${en?'Learn':'Học'}</a>`+
    `<details class="nav-modes"><summary class="nav-item">Mode</summary><div class="mode-options"><a class="nav-item" href="/time-limit.html" ${solo?'aria-current="page"':''}>Time Limit</a><a class="nav-item" href="/race.html" ${race?'aria-current="page"':''}>${en?'1v1':'Đấu 1v1'}</a></div></details>`+
    `<a class="nav-item" data-nav="board" href="/leaderboard.html">${en?'Leaderboard':'BXH'}</a>`+
    `<div class="fashion-nav"></div>`+
@@ -87,6 +89,7 @@ export function mountNavigation(en:boolean){
   const profileOpen=document.querySelector('#account-dialog')?.hasAttribute('open');
   const currentHome=header.querySelector('[data-nav=home]')!;
   if(home&&!shopOpen&&!profileOpen)currentHome.setAttribute('aria-current','page');else currentHome.removeAttribute('aria-current');
+  if(learn)header.querySelector('[data-nav=learn]')!.setAttribute('aria-current','page');
   if(board)header.querySelector('[data-nav=board]')!.setAttribute('aria-current','page');
   shopLink.classList.toggle('nav-active',!!shopOpen);
   profileLink.classList.toggle('nav-active',!!profileOpen);
@@ -101,6 +104,10 @@ export function mountNavigation(en:boolean){
  const onDocClick=(e:MouseEvent)=>{if(e.target instanceof Node&&!modes.contains(e.target))modes.open=false;};
  document.addEventListener('click',onDocClick);
  modes.addEventListener('keydown',e=>{if(e.key==='Escape'){modes.open=false;modes.querySelector<HTMLElement>('summary')!.focus();}});
- window.addEventListener('pageshow',event=>{if(event.persisted)syncThemeBtn();});
- window.addEventListener('pagehide',event=>{if(!event.persisted){observer.disconnect();window.removeEventListener('rubik-theme-change',syncThemeBtn);document.removeEventListener('click',onDocClick);}});
+ const onPageShow=(event:PageTransitionEvent)=>{if(event.persisted)syncThemeBtn();};
+ const dispose=()=>{observer.disconnect();window.removeEventListener('rubik-theme-change',syncThemeBtn);window.removeEventListener('pageshow',onPageShow);window.removeEventListener('pagehide',onPageHide);document.removeEventListener('click',onDocClick);};
+ const onPageHide=(event:PageTransitionEvent)=>{if(!event.persisted)dispose();};
+ window.addEventListener('pageshow',onPageShow);
+ window.addEventListener('pagehide',onPageHide);
+ return dispose;
 }

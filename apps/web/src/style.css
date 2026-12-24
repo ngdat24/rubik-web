@@ -1464,6 +1464,51 @@ html[data-theme="christmas"] .account-action-row:hover {
   border-bottom: 1px solid var(--line);
 }
 
+.practice-workspace .toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.practice-workspace .toolbar-actions button {
+  white-space: nowrap;
+}
+
+.practice-workspace .solve-space {
+  container: practice / inline-size;
+}
+
+@container practice (max-width: 600px) {
+  .practice-workspace .cube-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .practice-workspace .cube-toolbar .size-control {
+    justify-self: start;
+  }
+  .practice-workspace .cube-toolbar #scramble-text:empty {
+    display: none;
+  }
+  .practice-workspace .cube-toolbar #scramble-text {
+    grid-column: 1 / -1;
+    width: 100%;
+    text-align: center;
+  }
+  .practice-workspace .toolbar-actions {
+    grid-column: 1 / -1;
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .practice-workspace .toolbar-actions button {
+    max-width: 100%;
+    white-space: normal;
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+}
+
 .practice-workspace #scramble-text {
   font-size: clamp(13px, 1.45vw, 20px);
   line-height: 1.5;

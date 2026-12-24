@@ -3,25 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23526f40'/%3E%3C/svg%3E" />
+  <meta name="description" content="AI Coach và Learning Hub giúp học giải Rubik 3D theo từng scramble ngay trên thiết bị." />
   <title>AI Coach · Learning Hub · Rubik Lab</title>
+  <script>(function(){try{var p=new URLSearchParams(location.search).get('theme'),k='rubik.theme',v=(p==='christmas'||p==='default')?(localStorage.setItem(k,p),p):localStorage.getItem(k);if(v==='christmas')document.documentElement.dataset.theme='christmas';if(localStorage.getItem('rubik.skin.low-effects')==='1'||localStorage.getItem('rubik.duel.low-graphics')==='yes')document.documentElement.dataset.lowFx='1';}catch(e){}})();</script>
 </head>
-<body>
-  <header>
-    <a id="home-link" href="/" aria-label="Về trang chủ Rubik Lab">
-      <svg viewBox="0 0 32 34" width="30" height="32" aria-hidden="true">
-        <path fill="#bcabff" d="M16 1 30 9 16 17 2 9Z"/>
-        <path fill="#8664ff" d="M1 11 15 19V33L1 25Z"/>
-        <path fill="#5bebd2" d="M31 11 17 19V33L31 25Z"/>
-      </svg>Rubik Lab
-    </a>
-    <span class="divider"></span>
-    <span id="header-title">AI Coach</span>
-    <span id="milestone-badge" class="badge">Mốc 1 · Cross 3×3</span>
-    <span id="local-badge" class="badge badge-local">Chạy cục bộ · 0 request</span>
-    <button id="coach-lang" type="button" class="lang-btn" aria-label="Chuyển sang tiếng Anh">EN</button>
-  </header>
+<body class="learn-page">
+  <header></header>
 
-  <main>
+  <main class="learn-main">
     <section class="stage" aria-label="Thực hành trên khối 3D">
       <div id="viewport"></div>
       <div class="legend">
@@ -38,6 +28,10 @@
     </section>
 
     <section id="coach-panel" class="panel" aria-labelledby="lesson-heading">
+      <div class="panel-badges">
+        <span id="milestone-badge" class="badge">Mốc 1 · Cross 3×3</span>
+        <span id="local-badge" class="badge badge-local">Chạy cục bộ · 0 request</span>
+      </div>
       <details id="learning-hub" class="hub-drawer">
         <summary id="hub-summary">Lộ trình học (Learning Hub)</summary>
         <div id="hub-tracks" class="hub-tracks"></div>
