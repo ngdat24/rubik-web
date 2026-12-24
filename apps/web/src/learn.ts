@@ -13,6 +13,8 @@ import {
 import type { CoachHandoff } from './coach/handoff.js';
 import { landingStickers, mountPieceArrow } from './coach/piece-arrow.js';
 import type { CoachReply, Method, ProgressRecord, VerifiedStep } from './coach/protocol.js';
+import './theme-tokens.css';
+import { mountNavigation } from './navigation.js';
 import { attachDrag } from './drag.js';
 import { newId } from './id.js';
 import { attachKeyboard } from './keyboard.js';
@@ -70,6 +72,7 @@ let disposed = false;
 let previousView = renderer.getViewFaces();
 let pendingView = previousView;
 let hideTurn: number | undefined;
+let unmountHeader: (() => void) | undefined;
 
 function copy() { return UI_COPY[lang]; }
 
@@ -175,18 +178,51 @@ function renderHubTracks(): void {
   }
 }
 
+function mountSharedHeader(): void {
+  unmountHeader?.();
+  unmountHeader = mountNavigation(lang === 'en');
+  const header = document.querySelector('header');
+  if (!header) return;
+  const c = copy();
+  const langBtn = document.createElement('button');
+  langBtn.id = 'coach-lang';
+  langBtn.type = 'button';
+  langBtn.className = 'nav-icon-btn coach-lang-nav';
+  langBtn.textContent = c.langSwitch;
+  langBtn.setAttribute('aria-label', c.langSwitchAria);
+  langBtn.title = c.langSwitchAria;
+  langBtn.onclick = () => {
+    lang = lang === 'vi' ? 'en' : 'vi';
+    saveCoachLang(lang);
+    mountSharedHeader();
+    renderStaticText();
+    renderState();
+  };
+  const profile = header.querySelector('#nav-profile-panel');
+  if (profile) profile.before(langBtn);
+  else header.append(langBtn);
+  for (const link of header.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+    const target = new URL(link.href, location.href);
+    if (target.origin === location.origin && !target.hash) {
+      if (lang === 'en') target.searchParams.set('lang', 'en');
+      else target.searchParams.delete('lang');
+      link.href = target.href;
+    }
+  }
+}
+
 function renderStaticText(): void {
   const c = copy();
   document.documentElement.lang = lang;
   document.title = c.pageTitle;
-  const home = el('home-link') as HTMLAnchorElement;
-  home.setAttribute('aria-label', c.homeAria);
-  home.href = lang === 'en' ? '/?lang=en' : '/';
   el('milestone-badge').textContent = c.milestoneBadge;
   el('local-badge').textContent = c.localBadge;
-  const langBtn = button('coach-lang');
-  langBtn.textContent = c.langSwitch;
-  langBtn.setAttribute('aria-label', c.langSwitchAria);
+  const langBtn = document.getElementById('coach-lang');
+  if (langBtn) {
+    langBtn.textContent = c.langSwitch;
+    langBtn.setAttribute('aria-label', c.langSwitchAria);
+    langBtn.title = c.langSwitchAria;
+  }
   el('legend-piece').textContent = c.legendTargetPiece;
   el('legend-slot').textContent = c.legendTargetSlot;
   el('orbit-desktop').textContent = c.orbitDesktop;
@@ -731,13 +767,6 @@ controller.onMoveApplied(({ move }) => {
   }
 });
 
-button('coach-lang').onclick = () => {
-  lang = lang === 'vi' ? 'en' : 'vi';
-  saveCoachLang(lang);
-  renderStaticText();
-  renderState();
-};
-
 button('method-beginner').onclick = () => requestMethodSwitch('beginner');
 button('method-cfop').onclick = () => requestMethodSwitch('cfop');
 
@@ -908,6 +937,8 @@ window.addEventListener('pagehide', event => {
     reduced.removeEventListener('change', syncMotion);
     detachKeyboard();
     detachDrag();
+    unmountHeader?.();
+    unmountHeader = undefined;
     pieceArrow.dispose();
     client.dispose();
     controller.dispose();
@@ -916,6 +947,7 @@ window.addEventListener('pagehide', event => {
 
 // Bootstrapping: Handoff from Home → IndexedDB / Tab Backup → Default starter
 async function bootstrap(): Promise<void> {
+  mountSharedHeader();
   renderStaticText();
   const handoff = readHandoff();
   const tabBackup = readTabBackup();

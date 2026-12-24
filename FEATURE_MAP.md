@@ -12,7 +12,7 @@
 | BXH · leaderboard.html | full-leaderboard.ts · full-leaderboard.css, style.css | #board-title, #board-refresh, [data-size], [data-community-chat] |
 | Tài khoản · account-access.html | account-access.ts, auth-client.ts · account-access.css, style.css | #access-status, #access-home, #login, #signup |
 | Xem thử skin · skin-preview.html | skin-preview.ts, skin-preview-registry.ts · CSS trong HTML | #skin, #size, #stage |
-| Điều hướng chung | navigation.ts, i18n.ts, theme.ts · navigation.css, theme-tokens.css | [data-nav=home], [data-nav=board], #economy-wallet, #nav-theme-toggle, html[data-theme] |
+| Điều hướng chung | navigation.ts, i18n.ts, theme.ts · navigation.css, theme-tokens.css | [data-nav=home], [data-nav=learn], [data-nav=board], #economy-wallet, #nav-theme-toggle, html[data-theme] |
 | Chat cộng đồng | community-chat.ts · community-chat.css | [data-community-chat], [data-quick-chat] |
 
 Playwright nằm ở apps/web/e2e. Dùng **npm run check:ui** trước bàn giao và trong Pre-Push Gate. Lệnh đối chiếu với merge-base của origin/main và kiểm tra cả thay đổi local. Với snapshot đã commit, truyền --base, --head và --branch sau dấu --.
