@@ -20,6 +20,28 @@ export interface F2LRequest extends Omit<CoachRequest, 'stage'> {
   stage: 'f2l';
   method: 'cfop';
 }
+export interface OLLRequest extends Omit<F2LRequest, 'stage' | 'preferredGoal'> {
+  stage: 'oll';
+}
+export const OLL_CASES = ['edge_dot','edge_l','edge_line','corner_sune','corner_antisune',
+  'corner_h','corner_pi','corner_u','corner_t','corner_l'] as const;
+export type OLLCase = typeof OLL_CASES[number];
+export interface OLLStep {
+  phase: 'edges' | 'corners';
+  caseId: OLLCase;
+  moves: string[];
+  /** Clockwise setup quarter turns about the actual top face, including zero. */
+  auf: number;
+  equivalentAufs: number[];
+  /** Side stickers with the top color and the top positions on those same pieces. */
+  focus: number[];
+  target: number[];
+  after: string;
+}
+export type OLLReply = Ticket & {stage:'oll'} & (
+  | {status:'ready'; step:OLLStep; alternative?:OLLStep}
+  | {status:'goalReached'|'solved'|'unsupported'|'invalid'|'unavailable'}
+);
 export interface ProgressRecord extends Lesson {
   version: 1;
   sessionId: string;
@@ -123,6 +145,11 @@ export function isF2LRequest(value: unknown): value is F2LRequest {
   return isCoachRequest(lesson) && lesson.method === 'cfop' &&
     (lesson.preferredGoal === undefined || /^[0-5]:[0-5]{2}$/.test(lesson.preferredGoal));
 }
+export function isOLLRequest(value: unknown): value is OLLRequest {
+  return isTicket(value) && validLesson(value,['stage','intent','requestId']) &&
+    'stage' in value && value.stage === 'oll' && 'method' in value && value.method === 'cfop' &&
+    'intent' in value && (value.intent === 'hint' || value.intent === 'why' || value.intent === 'alternative');
+}
 export function isProgressRecord(value: unknown): value is ProgressRecord {
   if (!validLesson(value,['version','profileId','lessonId','assistance','completed'])) return false;
   const r = value as ProgressRecord;
@@ -199,4 +226,29 @@ export function isF2LReply(value:unknown):value is F2LReply {
     ? validPairStep(reply.step) && (reply.alternative === undefined ||
       (validPairStep(reply.alternative) && reply.alternative.goal === reply.step.goal))
     : ['goalReached','solved','unsupported','timeout','invalid','unavailable'].includes(reply.status);
+}
+
+function validOLLStep(s:OLLStep):boolean {
+  if (!s || !OLL_CASES.includes(s.caseId) ||
+      s.phase !== (s.caseId.startsWith('edge_') ? 'edges' : 'corners')) return false;
+  const n = s.caseId === 'edge_dot' || s.caseId === 'corner_h' || s.caseId === 'corner_pi' ? 4
+    : s.caseId === 'corner_sune' || s.caseId === 'corner_antisune' ? 3 : 2;
+  return numbers(s.focus,n,54) && numbers(s.target,n,54) && new Set([...s.focus,...s.target]).size === n*2 &&
+    Array.isArray(s.moves) && s.moves.length > 0 && s.moves.length <= 16 &&
+    Array.from(s.moves).every(m => typeof m === 'string' && /^[URFDLB]['2]?$/.test(m)) &&
+    Array.isArray(s.equivalentAufs) && s.equivalentAufs.length <= 4 &&
+    numbers(s.equivalentAufs,s.equivalentAufs.length,4) && s.equivalentAufs.includes(s.auf) &&
+    new Set(s.equivalentAufs).size === s.equivalentAufs.length &&
+    typeof s.after === 'string' && /^[0-5]{54}$/.test(s.after);
+}
+
+export function isOLLReply(value:unknown):value is OLLReply {
+  if (!isTicket(value)) return false;
+  const reply = value as OLLReply;
+  if (reply.stage !== 'oll') return false;
+  return reply.status === 'ready' ? validOLLStep(reply.step) &&
+    (reply.alternative === undefined || (validOLLStep(reply.alternative) &&
+      reply.alternative.caseId === reply.step.caseId && reply.alternative.auf !== reply.step.auf &&
+      reply.step.equivalentAufs.includes(reply.alternative.auf)))
+    : ['goalReached','solved','unsupported','invalid','unavailable'].includes(reply.status);
 }

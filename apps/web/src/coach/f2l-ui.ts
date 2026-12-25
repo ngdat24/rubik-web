@@ -2,7 +2,7 @@ import { compileMove, Cube, parseMove } from '@rubik/engine';
 import { recognizeF2L } from './f2l-recognition.js';
 import type { F2LStep } from './protocol.js';
 
-export type CoachLessonKind = 'cross' | 'f2l' | 'f2l-four';
+export type CoachLessonKind = 'cross' | 'f2l' | 'f2l-four' | 'oll';
 export type F2LPosition = ReturnType<typeof recognizeF2L>;
 export type F2LSlotView = F2LPosition['slots'][number];
 export type F2LCaseType = F2LSlotView['caseType'];
