@@ -1,5 +1,5 @@
-import { isCoachReply, isCoachRequest, isF2LReply, isF2LRequest, isTicket, sameTicket, ticketOf } from './protocol';
-import type { CoachReply, CoachRequest, F2LReply, F2LRequest, ProgressAction, ProgressResult } from './protocol';
+import { isCoachReply, isCoachRequest, isF2LReply, isF2LRequest, isOLLReply, isOLLRequest, isTicket, sameTicket, ticketOf } from './protocol';
+import type { CoachReply, CoachRequest, F2LReply, F2LRequest, OLLReply, OLLRequest, ProgressAction, ProgressResult } from './protocol';
 
 function createWorker() {
   return new Worker(new URL('./worker.ts', import.meta.url), {type:'module'});
@@ -24,13 +24,16 @@ export class CoachClient {
     this.rejectSolve=undefined;
   }
 
+  solve(request:OLLRequest):Promise<OLLReply>;
   solve(request:F2LRequest):Promise<F2LReply>;
   solve(request:CoachRequest):Promise<CoachReply>;
-  solve(request:CoachRequest | F2LRequest):Promise<CoachReply | F2LReply> {
+  solve(request:CoachRequest | F2LRequest | OLLRequest):Promise<CoachReply | F2LReply | OLLReply> {
     this.cancel();
     const pair = isF2LRequest(request);
-    if (!pair && !isCoachRequest(request)) return Promise.reject(new TypeError('Invalid coach request'));
-    const accepts: (value:unknown) => value is F2LReply | CoachReply = pair ? isF2LReply : isCoachReply;
+    const oll = isOLLRequest(request);
+    if (!oll && !pair && !isCoachRequest(request)) return Promise.reject(new TypeError('Invalid coach request'));
+    const accepts: (value:unknown) => value is OLLReply | F2LReply | CoachReply =
+      oll ? isOLLReply : pair ? isF2LReply : isCoachReply;
     const ticket=ticketOf(request);
     return new Promise((resolve,reject)=>{
       const worker=this.solver ??= this.spawn();
@@ -38,7 +41,8 @@ export class CoachClient {
       worker.onmessage=({data}:MessageEvent<unknown>)=>{
         if (worker!==this.solver || !isTicket(data) || !sameTicket(ticket,data)) return;
         if (!accepts(data)) return failed();
-        if (pair && data.status === 'ready' && request.preferredGoal && data.step.goal !== request.preferredGoal) return failed();
+        if (pair && data.status === 'ready' && request.preferredGoal &&
+            (!('goal' in data.step) || data.step.goal !== request.preferredGoal)) return failed();
         this.rejectSolve=undefined;
         worker.onmessage=null;
         resolve(data);

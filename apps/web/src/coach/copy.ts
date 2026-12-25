@@ -1,5 +1,5 @@
 import { moveHtmCost, parseMove } from '@rubik/engine';
-import type { Evidence, F2LStep, ReasonId, VerifiedStep } from './protocol';
+import type { Evidence, F2LStep, OLLCase, OLLStep, ReasonId, VerifiedStep } from './protocol';
 
 export type CoachLang = 'vi' | 'en';
 
@@ -198,6 +198,101 @@ export function explainF2LStep(step: F2LStep, lang: CoachLang): string[] {
   return lines;
 }
 
+export function ollCaseName(caseId: OLLCase, lang: CoachLang): string {
+  const names: Record<CoachLang, Record<OLLCase, string>> = {
+    vi: {
+      edge_dot: 'Chấm',
+      edge_l: 'Chữ L',
+      edge_line: 'Đường thẳng',
+      corner_sune: 'Sune',
+      corner_antisune: 'Anti-Sune',
+      corner_h: 'Chữ H',
+      corner_pi: 'Pi',
+      corner_u: 'Chữ U',
+      corner_t: 'Chữ T',
+      corner_l: 'Chữ L (góc)',
+    },
+    en: {
+      edge_dot: 'Dot',
+      edge_l: 'L-shape',
+      edge_line: 'Line',
+      corner_sune: 'Sune',
+      corner_antisune: 'Anti-Sune',
+      corner_h: 'H',
+      corner_pi: 'Pi',
+      corner_u: 'U',
+      corner_t: 'T',
+      corner_l: 'L (bowtie)',
+    },
+  };
+  return names[lang][caseId];
+}
+
+export function ollCaseCue(caseId: OLLCase, lang: CoachLang): string {
+  const cues: Record<CoachLang, Record<OLLCase, string>> = {
+    vi: {
+      edge_dot: '0 cạnh đúng chiều trên mặt trên; xoay 2 cụm cạnh liên tiếp để dựng dấu cộng mặt trên.',
+      edge_l: '2 cạnh đúng chiều tạo góc vuông (chữ L); đặt hai cạnh ở góc sau–trái rồi xoay cụm dựng cạnh.',
+      edge_line: '2 cạnh đúng chiều nằm thẳng hàng; đặt đường thẳng nằm ngang rồi xoay cụm dựng cạnh.',
+      corner_sune: '1 góc đúng chiều trên mặt trên, mặt bên còn lại có màu trên hướng thuận chiều kim đồng hồ.',
+      corner_antisune: '1 góc đúng chiều trên mặt trên, mặt bên có màu trên hướng ngược chiều kim đồng hồ.',
+      corner_h: '0 góc đúng chiều, hai cặp màu trên nằm đối diện nhau ở hai mặt bên song song.',
+      corner_pi: '0 góc đúng chiều, có một cặp màu trên cùng mặt bên và hai viên còn lại hướng ngược nhau.',
+      corner_u: '2 góc kề đúng chiều, hai sticker màu trên còn lại cùng hướng về một mặt bên (đèn pha).',
+      corner_t: '2 góc kề đúng chiều, hai sticker màu trên còn lại hướng ra ngoài ngược chiều nhau.',
+      corner_l: '2 góc đối chéo đúng chiều (hình nơ), phân biệt bằng vị trí hai sticker màu trên ở mặt bên.',
+    },
+    en: {
+      edge_dot: '0 oriented top edges; combine the two edge triggers to form the top cross.',
+      edge_l: '2 adjacent oriented edges (L-shape); place them at back-left before the edge trigger.',
+      edge_line: '2 opposite oriented edges (line); align the line horizontally before the edge trigger.',
+      corner_sune: '1 oriented corner on top with the remaining top-color side stickers cycling clockwise.',
+      corner_antisune: '1 oriented corner on top with the remaining top-color side stickers cycling counter-clockwise.',
+      corner_h: '0 oriented corners, with two parallel pairs of top-color headlights on opposite sides.',
+      corner_pi: '0 oriented corners, with one pair of headlights on one side and two opposite side stickers.',
+      corner_u: '2 adjacent oriented corners, with the two unoriented top stickers forming headlights on one side.',
+      corner_t: '2 adjacent oriented corners, with the two unoriented top stickers pointing opposite ways.',
+      corner_l: '2 diagonally oriented corners (bowtie); use the side top-color stickers to pick the right U angle.',
+    },
+  };
+  return cues[lang][caseId];
+}
+
+export function explainOLLStep(
+  step: OLLStep,
+  aufLabel: string,
+  equivLabel: string,
+  lang: CoachLang,
+): string[] {
+  const name = ollCaseName(step.caseId, lang);
+  const phaseText = step.phase === 'edges'
+    ? (lang === 'vi' ? 'Bước 1 (OLL cạnh)' : 'Step 1 (OLL edges)')
+    : (lang === 'vi' ? 'Bước 2 (OLL góc)' : 'Step 2 (OLL corners)');
+  const lines = [
+    lang === 'vi'
+      ? `${phaseText} · Nhận diện mẫu ${name}: ${ollCaseCue(step.caseId, lang)}`
+      : `${phaseText} · Recognized ${name}: ${ollCaseCue(step.caseId, lang)}`,
+  ];
+  if (step.auf > 0) {
+    lines.push(lang === 'vi'
+      ? `Chỉnh hướng mặt trên trước bằng ${aufLabel}, rồi thực hiện chuỗi ${step.moves.slice(1).join(' ')}.`
+      : `Align the top face first with ${aufLabel}, then execute ${step.moves.slice(1).join(' ')}.`);
+  } else {
+    lines.push(lang === 'vi'
+      ? `Hướng mặt trên đã khớp sẵn (${aufLabel}), thực hiện ngay ${step.moves.join(' ')}.`
+      : `Top-face alignment is already set (${aufLabel}); execute ${step.moves.join(' ')}.`);
+  }
+  if (step.equivalentAufs.length > 1) {
+    lines.push(lang === 'vi'
+      ? `Các hướng xoay U tương đương cho mẫu này: ${equivLabel} (bấm Cách khác để đổi hướng).`
+      : `Equivalent U alignments for this case: ${equivLabel} (press Another way to switch).`);
+  }
+  lines.push(lang === 'vi'
+    ? 'Toàn bộ Cross và 4 cặp F2L ở hai tầng đầu được bảo toàn nguyên vẹn sau khi kết thúc cụm.'
+    : 'The Cross and all 4 F2L pairs remain intact once the sequence finishes.');
+  return lines;
+}
+
 export interface ComparisonSummary {
   primaryMoves: string;
   primaryHtm: number;
@@ -252,9 +347,9 @@ export const LEARNING_TRACKS: readonly LessonTrack[] = [
   },
   {
     id: 'cfop-oll',
-    active: false,
-    title: { vi: 'OLL · Định hướng tầng cuối', en: 'OLL · Orient the last layer' },
-    subtitle: { vi: 'Đưa màu vàng lên trên theo hai bước', en: 'Turn all yellow stickers up in two steps' },
+    active: true,
+    title: { vi: 'OLL · Định hướng tầng cuối (2 bước)', en: 'OLL · Orient the last layer (2-look)' },
+    subtitle: { vi: '3 ca cạnh → 7 ca góc, đưa màu vàng lên mặt trên và giữ nguyên F2L', en: '3 edge cases → 7 corner cases, turning the top face solid while keeping F2L' },
   },
   {
     id: 'cfop-pll',
@@ -335,7 +430,7 @@ export const UI_COPY = {
     storageMemoryOnly: 'Không thể lưu vào IndexedDB hoặc bộ nhớ tab — bạn vẫn học bình thường nhưng F5 sẽ mất tiến độ.',
     storageSavedLocal: 'Tiến độ lưu cục bộ trên thiết bị (xóa dữ liệu trình duyệt hoặc đổi thiết bị có thể làm mất).',
     contextLost: 'Kết nối đồ họa 3D tạm mất. Đang chờ trình duyệt khôi phục…',
-    scopeNotice: 'Hiện có bài Cross trắng, F2L một cặp và F2L bốn cặp 3×3. OLL và PLL sẽ mở tiếp theo.',
+    scopeNotice: 'Hiện có Cross trắng, F2L một cặp, F2L bốn cặp và OLL hai bước 3×3. PLL hai bước sẽ mở tiếp theo.',
     f2lMilestoneBadge: 'Mốc 2 · F2L một cặp',
     f2lFourMilestoneBadge: 'Mốc 2 · F2L bốn cặp',
     f2lHeading: 'F2L · Một cặp',
@@ -368,10 +463,42 @@ export const UI_COPY = {
     f2lStepCluster: 'Cụm nước cho cặp này',
     f2lWhyHeading: 'Giải thích từng cụm F2L',
     continueToF2LBtn: 'Học tiếp F2L · Giải 4 cặp',
-    continueToOllBtn: 'Chuyển sang OLL · Giới thiệu mục tiêu',
-    ollIntroHeading: 'Mục tiêu OLL · Tầng cuối (sắp mở ở LL-01)',
-    ollIntroBody: 'Bạn đã hoàn thành Cross + cả 4 cặp F2L (hai tầng đầu). Bước OLL tiếp theo sẽ xoay toàn bộ mặt trên về đồng màu vàng mà vẫn giữ nguyên hai tầng đầu theo 2 bước: định hướng cạnh rồi định hướng góc.',
-    ollIntroNote: 'Bộ giải và bài tương tác OLL hai bước (LL-01) sẽ mở ở mốc kế tiếp.',
+    continueToOllBtn: 'Học tiếp OLL · Hai bước',
+    ollMilestoneBadge: 'Mốc 3 · OLL hai bước',
+    ollHeading: 'OLL · Hai bước',
+    ollPresetEdge: 'Mẫu cạnh ngẫu nhiên',
+    ollPresetCorner: 'Mẫu góc ngẫu nhiên',
+    ollNewScramble: 'Đề OLL mới',
+    ollSectionLabel: 'Luyện mẫu OLL (chọn mẫu sẽ đổi ngẫu nhiên hướng U)',
+    ollEdgesGroup: '3 mẫu cạnh (Bước 1)',
+    ollCornersGroup: '7 mẫu góc (Bước 2)',
+    ollPhaseEdges: (n: number) => `Bước 1 · Cạnh (${n}/4)`,
+    ollPhaseCorners: (n: number) => `Bước 2 · Góc (${n}/4)`,
+    ollPhaseDone: 'Mặt trên đồng màu',
+    ollPhaseBlocked: 'F2L chưa xong',
+    ollSelfPracticeBanner: 'Chế độ tự luyện OLL (ẩn đáp án) — Tự nhìn mặt trên và màu bên để nhận diện mẫu, chỉ mở gợi ý khi cần.',
+    ollStatusReadyLevel0: (phase: 'edges' | 'corners') => phase === 'edges'
+      ? 'Bước 1 (Cạnh): quan sát mặt trên để nhận diện mẫu cạnh, tự xoay hoặc mở Mức 1.'
+      : 'Bước 2 (Góc · đã xong 4 cạnh): quan sát mặt trên và màu bên để phân biệt mẫu góc, tự xoay hoặc mở Mức 1.',
+    ollStatusReadyLevel1: (name: string, equiv: string) => equiv
+      ? `Nhận diện mẫu ${name} — tô sáng các sticker màu mặt trên ở mặt bên. Hướng U tương đương: ${equiv}.`
+      : `Nhận diện mẫu ${name} — tô sáng các sticker màu mặt trên ở mặt bên và vị trí đích trên mặt trên.`,
+    ollStatusReadyLevel2: (name: string, moves: string) => `Mẫu ${name}: thực hiện ${moves}.`,
+    ollStatusMidCluster: (name: string, left: number) => `Đang đi tiếp cụm ${name} (còn ${left} nước) — hai tầng đầu (F2L) sẽ tự khôi phục khi xong cụm.`,
+    ollStatusMidClusterSolo: 'Đang ở giữa chuỗi xoay (F2L tạm mở). Hãy tự xoay tiếp hoàn tất cụm hoặc mở Mức 1/2 nếu cần gợi ý.',
+    ollStatusF2LBroken: 'Hai tầng đầu (F2L) đang tạm lệch. Bấm Hoàn tác hoặc khôi phục F2L để tiếp tục bài OLL.',
+    ollStatusEdgesJustSolved: 'Đã dựng xong 4 cạnh mặt trên! Chuyển tiếp sang Bước 2 (OLL góc) — tự quan sát hoặc mở Mức 1.',
+    ollStatusGoalReached: 'Tuyệt vời! Mặt trên đã đồng màu và hai tầng đầu (Cross + 4 cặp F2L) nguyên vẹn.',
+    ollStatusAssistedTag: 'Hoàn thành OLL hai bước với trợ giúp.',
+    ollStatusIndependentTag: 'Hoàn thành OLL hai bước độc lập (không dùng gợi ý)!',
+    ollStatusUnavailable: 'Bộ giải OLL trên thiết bị tạm không khả dụng. Hãy bấm Thử lại.',
+    ollStepCluster: 'Chuỗi nước cho mẫu OLL này',
+    ollWhyHeading: 'Cách nhận diện & giải thích OLL',
+    ollTryNewBlindBtn: 'Thử tự làm đề OLL mới (ẩn đáp án)',
+    ollPllNextNote: 'Bước tiếp theo: PLL hai bước và chỉnh U (AUF) sẽ mở ở mốc LL-02.',
+    ollEquivHint: (equiv: string) => `Hướng U tương đương: ${equiv}`,
+    legendOLLPiece: 'Màu mặt trên ở mặt bên',
+    legendOLLSlot: 'Vị trí đích mặt trên',
     f2lTryNewBlindBtn: 'Thử tự làm đề F2L mới (ẩn gợi ý)',
     f2lFourTryNewBlindBtn: 'Thử tự giải đề 4 cặp mới (0/4, ẩn gợi ý)',
     backToCrossBtn: 'Quay lại bài Cross',
@@ -448,7 +575,7 @@ export const UI_COPY = {
     storageMemoryOnly: 'Both IndexedDB and tab storage are unavailable — you can still practice, but reloading will lose progress.',
     storageSavedLocal: 'Progress is stored locally on this device (clearing browser data or changing devices may remove it).',
     contextLost: '3D graphics context was temporarily lost. Waiting for browser recovery…',
-    scopeNotice: '3×3 White Cross, F2L Single Pair, and F2L Four Pairs are available now. OLL and PLL come next.',
+    scopeNotice: '3×3 White Cross, F2L Single Pair, F2L Four Pairs, and 2-Look OLL are available now. 2-Look PLL comes next.',
     f2lMilestoneBadge: 'Milestone 2 · F2L Single Pair',
     f2lFourMilestoneBadge: 'Milestone 2 · F2L Four Pairs',
     f2lHeading: 'F2L · Single Pair',
@@ -481,10 +608,42 @@ export const UI_COPY = {
     f2lStepCluster: 'Moves for this pair',
     f2lWhyHeading: 'Why these F2L clusters?',
     continueToF2LBtn: 'Continue to F2L · All 4 pairs',
-    continueToOllBtn: 'Continue to OLL · Goal preview',
-    ollIntroHeading: 'OLL Goal · Last Layer (coming in LL-01)',
-    ollIntroBody: 'You finished the Cross and all 4 F2L pairs (first two layers). Next, OLL orients the entire top face to solid yellow while keeping the first two layers intact in two steps: edges first, then corners.',
-    ollIntroNote: 'Interactive 2-look OLL coaching and solver (LL-01) unlock in the next milestone.',
+    continueToOllBtn: 'Continue to OLL · 2-Look',
+    ollMilestoneBadge: 'Milestone 3 · 2-Look OLL',
+    ollHeading: 'OLL · Two-Look',
+    ollPresetEdge: 'Random edge',
+    ollPresetCorner: 'Random corner',
+    ollNewScramble: 'New OLL case',
+    ollSectionLabel: 'Practice OLL cases (randomizes U angle on click)',
+    ollEdgesGroup: '3 Edge cases (Step 1)',
+    ollCornersGroup: '7 Corner cases (Step 2)',
+    ollPhaseEdges: (n: number) => `Step 1 · Edges (${n}/4)`,
+    ollPhaseCorners: (n: number) => `Step 2 · Corners (${n}/4)`,
+    ollPhaseDone: 'Top face oriented',
+    ollPhaseBlocked: 'F2L incomplete',
+    ollSelfPracticeBanner: 'OLL self-practice (answer hidden) — Read the top & side stickers to recognize the case; open help only if stuck.',
+    ollStatusReadyLevel0: (phase: 'edges' | 'corners') => phase === 'edges'
+      ? 'Step 1 (Edges): read the top face to recognize the edge pattern, turn solo or open Level 1.'
+      : 'Step 2 (Corners · 4 edges done): read top and side stickers to identify the corner case, turn solo or open Level 1.',
+    ollStatusReadyLevel1: (name: string, equiv: string) => equiv
+      ? `Recognized ${name} — highlighting side top-color stickers. Equivalent U angles: ${equiv}.`
+      : `Recognized ${name} — highlighting side top-color stickers and their top-face targets.`,
+    ollStatusReadyLevel2: (name: string, moves: string) => `${name}: apply ${moves}.`,
+    ollStatusMidCluster: (name: string, left: number) => `Continuing ${name} (${left} move(s) left) — F2L restores when the sequence finishes.`,
+    ollStatusMidClusterSolo: 'Mid-sequence (F2L is temporarily open). Continue turning on your own or open Level 1/2 if you need a hint.',
+    ollStatusF2LBroken: 'The first two layers (F2L) are currently open. Press Undo or restore F2L to continue OLL.',
+    ollStatusEdgesJustSolved: 'All 4 top edges are oriented! Continuing to Step 2 (OLL corners) — try solo or open Level 1.',
+    ollStatusGoalReached: 'Awesome! The top face is solid and the first two layers (Cross + 4 F2L pairs) are intact.',
+    ollStatusAssistedTag: 'Completed 2-Look OLL with assistance.',
+    ollStatusIndependentTag: 'Completed 2-Look OLL independently (no hints used)!',
+    ollStatusUnavailable: 'The local OLL solver is temporarily unavailable. Please press Retry.',
+    ollStepCluster: 'Algorithm for this OLL case',
+    ollWhyHeading: 'Recognition & OLL explanation',
+    ollTryNewBlindBtn: 'Try a new OLL case solo (answer hidden)',
+    ollPllNextNote: 'Up next: 2-Look PLL and AUF unlock in milestone LL-02.',
+    ollEquivHint: (equiv: string) => `Equivalent U turns: ${equiv}`,
+    legendOLLPiece: 'Top color on sides',
+    legendOLLSlot: 'Top-face target',
     f2lTryNewBlindBtn: 'Try a new F2L case solo (hints off)',
     f2lFourTryNewBlindBtn: 'Try a new 4-pair scramble solo (0/4, hints off)',
     backToCrossBtn: 'Back to Cross lesson',

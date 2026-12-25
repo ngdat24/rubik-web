@@ -428,6 +428,86 @@ html[data-theme="christmas"] .panel {
   color: var(--tier-gold);
 }
 
+.oll-section {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-btn);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.oll-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.oll-head .section-label { margin-bottom: 0 }
+.oll-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.oll-group-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.oll-case-grid {
+  display: grid;
+  gap: 5px;
+}
+.oll-edge-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.oll-corner-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.panel .oll-case-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 4px;
+  min-height: 50px;
+  font-size: 11.5px;
+  line-height: 1.2;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  text-align: center;
+}
+.panel .oll-case-btn[aria-pressed="true"] {
+  background: linear-gradient(var(--panel-hover), var(--panel-hover)) padding-box, var(--aurora-gradient) border-box;
+  border: 1px solid transparent;
+  box-shadow: var(--aurora-glow);
+}
+.oll-mini {
+  display: grid;
+  grid-template-columns: repeat(3, 5px);
+  grid-template-rows: repeat(3, 5px);
+  gap: 1.5px;
+  flex: none;
+}
+.oll-mini i {
+  display: block;
+  width: 5px;
+  height: 5px;
+  border-radius: 1px;
+  background: rgba(148, 163, 184, 0.28);
+}
+.oll-mini i[data-on="1"] {
+  background: #facc15;
+}
+@media (max-width: 440px) {
+  .oll-corner-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 .solo-banner {
   margin: 0;
   padding: 9px 12px;

@@ -76,6 +76,22 @@
         <div id="f2l-drill-list" class="f2l-drill-list"></div>
       </div>
 
+      <div id="oll-section" class="oll-section" hidden>
+        <div class="oll-head">
+          <span id="oll-section-label" class="section-label">Luyện mẫu OLL</span>
+          <span id="oll-phase-badge" class="badge">Bước 1 · Cạnh (0/4)</span>
+        </div>
+        <div class="oll-group">
+          <span id="oll-edges-label" class="oll-group-label">3 mẫu cạnh</span>
+          <div id="oll-edge-cases" class="oll-case-grid oll-edge-grid" role="group" aria-label="Mẫu OLL cạnh"></div>
+        </div>
+        <div class="oll-group">
+          <span id="oll-corners-label" class="oll-group-label">7 mẫu góc</span>
+          <div id="oll-corner-cases" class="oll-case-grid oll-corner-grid" role="group" aria-label="Mẫu OLL góc"></div>
+        </div>
+        <p id="oll-equiv-note" class="muted-note" hidden></p>
+      </div>
+
       <p id="self-practice-banner" class="solo-banner" hidden></p>
 
       <p id="coach-status" class="status-box" role="status" aria-live="polite"></p>
@@ -121,12 +137,8 @@
       <div id="completion-card" class="completion-card" hidden>
         <p id="completion-badge" class="completion-tag"></p>
         <button id="coach-next-f2l" type="button" class="btn-primary" hidden>Học tiếp F2L · Giải 4 cặp</button>
-        <button id="coach-next-oll" type="button" class="btn-primary" hidden>Chuyển sang OLL · Giới thiệu mục tiêu</button>
-        <div id="oll-intro-card" class="oll-intro-card" hidden>
-          <strong id="oll-intro-heading">Mục tiêu OLL · Tầng cuối</strong>
-          <p id="oll-intro-body"></p>
-          <p id="oll-intro-note" class="muted-note"></p>
-        </div>
+        <button id="coach-next-oll" type="button" class="btn-primary" hidden>Học tiếp OLL · Hai bước</button>
+        <p id="oll-pll-note" class="muted-note" hidden></p>
         <button id="coach-blind-next" type="button" class="btn-primary">Thử tự làm scramble mới (ẩn gợi ý)</button>
       </div>
 
