@@ -391,6 +391,43 @@ html[data-theme="christmas"] .panel {
   color: var(--aurora-teal);
 }
 
+.f2l-drill-section {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-btn);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.f2l-drill-section .section-label { margin-bottom: 0 }
+.f2l-drill-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.panel .f2l-drill-btn {
+  width: auto;
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  gap: 6px;
+}
+.panel .f2l-drill-btn[data-hard="true"] {
+  border-color: var(--aurora-amber);
+}
+.f2l-drill-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(245, 158, 11, 0.14);
+  color: var(--tier-gold);
+}
+
 .solo-banner {
   margin: 0;
   padding: 9px 12px;
@@ -510,6 +547,19 @@ kbd {
   gap: 8px;
 }
 .completion-tag { margin: 0; font-size: 13px; font-weight: 600; color: var(--aurora-teal) }
+.oll-intro-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-btn);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-soft);
+}
+.oll-intro-card strong { color: var(--aurora-teal); font-size: 13px }
+.oll-intro-card p { margin: 0 }
 
 .controls { display: flex; gap: 8px }
 #undo[hidden], [hidden] { display: none }

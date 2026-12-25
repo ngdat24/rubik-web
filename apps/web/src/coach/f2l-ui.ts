@@ -2,16 +2,25 @@ import { compileMove, Cube, parseMove } from '@rubik/engine';
 import { recognizeF2L } from './f2l-recognition.js';
 import type { F2LStep } from './protocol.js';
 
-export type CoachLessonKind = 'cross' | 'f2l';
+export type CoachLessonKind = 'cross' | 'f2l' | 'f2l-four';
 export type F2LPosition = ReturnType<typeof recognizeF2L>;
 export type F2LSlotView = F2LPosition['slots'][number];
 export type F2LCaseType = F2LSlotView['caseType'];
 export type F2LReason = F2LStep['evidence'][number]['reason'];
 
+export function isF2LLesson(kind: CoachLessonKind): boolean {
+  return kind === 'f2l' || kind === 'f2l-four';
+}
+
 export interface F2LPreset {
   id: 'top' | 'slot';
   moves: string[];
   goal?: string;
+}
+
+export interface F2LFourPreset {
+  id: 'balanced' | 'hard';
+  moves: string[];
 }
 
 const Z2_MAP: Record<string, string> = { U: 'D', D: 'U', F: 'F', B: 'B', L: 'R', R: 'L' };
@@ -70,6 +79,18 @@ export const F2L_PRESETS: Record<F2LPreset['id'], F2LPreset> = {
   slot: { id: 'slot', moves: f2lMovesToScramble(['R', 'U', "R'", "L'", "U'", 'L']), goal: '0:24' },
 };
 
+/** Valid CFOP (white-down) 4-pair F2L presets with Cross solved and 0/4 slots solved. */
+export const F2L_FOUR_PRESETS: Record<F2LFourPreset['id'], F2LFourPreset> = {
+  balanced: {
+    id: 'balanced',
+    moves: f2lMovesToScramble(['R', 'U', "R'", 'U', "L'", "U'", 'L', 'U2', "R'", "U'", 'R', "U'", 'L', 'U', "L'"]),
+  },
+  hard: {
+    id: 'hard',
+    moves: f2lMovesToScramble(['R', "U'", "R'", "L'", 'U', 'L', "R'", 'U2', 'R', 'L', "U'", "L'", 'U', 'R', 'U', "R'", "L'", "U'", 'L']),
+  },
+};
+
 const SAFE_F2L_TRIGGERS: readonly (readonly string[])[] = [
   ['U'], ["U'"], ['U2'],
   ['R', 'U', "R'"], ['R', "U'", "R'"], ['R', 'U2', "R'"],
@@ -77,6 +98,47 @@ const SAFE_F2L_TRIGGERS: readonly (readonly string[])[] = [
   ["F'", 'U', 'F'], ["F'", "U'", 'F'], ["F'", 'U2', 'F'],
   ['B', 'U', "B'"], ['B', "U'", "B'"], ['B', 'U2', "B'"],
 ];
+
+const FOUR_SLOT_TRIGGERS: readonly (readonly (readonly string[])[])[] = [
+  [['R', 'U', "R'"], ['R', "U'", "R'"], ['R', 'U2', "R'"]],
+  [["L'", 'U', 'L'], ["L'", "U'", 'L'], ["L'", 'U2', 'L']],
+  [["R'", 'U', 'R'], ["R'", "U'", 'R'], ["R'", 'U2', 'R']],
+  [['L', 'U', "L'"], ['L', "U'", "L'"], ['L', 'U2', "L'"]],
+];
+
+const U_TURNS: readonly string[] = ['U', "U'", 'U2'];
+
+/**
+ * Generate a legal 4-pair F2L practice scramble (pre-z2) where Cross is solved
+ * and all 4 F2L slots are unsolved (0/4).
+ */
+export function generateF2LFourPairsMoves(random: () => number = Math.random): string[] {
+  for (let attempt = 0; attempt < 32; attempt++) {
+    const whiteDown: string[] = [];
+    // Touch all 4 slots in a shuffled order, separated by U turns, then add 2-3 extra triggers.
+    const order = [0, 1, 2, 3];
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [order[i], order[j]] = [order[j]!, order[i]!];
+    }
+    for (const slotIdx of order) {
+      const choices = FOUR_SLOT_TRIGGERS[slotIdx]!;
+      whiteDown.push(...choices[Math.floor(random() * choices.length)]!);
+      whiteDown.push(U_TURNS[Math.floor(random() * U_TURNS.length)]!);
+    }
+    const extra = 2 + Math.floor(random() * 2);
+    for (let i = 0; i < extra; i++) {
+      const group = FOUR_SLOT_TRIGGERS[Math.floor(random() * FOUR_SLOT_TRIGGERS.length)]!;
+      whiteDown.push(...group[Math.floor(random() * group.length)]!);
+      whiteDown.push(U_TURNS[Math.floor(random() * U_TURNS.length)]!);
+    }
+    const scramble = f2lMovesToScramble(whiteDown);
+    const cube = new Cube(3).applyMoves([...scramble, 'z2']);
+    const rec = recognizeF2L(cube.state, 0);
+    if (rec.crossSolved && rec.solvedCount === 0) return scramble;
+  }
+  return F2L_FOUR_PRESETS.balanced.moves.slice();
+}
 
 /**
  * Generate a legal F2L practice sequence (always starting with z2 so white is on D)
@@ -224,4 +286,98 @@ export function pickF2LSlot(position: F2LPosition, preferredId?: string): F2LSlo
     if (exact && !exact.solved) return exact;
   }
   return position.slots.find(s => !s.solved) ?? position.slots[0];
+}
+
+/** OLL transition is unlocked only when Cross and all 4 F2L pairs are actually solved. */
+export function canProceedToOll(position: F2LPosition): boolean {
+  return position.crossSolved && position.f2lSolved;
+}
+
+const HARD_F2L_CASES: ReadonlySet<F2LCaseType> = new Set([
+  'corner_in_slot',
+  'edge_in_slot',
+  'corner_twisted',
+  'edge_flipped',
+  'both_misoriented',
+  'same_wrong_slot',
+  'split_slots',
+  'edge_in_cross',
+]);
+
+export function isHardF2LCase(caseType: F2LCaseType): boolean {
+  return HARD_F2L_CASES.has(caseType);
+}
+
+export interface F2LPairCheckpoint {
+  slotId: string;
+  caseType: F2LCaseType;
+  /** Number of entries from `userMoves` to replay to reach the state right before this pair. */
+  startMoveIndex: number;
+  /** Moves spent from the checkpoint to solving this pair. */
+  movesUsed: number;
+  /** True when the starting case was trapped/misoriented or took >= 10 moves. */
+  hard: boolean;
+}
+
+/**
+ * Derive per-pair retry checkpoints purely by replaying `scrambleMoves` + `userMoves`.
+ * Works identically before and after F5 without changing the v1 ProgressRecord schema.
+ */
+export function extractF2LPairCheckpoints(
+  scrambleMoves: readonly string[],
+  userMoves: readonly string[],
+  targetCenter = 0,
+): F2LPairCheckpoint[] {
+  if (!userMoves.length) return [];
+  try {
+    const startOffset = f2lNeedsInitialZ2(scrambleMoves, userMoves, targetCenter) ? 1 : 0;
+    const cube = new Cube(3).applyMoves(scrambleMoves);
+    if (startOffset === 1) cube.applyMove(userMoves[0]!);
+
+    const solvedKey = (rec: F2LPosition) => rec.slots.map(s => (s.solved ? '1' : '0')).join('');
+    let anchorRec: F2LPosition | undefined;
+    let anchorIndex = startOffset;
+    let anchorKey = '';
+
+    const initialRec = recognizeF2L(cube.state, targetCenter);
+    if (initialRec.crossSolved) {
+      anchorRec = initialRec;
+      anchorKey = solvedKey(initialRec);
+    }
+
+    const bySlot = new Map<string, F2LPairCheckpoint>();
+    for (let i = startOffset; i < userMoves.length; i++) {
+      cube.applyMove(userMoves[i]!);
+      const rec = recognizeF2L(cube.state, targetCenter);
+      if (!rec.crossSolved) continue;
+      const key = solvedKey(rec);
+      if (!anchorRec) {
+        anchorRec = rec;
+        anchorIndex = i + 1;
+        anchorKey = key;
+        continue;
+      }
+      if (key !== anchorKey) {
+        for (const slot of rec.slots) {
+          const prev = anchorRec.slots.find(s => s.id === slot.id);
+          if (prev && !prev.solved && slot.solved) {
+            const movesUsed = (i + 1) - anchorIndex;
+            bySlot.set(slot.id, {
+              slotId: slot.id,
+              caseType: prev.caseType,
+              startMoveIndex: anchorIndex,
+              movesUsed,
+              hard: isHardF2LCase(prev.caseType) || movesUsed >= 10,
+            });
+          }
+        }
+        anchorRec = rec;
+        anchorIndex = i + 1;
+        anchorKey = key;
+      }
+    }
+    return [...bySlot.values()];
+  } catch {
+    return [];
+  }
 }

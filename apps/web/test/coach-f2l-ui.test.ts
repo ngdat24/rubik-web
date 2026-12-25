@@ -1,21 +1,23 @@
 import { expect, it } from 'vitest';
-import { Cube } from '@rubik/engine';
+import { Cube, invert } from '@rubik/engine';
 import { explainF2LStep, f2lCaseLabel, LEARNING_TRACKS, slotIdToName } from '../src/coach/copy';
 import { recognizeF2L } from '../src/coach/f2l-recognition';
 import { solveF2L } from '../src/coach/f2l-solver';
 import {
-  activeEvidenceIndex, advanceF2LPlan, createF2LPlanState, F2L_PRESETS, f2lCarryOverHistory,
-  f2lMoveHighlights, f2lNeedsInitialZ2, f2lRestartMoves, generateF2LPracticeMoves, pickF2LSlot,
+  activeEvidenceIndex, advanceF2LPlan, canProceedToOll, createF2LPlanState, extractF2LPairCheckpoints,
+  F2L_FOUR_PRESETS, F2L_PRESETS, f2lCarryOverHistory, f2lMoveHighlights, f2lNeedsInitialZ2,
+  f2lRestartMoves, generateF2LFourPairsMoves, generateF2LPracticeMoves, isHardF2LCase, pickF2LSlot,
 } from '../src/coach/f2l-ui';
 import { cfopMoves } from '../src/coach/handoff';
 import { isProgressRecord } from '../src/coach/protocol';
 import type { F2LRequest, ProgressRecord } from '../src/coach/protocol';
 
-it('unlocks Cross and F2L in Learning Hub while keeping OLL and PLL locked', () => {
+it('unlocks Cross, F2L single pair, and F2L four pairs in Learning Hub while keeping OLL and PLL locked', () => {
   const byId = Object.fromEntries(LEARNING_TRACKS.map(t => [t.id, t.active]));
   expect(byId).toEqual({
     'cfop-cross': true,
     'cfop-f2l': true,
+    'cfop-f2l-four': true,
     'cfop-oll': false,
     'cfop-pll': false,
   });
@@ -223,4 +225,90 @@ it('preserves exact replay for direct F2L handoff with rotations and slice moves
     });
     expect(reply.status, c.name).toBe('ready');
   }
+});
+
+it('builds 4-pair presets and generated scrambles with Cross solved and 0/4 slots', () => {
+  for (const preset of Object.values(F2L_FOUR_PRESETS)) {
+    const rec = recognizeF2L(new Cube(3).applyMoves([...preset.moves, 'z2']).state, 0);
+    expect(rec.crossSolved, preset.id).toBe(true);
+    expect(rec.solvedCount, preset.id).toBe(0);
+    expect(canProceedToOll(rec), preset.id).toBe(false);
+  }
+  const hardRec = recognizeF2L(new Cube(3).applyMoves([...F2L_FOUR_PRESETS.hard.moves, 'z2']).state, 0);
+  expect(hardRec.slots.filter(s => isHardF2LCase(s.caseType)).length).toBeGreaterThanOrEqual(2);
+
+  let seed = 0.31;
+  const rng = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+  for (let i = 0; i < 12; i++) {
+    const moves = generateF2LFourPairsMoves(rng);
+    const rec = recognizeF2L(new Cube(3).applyMoves([...moves, 'z2']).state, 0);
+    expect(rec.crossSolved).toBe(true);
+    expect(rec.solvedCount).toBe(0);
+  }
+});
+
+it('solves all 4 pairs in arbitrary order with deviation recovery, tough-pair drill checkpoints, and OLL gate lock on undo', () => {
+  const scramble = F2L_FOUR_PRESETS.hard.moves;
+  const userMoves: string[] = ['z2'];
+  const cube = new Cube(3).applyMoves([...scramble, ...userMoves]);
+  const order = ['0:12', '0:45', '0:15', '0:24'];
+
+  for (const [idx, goal] of order.entries()) {
+    // Inject a deliberate deviation before the second pair and verify recovery from real state.
+    if (idx === 1) {
+      cube.applyMove('U');
+      userMoves.push('U');
+      const midRec = recognizeF2L(cube.state, 0);
+      expect(midRec.crossSolved).toBe(true);
+      expect(midRec.solvedCount).toBe(1);
+      expect(canProceedToOll(midRec)).toBe(false);
+    }
+
+    const reply = solveF2L({
+      sessionId: 'f2l-four-run', requestId: `q-${idx}`, revision: idx, method: 'cfop', stage: 'f2l',
+      targetCenter: 0, frontCenter: 2, intent: 'hint', preferredGoal: goal,
+      scrambleMoves: scramble, userMoves: userMoves.slice(),
+    });
+    expect(reply.status, goal).toBe('ready');
+    if (reply.status !== 'ready') return;
+    expect(reply.step.goal).toBe(goal);
+
+    for (const m of reply.step.moves) {
+      cube.applyMove(m);
+      userMoves.push(m);
+    }
+
+    const rec = recognizeF2L(cube.state, 0);
+    expect(rec.crossSolved, goal).toBe(true);
+    expect(rec.solvedCount, goal).toBe(idx + 1);
+    expect(canProceedToOll(rec), goal).toBe(idx === 3);
+  }
+
+  // F5 persistence record is valid v1 without schema changes
+  const record: ProgressRecord = {
+    version: 1, sessionId: 'f2l-four-run', revision: userMoves.length, profileId: 'local',
+    lessonId: 'f2l-four', method: 'cfop', targetCenter: 0, frontCenter: 2,
+    scrambleMoves: scramble, userMoves: userMoves.slice(), assistance: 2, completed: ['f2l-four:assisted:1'],
+  };
+  expect(isProgressRecord(record)).toBe(true);
+
+  // Extract tough-pair retry checkpoints purely from replay (works identically after F5)
+  const checkpoints = extractF2LPairCheckpoints(record.scrambleMoves, record.userMoves, 0);
+  expect(checkpoints.map(cp => cp.slotId)).toEqual(order);
+  const hardCp = checkpoints.find(cp => cp.slotId === '0:12')!;
+  expect(hardCp.hard).toBe(true);
+  const drillStart = f2lCarryOverHistory(record.scrambleMoves, record.userMoves.slice(0, hardCp.startMoveIndex));
+  expect(drillStart.moves).toEqual([]);
+  const drillRec = recognizeF2L(new Cube(3).applyMoves(drillStart.scramble).state, 0);
+  expect(drillRec.crossSolved).toBe(true);
+  expect(drillRec.slots.find(s => s.id === '0:12')?.solved).toBe(false);
+  expect(drillRec.slots.find(s => s.id === '0:12')?.caseType).toBe(hardCp.caseType);
+  expect(f2lRestartMoves(drillStart.scramble, ['U'], 0)).toEqual([]);
+
+  // Stepping back (Undo) from 4/4 immediately re-locks OLL and recounts accurately
+  const lastMove = userMoves.at(-1)!;
+  cube.applyMove(invert([lastMove])[0]!);
+  const afterUndo = recognizeF2L(cube.state, 0);
+  expect(canProceedToOll(afterUndo)).toBe(false);
+  expect(afterUndo.f2lSolved).toBe(false);
 });
