@@ -71,6 +71,11 @@
         <div id="f2l-slots" class="f2l-slot-grid" role="group" aria-label="Chọn khe F2L"></div>
       </div>
 
+      <div id="f2l-drill-section" class="f2l-drill-section" hidden>
+        <span id="f2l-drill-label" class="section-label">Luyện lại từ mốc trước cặp</span>
+        <div id="f2l-drill-list" class="f2l-drill-list"></div>
+      </div>
+
       <p id="self-practice-banner" class="solo-banner" hidden></p>
 
       <p id="coach-status" class="status-box" role="status" aria-live="polite"></p>
@@ -115,7 +120,13 @@
 
       <div id="completion-card" class="completion-card" hidden>
         <p id="completion-badge" class="completion-tag"></p>
-        <button id="coach-next-f2l" type="button" class="btn-primary" hidden>Học tiếp F2L · Ghép một cặp</button>
+        <button id="coach-next-f2l" type="button" class="btn-primary" hidden>Học tiếp F2L · Giải 4 cặp</button>
+        <button id="coach-next-oll" type="button" class="btn-primary" hidden>Chuyển sang OLL · Giới thiệu mục tiêu</button>
+        <div id="oll-intro-card" class="oll-intro-card" hidden>
+          <strong id="oll-intro-heading">Mục tiêu OLL · Tầng cuối</strong>
+          <p id="oll-intro-body"></p>
+          <p id="oll-intro-note" class="muted-note"></p>
+        </div>
         <button id="coach-blind-next" type="button" class="btn-primary">Thử tự làm scramble mới (ẩn gợi ý)</button>
       </div>
 
