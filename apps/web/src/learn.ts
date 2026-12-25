@@ -4,15 +4,21 @@ import { CubeRenderer, displayMove3x3, inverseViewMove, viewMove, viewRotation, 
 import type { CameraPose } from '@rubik/renderer';
 import { CoachClient } from './coach/client.js';
 import {
-  explainStep, formatKeyHint, LEARNING_TRACKS, pieceName, readCoachLang, saveCoachLang, UI_COPY,
+  explainF2LStep, explainStep, f2lCaseLabel, formatKeyHint, LEARNING_TRACKS, pieceName, readCoachLang, saveCoachLang, slotIdToName, UI_COPY,
 } from './coach/copy.js';
 import type { CoachLang } from './coach/copy.js';
+import { recognizeF2L } from './coach/f2l-recognition.js';
+import {
+  activeEvidenceIndex, advanceF2LPlan, createF2LPlanState, F2L_PRESETS, f2lCarryOverHistory,
+  f2lMoveHighlights, f2lNeedsInitialZ2, f2lRestartMoves, generateF2LPracticeMoves, pickF2LSlot,
+} from './coach/f2l-ui.js';
+import type { CoachLessonKind, F2LPlanState } from './coach/f2l-ui.js';
 import {
   cfopMoves, clearHandoffIfCommitted, clearTabProgress, readActiveSessionId, readHandoff, readTabBackup, saveActiveSessionId, saveTabBackup,
 } from './coach/handoff.js';
 import type { CoachHandoff } from './coach/handoff.js';
 import { landingStickers, mountPieceArrow } from './coach/piece-arrow.js';
-import type { CoachReply, ProgressRecord, VerifiedStep } from './coach/protocol.js';
+import type { CoachReply, F2LReply, F2LStep, ProgressRecord, VerifiedStep } from './coach/protocol.js';
 import './theme-tokens.css';
 import { mountNavigation } from './navigation.js';
 import { attachDrag } from './drag.js';
@@ -22,7 +28,9 @@ import './learn.css';
 
 const DEMO_LOCK = 'COACH_DEMO_PLAYING';
 const PROFILE_ID = 'local';
-const LESSON_ID = 'cross-white';
+const CROSS_LESSON_ID = 'cross-white';
+const F2L_LESSON_ID = 'f2l-pair';
+const SWATCH_HEX = ['#f8fafc', '#dc2626', '#16a34a', '#facc15', '#f97316', '#2563eb'] as const;
 
 const el = (id: string) => document.getElementById(id)!;
 const button = (id: string) => el(id) as HTMLButtonElement;
@@ -35,6 +43,7 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const initialPose = renderer.getCameraPose();
 
 let lang: CoachLang = readCoachLang();
+let lessonKind: CoachLessonKind = 'cross';
 let sessionId = newId();
 let revision = 0;
 let requestSeq = 0;
@@ -56,9 +65,16 @@ let pickedGoal: string | undefined;
 let stepRing: VerifiedStep[] = [];
 let ringIndex = 0;
 let altLoadedForRev = -1;
+let f2lPlan: F2LPlanState | undefined;
+let f2lAltRing: F2LStep[] = [];
+let f2lAltIndex = 0;
+let f2lAltBaseCube: Cube | undefined;
+let f2lAltLoadedForRev = -1;
+let selectedF2LSlotId: string | undefined;
 let noAltNotice = false;
-let lastStatus: CoachReply['status'] | 'idle' | 'loading' | 'offline' = 'idle';
+let lastStatus: CoachReply['status'] | F2LReply['status'] | 'idle' | 'loading' | 'offline' = 'idle';
 let whyOpen = false;
+let isUndoing = false;
 let storageMode: 'indexeddb' | 'tab' | 'memory' = 'indexeddb';
 let customFooterNote = '';
 
@@ -90,13 +106,31 @@ function resetViewHint(): void {
   el('view-turn').textContent = '';
 }
 
+function currentLessonId(): string {
+  return lessonKind === 'f2l' ? F2L_LESSON_ID : CROSS_LESSON_ID;
+}
+
+function syncLessonUrl(): void {
+  try {
+    const url = new URL(location.href);
+    url.searchParams.set('lesson', lessonKind);
+    history.replaceState(history.state, '', url);
+  } catch { /* Non-browser environments. */ }
+}
+
+function isLessonFinished(cube: Cube): boolean {
+  if (cube.isSolved()) return true;
+  if (lessonKind === 'f2l') return recognizeF2L(cube.state, targetCenter).f2lSolved;
+  return crossSolved(cube.state, whiteFaceIndex(cube));
+}
+
 function buildRecord(): ProgressRecord {
   return {
     version: 1,
     sessionId,
     revision,
     profileId: PROFILE_ID,
-    lessonId: LESSON_ID,
+    lessonId: currentLessonId(),
     method,
     targetCenter,
     frontCenter,
@@ -167,10 +201,18 @@ function renderHubTracks(): void {
     item.className = 'hub-item';
     item.disabled = !track.active;
     item.dataset.active = String(track.active);
+    const isCurrent = (track.id === 'cfop-cross' && lessonKind === 'cross')
+      || (track.id === 'cfop-f2l' && lessonKind === 'f2l');
+    item.dataset.current = String(isCurrent);
     item.innerHTML = `<span><span class="hub-item-title">${track.title[lang]}</span><span class="hub-item-sub">${track.subtitle[lang]}</span></span><span class="hub-tag ${track.active ? 'hub-tag-open' : ''}">${track.active ? c.activeTag : c.soonTag}</span>`;
     if (track.active) {
       item.onclick = () => {
         (el('learning-hub') as HTMLDetailsElement).open = false;
+        if (track.id === 'cfop-f2l' && lessonKind !== 'f2l') {
+          enterF2LLesson(true);
+        } else if (track.id === 'cfop-cross' && lessonKind !== 'cross') {
+          enterCrossLesson();
+        }
       };
     }
     host.append(item);
@@ -215,9 +257,10 @@ function mountSharedHeader(): void {
 
 function renderStaticText(): void {
   const c = copy();
+  const isF2L = lessonKind === 'f2l';
   document.documentElement.lang = lang;
   document.title = c.pageTitle;
-  el('milestone-badge').textContent = c.milestoneBadge;
+  el('milestone-badge').textContent = isF2L ? c.f2lMilestoneBadge : c.milestoneBadge;
   el('local-badge').textContent = c.localBadge;
   const langBtn = document.getElementById('coach-lang');
   if (langBtn) {
@@ -225,22 +268,23 @@ function renderStaticText(): void {
     langBtn.setAttribute('aria-label', c.langSwitchAria);
     langBtn.title = c.langSwitchAria;
   }
-  el('legend-piece').textContent = c.legendTargetPiece;
-  el('legend-slot').textContent = c.legendTargetSlot;
+  el('legend-piece').textContent = isF2L ? c.legendF2LPiece : c.legendTargetPiece;
+  el('legend-slot').textContent = isF2L ? c.legendF2LSlot : c.legendTargetSlot;
   el('orbit-desktop').textContent = c.orbitDesktop;
   el('orbit-mobile').textContent = c.orbitMobile;
   el('hub-summary').textContent = c.hubSummary;
   el('scope-notice').textContent = c.scopeNotice;
   el('lesson-eyebrow').textContent = `${method.toUpperCase()}  /  3 × 3`;
-  el('lesson-heading').textContent = lang === 'vi' ? 'Cross trắng' : 'White Cross';
+  el('lesson-heading').textContent = isF2L ? c.f2lHeading : (lang === 'vi' ? 'Cross trắng' : 'White Cross');
   el('handoff-text').textContent = c.startSourcePrompt;
   button('start-from-scramble').textContent = c.startFromScramble;
   button('start-from-current').textContent = c.startFromCurrent;
   el('scramble-label').textContent = c.scrambleLabel;
-  button('preset-rd').textContent = c.presetRd;
-  button('preset-fd').textContent = c.presetFd;
-  button('new-scramble').textContent = c.newScramble;
-  el('self-practice-banner').textContent = c.selfPracticeBanner;
+  button('preset-rd').textContent = isF2L ? c.f2lPresetTop : c.presetRd;
+  button('preset-fd').textContent = isF2L ? c.f2lPresetSlot : c.presetFd;
+  button('new-scramble').textContent = isF2L ? c.f2lNewScramble : c.newScramble;
+  el('f2l-slots-label').textContent = c.f2lSlotsLabel;
+  el('self-practice-banner').textContent = isF2L ? c.f2lSelfPracticeBanner : c.selfPracticeBanner;
   el('assist-label').textContent = c.assistTitle;
   button('level-0').textContent = c.level0;
   button('level-1').textContent = c.level1;
@@ -250,9 +294,10 @@ function renderStaticText(): void {
   button('undo').textContent = c.undoBtn;
   button('restart').textContent = c.restartBtn;
   button('coach-retry').textContent = c.retryBtn;
-  button('coach-blind-next').textContent = c.tryNewBlindBtn;
+  button('coach-next-f2l').textContent = c.continueToF2LBtn;
+  button('coach-blind-next').textContent = isF2L ? c.f2lTryNewBlindBtn : c.tryNewBlindBtn;
   button('coach-clear-progress').textContent = c.clearProgressBtn;
-  el('why-heading').textContent = c.whyHeading;
+  el('why-heading').textContent = isF2L ? c.f2lWhyHeading : c.whyHeading;
   renderHubTracks();
   renderStorageNotice();
 }
@@ -271,13 +316,14 @@ function updateKeyHint(): void {
   }
   pendingView = faces;
   const cube = controller.cube;
-  const finished = cube.isSolved() || crossSolved(cube.state, whiteFaceIndex(cube));
+  const finished = isLessonFinished(cube);
   if (finished) {
     el('key-hint').textContent = copy().keyHintDone;
     return;
   }
-  if (assistance >= 2 && currentStep?.moves[0]) {
-    const viewKey = inverseViewMove(currentStep.moves[0], faces);
+  const nextMove = lessonKind === 'f2l' ? f2lPlan?.remaining[0] : currentStep?.moves[0];
+  if (assistance >= 2 && nextMove) {
+    const viewKey = inverseViewMove(nextMove, faces);
     const label = formatKeyHint(viewKey, lang);
     if (el('key-hint').textContent !== label) el('key-hint').textContent = label;
   } else {
@@ -285,15 +331,96 @@ function updateKeyHint(): void {
   }
 }
 
+function renderF2LSlots(busy: boolean): void {
+  const section = el('f2l-slot-section');
+  if (lessonKind !== 'f2l') {
+    section.hidden = true;
+    return;
+  }
+  section.hidden = false;
+  const c = copy();
+  const rec = recognizeF2L(controller.cube.state, targetCenter);
+  el('f2l-progress').textContent = c.f2lProgressCount(rec.solvedCount);
+  const picked = pickF2LSlot(rec, selectedF2LSlotId);
+  if (picked && !selectedF2LSlotId) selectedF2LSlotId = picked.id;
+  const activeId = f2lPlan?.step.goal ?? picked?.id;
+
+  const grid = el('f2l-slots');
+  grid.innerHTML = '';
+  for (const slot of rec.slots) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'f2l-slot-btn';
+    btn.dataset.slotId = slot.id;
+    btn.dataset.solved = String(slot.solved);
+    btn.setAttribute('aria-pressed', String(!slot.solved && slot.id === activeId));
+    btn.disabled = busy || Boolean(demo) || slot.solved;
+
+    const top = document.createElement('span');
+    top.className = 'f2l-slot-top';
+    const swatches = document.createElement('span');
+    swatches.className = 'f2l-swatches';
+    swatches.setAttribute('aria-hidden', 'true');
+    for (const color of slot.colors) {
+      const dot = document.createElement('span');
+      dot.className = 'f2l-swatch';
+      dot.style.background = SWATCH_HEX[color] ?? '#94a3b8';
+      swatches.append(dot);
+    }
+    const name = document.createElement('span');
+    name.textContent = slotIdToName(slot.id, lang);
+    top.append(swatches, name);
+
+    const state = document.createElement('span');
+    state.className = 'f2l-slot-state';
+    state.textContent = f2lCaseLabel(slot.caseType, lang);
+
+    btn.append(top, state);
+    if (!slot.solved) {
+      btn.onclick = () => {
+        if (demo || renderer.isAnimating || !controller.inputEnabled) return;
+        selectedF2LSlotId = slot.id;
+        f2lPlan = undefined;
+        f2lAltRing = [];
+        f2lAltIndex = 0;
+        f2lAltBaseCube = undefined;
+        f2lAltLoadedForRev = -1;
+        noAltNotice = false;
+        peekReturnPose = undefined;
+        if (assistance >= 1 && rec.crossSolved) {
+          void requestAnalysis(whyOpen ? 'why' : 'hint', slot.id);
+        } else {
+          renderState();
+        }
+      };
+    }
+    grid.append(btn);
+  }
+}
+
 function renderExplanation(): void {
   const c = copy();
   const whyBox = el('why-box');
   button('coach-why').setAttribute('aria-expanded', String(whyOpen));
-  button('coach-alt').textContent = stepRing.length > 1
-    ? c.altBtnCount(ringIndex + 1, stepRing.length)
+  const ringLen = lessonKind === 'f2l' ? f2lAltRing.length : stepRing.length;
+  const ringPos = lessonKind === 'f2l' ? f2lAltIndex : ringIndex;
+  button('coach-alt').textContent = ringLen > 1
+    ? c.altBtnCount(ringPos + 1, ringLen)
     : c.altBtn;
 
-  if (whyOpen && currentStep) {
+  if (whyOpen && lessonKind === 'f2l' && f2lPlan) {
+    whyBox.hidden = false;
+    const list = el('why-list');
+    list.innerHTML = '';
+    const activeIdx = activeEvidenceIndex(f2lPlan);
+    const lines = explainF2LStep(f2lPlan.step, lang);
+    lines.forEach((line, idx) => {
+      const li = document.createElement('li');
+      li.textContent = line;
+      if (idx === activeIdx && idx < f2lPlan!.step.evidence.length) li.dataset.active = 'true';
+      list.append(li);
+    });
+  } else if (whyOpen && lessonKind === 'cross' && currentStep) {
     whyBox.hidden = false;
     const list = el('why-list');
     list.innerHTML = '';
@@ -310,8 +437,56 @@ function renderExplanation(): void {
 function applyVisualOverlays(): void {
   if (demo || renderer.isAnimating || !controller.inputEnabled) return;
   const cube = controller.cube;
-  const finished = cube.isSolved() || crossSolved(cube.state, whiteFaceIndex(cube));
-  if (finished || assistance === 0 || !currentStep) {
+  const finished = isLessonFinished(cube);
+  if (finished || assistance === 0) {
+    pieceArrow.clear();
+    renderer.clearCoachOverlays();
+    return;
+  }
+  if (lessonKind === 'f2l') {
+    let corner: number[] = [];
+    let edge: number[] = [];
+    let targetCorner: number[] = [];
+    let targetEdge: number[] = [];
+    let m0: string | undefined;
+    if (f2lPlan) {
+      corner = f2lPlan.corner;
+      edge = f2lPlan.edge;
+      targetCorner = f2lPlan.targetCorner;
+      targetEdge = f2lPlan.targetEdge;
+      m0 = f2lPlan.remaining[0];
+    } else {
+      const rec = recognizeF2L(cube.state, targetCenter);
+      const slot = pickF2LSlot(rec, selectedF2LSlotId);
+      if (slot && !slot.solved) {
+        corner = slot.corner.stickers;
+        edge = slot.edge.stickers;
+        targetCorner = slot.corner.targetStickers;
+        targetEdge = slot.edge.targetStickers;
+      }
+    }
+    if (!corner.length && !edge.length) {
+      pieceArrow.clear();
+      renderer.clearCoachOverlays();
+      return;
+    }
+    if (assistance >= 2 && m0) {
+      const h = f2lMoveHighlights(m0, corner, edge, targetCorner, targetEdge);
+      pieceArrow.show(m0, h.arrowFrom, h.arrowTo);
+      renderer.setCoachHighlight({ highlight: h.highlight, target: h.target, dim: true, outline: true });
+    } else {
+      pieceArrow.clear();
+      renderer.setCoachHighlight({
+        highlight: [...corner, ...edge],
+        target: [...targetCorner, ...targetEdge],
+        dim: true,
+        outline: true,
+      });
+    }
+    return;
+  }
+
+  if (!currentStep) {
     pieceArrow.clear();
     renderer.clearCoachOverlays();
     return;
@@ -339,8 +514,13 @@ function renderState(): void {
   const busy = !controller.inputEnabled || renderer.isAnimating;
   const cube = controller.cube;
   const solved = cube.isSolved();
-  const crossDone = crossSolved(cube.state, whiteFaceIndex(cube));
-  const finished = solved || crossDone;
+  const isF2L = lessonKind === 'f2l';
+  const f2lRec = isF2L ? recognizeF2L(cube.state, targetCenter) : undefined;
+  const crossDone = isF2L ? Boolean(f2lRec?.crossSolved) : crossSolved(cube.state, whiteFaceIndex(cube));
+  const f2lDone = Boolean(f2lRec?.f2lSolved);
+  const finished = isF2L ? (solved || f2lDone) : (solved || crossDone);
+
+  renderF2LSlots(busy);
 
   el('scramble-display').textContent = scrambleMoves.join(' ') || '—';
   el('self-practice-banner').hidden = !selfPractice || finished;
@@ -354,32 +534,40 @@ function renderState(): void {
   demoBtn.textContent = demo ? c.stopDemo : c.level3;
 
   for (const id of ['preset-rd', 'preset-fd', 'new-scramble',
-    'level-0', 'level-1', 'level-2', 'coach-why', 'coach-alt', 'undo', 'restart', 'peek', 'coach-blind-next']) {
+    'level-0', 'level-1', 'level-2', 'coach-why', 'coach-alt', 'undo', 'restart', 'peek', 'coach-next-f2l', 'coach-blind-next']) {
     button(id).disabled = busy || Boolean(demo);
   }
-  demoBtn.disabled = !demo && (busy || finished);
+  const f2lBlockedByCross = isF2L && !crossDone && !f2lPlan;
+  demoBtn.disabled = !demo && (busy || finished || f2lBlockedByCross);
 
   if (finished) {
     button('level-1').disabled = true;
     button('level-2').disabled = true;
     button('coach-why').disabled = true;
     button('coach-alt').disabled = true;
+  } else if (isF2L && !crossDone) {
+    button('coach-alt').disabled = true;
   }
 
   const lastMove = lastPlayerMove();
   button('undo').hidden = !lastMove || Boolean(demo);
-  const canPeek = !finished && assistance >= 1 && Boolean(currentStep?.focus[0]?.from[0] !== undefined);
+  const peekStickerId = isF2L
+    ? (f2lPlan?.corner[0] ?? pickF2LSlot(f2lRec!, selectedF2LSlotId)?.corner.stickers[0])
+    : currentStep?.focus[0]?.from[0];
+  const canPeek = !finished && assistance >= 1 && peekStickerId !== undefined;
   button('peek').hidden = !canPeek && !peekReturnPose;
   el('peek-label').textContent = peekReturnPose ? c.peekBack : c.peekOpen;
 
   // Step readout
-  if (!finished && assistance >= 2 && currentStep?.moves[0]) {
+  const activeMoves = isF2L ? f2lPlan?.remaining : currentStep?.moves;
+  if (!finished && assistance >= 2 && activeMoves?.[0]) {
     el('step-label').textContent = c.stepSuggested;
-    el('move').textContent = displayMove3x3(currentStep.moves[0]);
+    el('move').textContent = displayMove3x3(activeMoves[0]);
     const cluster = el('step-cluster');
-    if (currentStep.moves.length > 1) {
+    if (activeMoves.length > 1) {
       cluster.hidden = false;
-      cluster.textContent = `${c.stepCluster}: ${currentStep.moves.map(displayMove3x3).join(' ')}`;
+      const clusterLabel = isF2L ? c.f2lStepCluster : c.stepCluster;
+      cluster.textContent = `${clusterLabel}: ${activeMoves.map(displayMove3x3).join(' ')}`;
     } else {
       cluster.hidden = true;
     }
@@ -398,13 +586,20 @@ function renderState(): void {
   if (solved) {
     statusBox.textContent = c.statusSolved;
     statusBox.dataset.tone = 'success';
-  } else if (crossDone) {
+  } else if (isF2L && f2lDone) {
+    statusBox.textContent = c.f2lStatusAllSolved;
+    statusBox.dataset.tone = 'success';
+  } else if (!isF2L && crossDone) {
     statusBox.textContent = c.statusGoalReached;
     statusBox.dataset.tone = 'success';
   } else if (lastStatus === 'loading') {
     statusBox.textContent = c.statusAnalyzing;
   } else if (lastStatus === 'timeout') {
     statusBox.textContent = c.statusTimeout;
+    statusBox.dataset.tone = 'warn';
+    retryWrap.hidden = false;
+  } else if (lastStatus === 'unavailable') {
+    statusBox.textContent = c.f2lStatusUnavailable;
     statusBox.dataset.tone = 'warn';
     retryWrap.hidden = false;
   } else if (lastStatus === 'offline') {
@@ -414,6 +609,26 @@ function renderState(): void {
   } else if (lastStatus === 'invalid') {
     statusBox.textContent = c.statusInvalid;
     statusBox.dataset.tone = 'warn';
+  } else if (isF2L) {
+    const slot = pickF2LSlot(f2lRec!, selectedF2LSlotId);
+    const pairLabel = slotIdToName(f2lPlan?.step.goal ?? slot?.id ?? '', lang);
+    if (f2lPlan && f2lPlan.completedCount > 0 && !crossDone) {
+      statusBox.textContent = c.f2lStatusMidCluster(pairLabel, f2lPlan.remaining.length);
+    } else if (!crossDone) {
+      statusBox.textContent = c.f2lStatusCrossBroken;
+      statusBox.dataset.tone = 'warn';
+    } else if (noAltNotice) {
+      statusBox.textContent = c.altNone;
+    } else if (lastStatus === 'unsupported') {
+      statusBox.textContent = c.statusUnsupported;
+      statusBox.dataset.tone = 'warn';
+    } else if (assistance === 0) {
+      statusBox.textContent = c.f2lStatusReadyLevel0(pairLabel, slot ? f2lCaseLabel(slot.caseType, lang) : '');
+    } else if (assistance === 1 || !f2lPlan) {
+      statusBox.textContent = c.f2lStatusReadyLevel1(pairLabel, slot ? f2lCaseLabel(slot.caseType, lang) : '');
+    } else {
+      statusBox.textContent = c.f2lStatusReadyLevel2(pairLabel, f2lPlan.remaining.map(displayMove3x3).join(' '));
+    }
   } else if (lastStatus === 'unsupported') {
     statusBox.textContent = c.statusUnsupported;
     statusBox.dataset.tone = 'warn';
@@ -431,14 +646,20 @@ function renderState(): void {
     statusBox.textContent = c.statusReadyLevel2(edge, currentStep.moves.map(displayMove3x3).join(' '));
   }
 
-  // Completion card with "Thử tự làm scramble mới (ẩn gợi ý)"
+  // Completion card
   const compCard = el('completion-card');
+  const nextF2LBtn = button('coach-next-f2l');
   if (finished) {
     compCard.hidden = false;
-    el('completion-badge').textContent = maxAssistanceUsed === 0 ? c.statusIndependentTag : c.statusAssistedTag;
+    nextF2LBtn.hidden = isF2L;
+    button('coach-blind-next').className = isF2L ? 'btn-primary' : 'btn-secondary';
+    el('completion-badge').textContent = isF2L
+      ? (maxAssistanceUsed === 0 ? c.f2lStatusIndependentTag : c.f2lStatusAssistedTag)
+      : (maxAssistanceUsed === 0 ? c.statusIndependentTag : c.statusAssistedTag);
     whyOpen = false;
   } else {
     compCard.hidden = true;
+    nextF2LBtn.hidden = true;
   }
 
   renderExplanation();
@@ -446,7 +667,106 @@ function renderState(): void {
   updateKeyHint();
 }
 
-async function requestAnalysis(intent: 'hint' | 'why' | 'alternative', preferredGoal?: string): Promise<VerifiedStep | undefined> {
+async function requestF2LAnalysis(intent: 'hint' | 'why' | 'alternative', preferredGoal?: string): Promise<F2LStep | undefined> {
+  if (disposed || demo) return undefined;
+  const cube = controller.cube;
+  if (cube.isSolved()) {
+    lastStatus = 'solved';
+    f2lPlan = undefined;
+    f2lAltRing = [];
+    renderState();
+    return undefined;
+  }
+  const rec = recognizeF2L(cube.state, targetCenter);
+  if (rec.f2lSolved) {
+    lastStatus = 'goalReached';
+    f2lPlan = undefined;
+    f2lAltRing = [];
+    renderState();
+    return undefined;
+  }
+  if (!rec.crossSolved) {
+    lastStatus = 'unsupported';
+    f2lPlan = undefined;
+    f2lAltRing = [];
+    renderState();
+    return undefined;
+  }
+
+  const slot = pickF2LSlot(rec, preferredGoal ?? selectedF2LSlotId);
+  if (!slot || slot.solved) {
+    lastStatus = 'goalReached';
+    f2lPlan = undefined;
+    renderState();
+    return undefined;
+  }
+  selectedF2LSlotId = slot.id;
+
+  const reqRev = revision;
+  const reqSession = sessionId;
+  const requestId = nextRequestId();
+  lastStatus = 'loading';
+  noAltNotice = false;
+  renderState();
+
+  try {
+    const reply = await client.solve({
+      stage: 'f2l',
+      sessionId: reqSession,
+      revision: reqRev,
+      requestId,
+      scrambleMoves: scrambleMoves.slice(),
+      userMoves: userMoves.slice(),
+      method,
+      targetCenter,
+      frontCenter,
+      intent,
+      preferredGoal: slot.id,
+    });
+    if (disposed || reqSession !== sessionId || reqRev !== revision) return undefined;
+    lastStatus = reply.status;
+    if (reply.status === 'ready') {
+      const base = controller.cube;
+      f2lAltBaseCube = base.clone();
+      if (intent === 'alternative') {
+        f2lAltRing = reply.alternative ? [reply.step, reply.alternative] : [reply.step];
+        f2lAltLoadedForRev = reqRev;
+        if (f2lAltRing.length > 1) {
+          f2lAltIndex = 1;
+          f2lPlan = createF2LPlanState(f2lAltRing[1]!, base);
+        } else {
+          f2lAltIndex = 0;
+          f2lPlan = createF2LPlanState(reply.step, base);
+          noAltNotice = true;
+        }
+      } else {
+        f2lAltRing = [reply.step];
+        f2lAltIndex = 0;
+        f2lPlan = createF2LPlanState(reply.step, base);
+      }
+      selectedF2LSlotId = f2lPlan.step.goal;
+      renderState();
+      return f2lPlan.step;
+    }
+    f2lPlan = undefined;
+    f2lAltRing = [];
+    f2lAltIndex = 0;
+    renderState();
+    return undefined;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') return undefined;
+    if (disposed || reqSession !== sessionId || reqRev !== revision) return undefined;
+    lastStatus = 'offline';
+    f2lPlan = undefined;
+    f2lAltRing = [];
+    f2lAltIndex = 0;
+    renderState();
+    return undefined;
+  }
+}
+
+async function requestAnalysis(intent: 'hint' | 'why' | 'alternative', preferredGoal?: string): Promise<VerifiedStep | F2LStep | undefined> {
+  if (lessonKind === 'f2l') return requestF2LAnalysis(intent, preferredGoal);
   if (disposed || demo) return undefined;
   const cube = controller.cube;
   if (cube.isSolved()) {
@@ -536,13 +856,15 @@ async function requestAnalysis(intent: 'hint' | 'why' | 'alternative', preferred
 
 function recordCompletionIfFinished(): void {
   const cube = controller.cube;
-  if (!cube.isSolved() && !crossSolved(cube.state, whiteFaceIndex(cube))) return;
-  const tag = maxAssistanceUsed === 0 ? `cross:independent:${revision}` : `cross:assisted:${revision}`;
+  if (!isLessonFinished(cube)) return;
+  const prefix = lessonKind === 'f2l' ? 'f2l' : 'cross';
+  const tag = maxAssistanceUsed === 0 ? `${prefix}:independent:${revision}` : `${prefix}:assisted:${revision}`;
   if (!completed.includes(tag)) completed.push(tag);
   persistProgress(true);
 }
 
 function applySessionState(next: {
+  lesson?: CoachLessonKind;
   sessionId?: string;
   scramble: string[];
   moves: string[];
@@ -551,6 +873,7 @@ function applySessionState(next: {
   keepRevision?: number;
   maxAssist?: 0 | 1 | 2 | 3;
   completed?: string[];
+  preferredSlotId?: string | undefined;
 }): boolean {
   stopDemo();
   client.cancel();
@@ -559,6 +882,7 @@ function applySessionState(next: {
     renderState();
     return false;
   }
+  if (next.lesson) lessonKind = next.lesson;
   if (next.sessionId) sessionId = next.sessionId;
   scrambleMoves = next.scramble.slice();
   userMoves = next.moves.slice();
@@ -574,6 +898,12 @@ function applySessionState(next: {
   stepRing = [];
   ringIndex = 0;
   altLoadedForRev = -1;
+  f2lPlan = undefined;
+  f2lAltRing = [];
+  f2lAltIndex = 0;
+  f2lAltBaseCube = undefined;
+  f2lAltLoadedForRev = -1;
+  selectedF2LSlotId = next.preferredSlotId;
   noAltNotice = false;
   lastStatus = 'idle';
   whyOpen = false;
@@ -581,6 +911,7 @@ function applySessionState(next: {
   customFooterNote = '';
   progressCleared = false;
 
+  syncLessonUrl();
   if (next.resetCamera !== false) {
     renderer.setCameraPose(initialPose);
     resetViewHint();
@@ -589,6 +920,50 @@ function applySessionState(next: {
   renderState();
   persistProgress(true);
   return true;
+}
+
+function startFreshF2LLesson(scramble: string[], solo = false, preferredSlotId?: string): void {
+  pendingHandoff = undefined;
+  applySessionState({
+    lesson: 'f2l',
+    sessionId: newId(),
+    scramble,
+    moves: ['z2'],
+    selfPractice: solo,
+    keepRevision: 0,
+    maxAssist: 0,
+    completed: [],
+    preferredSlotId,
+  });
+}
+
+function enterF2LLesson(keepSolvedCross = true): void {
+  pendingHandoff = undefined;
+  const cube = controller.cube;
+  if (keepSolvedCross && !cube.isSolved()) {
+    const rec = recognizeF2L(cube.state, targetCenter);
+    if (rec.crossSolved && !rec.f2lSolved) {
+      const start = f2lCarryOverHistory(scrambleMoves, userMoves);
+      applySessionState({
+        lesson: 'f2l',
+        sessionId: newId(),
+        scramble: start.scramble,
+        moves: start.moves,
+        resetCamera: false,
+        selfPractice: false,
+        keepRevision: 0,
+        maxAssist: 0,
+        completed: [],
+      });
+      return;
+    }
+  }
+  startFreshF2LLesson(F2L_PRESETS.top.moves, false, F2L_PRESETS.top.goal);
+}
+
+function enterCrossLesson(): void {
+  pendingHandoff = undefined;
+  startFreshLesson(['F', 'D'], false);
 }
 
 function generateUnsolvedCrossScramble(): string[] {
@@ -601,14 +976,20 @@ function generateUnsolvedCrossScramble(): string[] {
   return ['R', 'U', 'F', 'D', "L'"];
 }
 
-// The v1 CFOP record stores the initial z2 before any player moves.
+// The v1 CFOP record stores the initial z2 before any player moves for pre-z2 scrambles.
+// Carried-over F2L sessions bake the full history into scrambleMoves and start with userMoves = [].
 function lastPlayerMove(): string | undefined {
-  return userMoves.length === 1 && userMoves[0] === 'z2' ? undefined : userMoves.at(-1);
+  if (userMoves.length === 0) return undefined;
+  const hasInitialZ2 = lessonKind === 'f2l'
+    ? f2lNeedsInitialZ2(scrambleMoves, userMoves, targetCenter)
+    : userMoves[0] === 'z2';
+  return userMoves.length === 1 && hasInitialZ2 ? undefined : userMoves.at(-1);
 }
 
 function startFreshLesson(moves: string[], solo = false): void {
   pendingHandoff = undefined;
   applySessionState({
+    lesson: 'cross',
     sessionId: newId(),
     scramble: moves,
     moves: ['z2'],
@@ -639,8 +1020,19 @@ async function startDemo(): Promise<void> {
   if (demo) { stopDemo(); return; }
   if (renderer.isAnimating || !controller.inputEnabled) return;
   bumpAssistance(3);
-  const step = currentStep ?? await requestAnalysis('hint');
-  if (!step || disposed || renderer.isAnimating || !controller.inputEnabled) return;
+  let demoMoves: string[] | undefined;
+  if (lessonKind === 'f2l') {
+    if (f2lPlan?.remaining.length) {
+      demoMoves = f2lPlan.remaining.slice();
+    } else {
+      const step = await requestF2LAnalysis('hint');
+      demoMoves = step?.moves.slice();
+    }
+  } else {
+    const step = currentStep ?? await requestAnalysis('hint');
+    demoMoves = step?.moves.slice();
+  }
+  if (!demoMoves?.length || disposed || renderer.isAnimating || !controller.inputEnabled) return;
 
   const copyCube = controller.cube;
   demo = { camera: renderer.getCameraPose(), state: copyCube.state.slice() };
@@ -650,7 +1042,7 @@ async function startDemo(): Promise<void> {
     renderer.clearCoachOverlays();
     renderer.enableOrbit(false);
     renderer.setSpeed(550);
-    const snapshots = step.moves.map(move => {
+    const snapshots = demoMoves.map(move => {
       copyCube.applyMove(move);
       return { move, stateAfter: copyCube.state.slice() };
     });
@@ -673,6 +1065,19 @@ async function setAssistanceLevel(level: 0 | 1 | 2): Promise<void> {
   }
   bumpAssistance(level);
   noAltNotice = false;
+  if (lessonKind === 'f2l') {
+    if (f2lPlan?.remaining.length) {
+      renderState();
+      return;
+    }
+    const rec = recognizeF2L(controller.cube.state, targetCenter);
+    if (!rec.crossSolved) {
+      renderState();
+      return;
+    }
+    await requestF2LAnalysis('hint', selectedF2LSlotId);
+    return;
+  }
   if (!currentStep) await requestAnalysis('hint');
   else renderState();
 }
@@ -696,7 +1101,61 @@ renderer.onContextChange = available => {
 };
 
 controller.onMoveApplied(({ move }) => {
+  if (isUndoing) return;
   const nowCube = controller.cube;
+
+  if (lessonKind === 'f2l') {
+    userMoves.push(move);
+    revision += 1;
+    pendingHandoff = undefined;
+    customFooterNote = '';
+    progressCleared = false;
+    noAltNotice = false;
+
+    const advanced = f2lPlan ? advanceF2LPlan(f2lPlan, move, nowCube) : undefined;
+    if (advanced && advanced.remaining.length > 0) {
+      // Preserve guided cluster even while Cross is temporarily open mid-trigger.
+      f2lPlan = advanced;
+      f2lAltRing = [];
+      f2lAltIndex = 0;
+      f2lAltBaseCube = undefined;
+      f2lAltLoadedForRev = -1;
+      lastStatus = 'ready';
+      persistProgress();
+      renderState();
+      return;
+    }
+
+    f2lPlan = undefined;
+    f2lAltRing = [];
+    f2lAltIndex = 0;
+    f2lAltBaseCube = undefined;
+    f2lAltLoadedForRev = -1;
+
+    const rec = recognizeF2L(nowCube.state, targetCenter);
+    if (nowCube.isSolved() || rec.f2lSolved) {
+      selectedF2LSlotId = undefined;
+      recordCompletionIfFinished();
+      renderState();
+      return;
+    }
+    const nextSlot = pickF2LSlot(rec, selectedF2LSlotId);
+    selectedF2LSlotId = nextSlot?.id;
+    persistProgress();
+    if (!rec.crossSolved) {
+      lastStatus = 'unsupported';
+      renderState();
+      return;
+    }
+    if (assistance >= 1) {
+      void requestF2LAnalysis(whyOpen ? 'why' : 'hint', selectedF2LSlotId);
+    } else {
+      lastStatus = 'idle';
+      renderState();
+    }
+    return;
+  }
+
   let followedGoal: string | undefined;
   if (currentStep && stepBaseCube) {
     const m0 = currentStep.moves[0];
@@ -756,10 +1215,23 @@ button('start-from-current').onclick = () => {
   renderState();
 };
 
-button('preset-rd').onclick = () => startFreshLesson(['R', 'D'], false);
-button('preset-fd').onclick = () => startFreshLesson(['F', 'D'], false);
-button('new-scramble').onclick = () => startFreshLesson(generateUnsolvedCrossScramble(), false);
-button('coach-blind-next').onclick = () => startFreshLesson(generateUnsolvedCrossScramble(), true);
+button('preset-rd').onclick = () => {
+  if (lessonKind === 'f2l') startFreshF2LLesson(F2L_PRESETS.top.moves, false, F2L_PRESETS.top.goal);
+  else startFreshLesson(['R', 'D'], false);
+};
+button('preset-fd').onclick = () => {
+  if (lessonKind === 'f2l') startFreshF2LLesson(F2L_PRESETS.slot.moves, false, F2L_PRESETS.slot.goal);
+  else startFreshLesson(['F', 'D'], false);
+};
+button('new-scramble').onclick = () => {
+  if (lessonKind === 'f2l') startFreshF2LLesson(generateF2LPracticeMoves(), false);
+  else startFreshLesson(generateUnsolvedCrossScramble(), false);
+};
+button('coach-next-f2l').onclick = () => enterF2LLesson(true);
+button('coach-blind-next').onclick = () => {
+  if (lessonKind === 'f2l') startFreshF2LLesson(generateF2LPracticeMoves(), true);
+  else startFreshLesson(generateUnsolvedCrossScramble(), true);
+};
 
 button('level-0').onclick = () => { void setAssistanceLevel(0); };
 button('level-1').onclick = () => { void setAssistanceLevel(1); };
@@ -772,8 +1244,14 @@ button('coach-why').onclick = async () => {
   if (whyOpen) {
     if (assistance < 1) assistance = 1;
     bumpAssistance(1);
-    if (!currentStep) await requestAnalysis('why');
-    else renderState();
+    if (lessonKind === 'f2l') {
+      if (f2lPlan) renderState();
+      else await requestF2LAnalysis('why', selectedF2LSlotId);
+    } else if (!currentStep) {
+      await requestAnalysis('why');
+    } else {
+      renderState();
+    }
   } else {
     renderState();
   }
@@ -783,6 +1261,19 @@ button('coach-alt').onclick = async () => {
   if (demo || renderer.isAnimating || !controller.inputEnabled) return;
   if (assistance < 1) assistance = 1;
   bumpAssistance(1);
+  if (lessonKind === 'f2l') {
+    if (f2lAltLoadedForRev === revision && f2lAltRing.length > 1 && f2lAltBaseCube) {
+      f2lAltIndex = (f2lAltIndex + 1) % f2lAltRing.length;
+      f2lPlan = createF2LPlanState(f2lAltRing[f2lAltIndex]!, f2lAltBaseCube);
+      noAltNotice = false;
+      peekReturnPose = undefined;
+      renderState();
+      return;
+    }
+    peekReturnPose = undefined;
+    await requestF2LAnalysis('alternative', selectedF2LSlotId);
+    return;
+  }
   // If ring is already loaded for this revision, cycle immediately like a circular queue.
   if (altLoadedForRev === revision && stepRing.length > 1) {
     ringIndex = (ringIndex + 1) % stepRing.length;
@@ -798,13 +1289,16 @@ button('coach-alt').onclick = async () => {
 };
 
 button('coach-retry').onclick = () => {
-  void requestAnalysis(whyOpen ? 'why' : 'hint');
+  void requestAnalysis(whyOpen ? 'why' : 'hint', lessonKind === 'f2l' ? selectedF2LSlotId : undefined);
 };
 
 button('peek').onclick = () => {
   if (peekReturnPose) {
     renderer.setCameraPose(peekReturnPose);
     peekReturnPose = undefined;
+  } else if (lessonKind === 'f2l') {
+    const sticker = f2lPlan?.corner[0] ?? pickF2LSlot(recognizeF2L(controller.cube.state, targetCenter), selectedF2LSlotId)?.corner.stickers[0];
+    if (sticker !== undefined) peekReturnPose = renderer.peekSticker(sticker);
   } else if (currentStep?.focus[0]?.from[0] !== undefined) {
     peekReturnPose = renderer.peekSticker(currentStep.focus[0].from[0]);
   }
@@ -816,19 +1310,43 @@ button('undo').onclick = () => {
   const last = lastPlayerMove();
   if (!last || !controller.inputEnabled || renderer.isAnimating || demo) return;
   const inv = invert([last])[0]!;
-  // Pop last move before applying its inverse, then remove the inverse pushed by onMoveApplied.
-  if (controller.applyMove(inv, performance.now())) {
-    userMoves.splice(-2);
+  isUndoing = true;
+  let applied = false;
+  try {
+    applied = controller.applyMove(inv, performance.now());
+  } finally {
+    isUndoing = false;
+  }
+  if (!applied) return;
+  userMoves.pop();
+  revision += 1;
+  currentStep = undefined;
+  stepBaseCube = undefined;
+  stepRing = [];
+  ringIndex = 0;
+  altLoadedForRev = -1;
+  f2lPlan = undefined;
+  f2lAltRing = [];
+  f2lAltIndex = 0;
+  f2lAltBaseCube = undefined;
+  f2lAltLoadedForRev = -1;
+  noAltNotice = false;
+  persistProgress();
+  if (assistance >= 1 && !isLessonFinished(controller.cube)) {
+    void requestAnalysis(whyOpen ? 'why' : 'hint', lessonKind === 'f2l' ? selectedF2LSlotId : undefined);
+  } else {
+    lastStatus = 'idle';
     renderState();
-    persistProgress();
   }
 };
 
 button('restart').onclick = () => {
   applySessionState({
+    lesson: lessonKind,
     scramble: scrambleMoves,
-    moves: ['z2'],
+    moves: lessonKind === 'f2l' ? f2lRestartMoves(scrambleMoves, userMoves, targetCenter) : ['z2'],
     selfPractice,
+    preferredSlotId: lessonKind === 'f2l' ? selectedF2LSlotId : undefined,
   });
 };
 
@@ -886,8 +1404,16 @@ window.addEventListener('pagehide', event => {
   }
 });
 
-// Bootstrapping: Handoff from Home → IndexedDB / Tab Backup → Default starter
+// Bootstrapping: URL ?lesson=f2l → Handoff from Home → IndexedDB / Tab Backup → Default starter
 async function bootstrap(): Promise<void> {
+  const requestedLesson = (() => {
+    try {
+      const p = new URLSearchParams(location.search).get('lesson');
+      return p === 'f2l' || p === 'cross' ? p : undefined;
+    } catch { return undefined; }
+  })();
+  if (requestedLesson) lessonKind = requestedLesson;
+
   mountSharedHeader();
   renderStaticText();
   const handoff = readHandoff();
@@ -911,10 +1437,44 @@ async function bootstrap(): Promise<void> {
     best = tabBackup;
   }
 
+  if (requestedLesson === 'f2l') {
+    if (best && best.method === method && best.lessonId === F2L_LESSON_ID) {
+      applySessionState({
+        lesson: 'f2l',
+        sessionId: best.sessionId,
+        scramble: best.scrambleMoves,
+        moves: best.userMoves,
+        keepRevision: best.revision,
+        maxAssist: best.assistance,
+        completed: best.completed,
+      });
+      return;
+    }
+    if (handoff) {
+      const moves = cfopMoves(handoff.scrambleMoves, handoff.userMoves);
+      const probe = new Cube(3).applyMoves([...handoff.scrambleMoves, ...moves]);
+      const rec = recognizeF2L(probe.state, targetCenter);
+      if (rec.crossSolved && !rec.f2lSolved) {
+        const start = f2lCarryOverHistory(handoff.scrambleMoves, moves);
+        applySessionState({
+          lesson: 'f2l',
+          sessionId: handoff.sessionId,
+          scramble: start.scramble,
+          moves: start.moves,
+          keepRevision: 0,
+        });
+        return;
+      }
+    }
+    startFreshF2LLesson(F2L_PRESETS.top.moves, false, F2L_PRESETS.top.goal);
+    return;
+  }
+
   if (handoff && (!best || best.sessionId !== handoff.sessionId ||
     (best.method === method && best.revision === 0))) {
     if (handoff.userMoves.length > 0) pendingHandoff = handoff;
     applySessionState({
+      lesson: 'cross',
       sessionId: handoff.sessionId,
       scramble: handoff.scrambleMoves,
       moves: cfopMoves(handoff.scrambleMoves, handoff.userMoves),
@@ -923,10 +1483,12 @@ async function bootstrap(): Promise<void> {
     return;
   }
 
-  if (best) {
+  if (best && (!requestedLesson || (requestedLesson === 'cross' && best.lessonId !== F2L_LESSON_ID))) {
     // Fork the old lesson. Never relabel or overwrite its saved record.
     const legacy = best.method !== method;
+    const restoredLesson: CoachLessonKind = !legacy && best.lessonId === F2L_LESSON_ID ? 'f2l' : 'cross';
     applySessionState({
+      lesson: restoredLesson,
       sessionId: legacy ? newId() : best.sessionId,
       scramble: best.scrambleMoves,
       moves: legacy ? cfopMoves(best.scrambleMoves, best.userMoves) : best.userMoves,
