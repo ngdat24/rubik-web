@@ -12,8 +12,13 @@ interface Lesson {
   frontCenter: number;
 }
 export interface CoachRequest extends Ticket, Lesson {
+  stage?: never;
   intent: 'hint' | 'why' | 'alternative';
   preferredGoal?: string;
+}
+export interface F2LRequest extends Omit<CoachRequest, 'stage'> {
+  stage: 'f2l';
+  method: 'cfop';
 }
 export interface ProgressRecord extends Lesson {
   version: 1;
@@ -41,6 +46,27 @@ export interface VerifiedStep {
 export type CoachReply = Ticket & (
   | { status: 'ready'; step: VerifiedStep; alternative?: VerifiedStep; alternatives?: VerifiedStep[] }
   | { status: 'goalReached' | 'solved' | 'unsupported' | 'timeout' | 'invalid' }
+);
+// A pair needs two pieces and several verified triggers. Keep the Cross
+// contract (one edge, at most seven moves) independent of this lesson.
+export const F2L_MAX_MOVES = 18;
+const pairReasons = ['extract','setup','pair','align','insert'] as const;
+export interface F2LStep {
+  goal: string;
+  moves: string[];
+  focus: VerifiedStep['focus'];
+  preserved: string[];
+  after: string;
+  evidence: {
+    reason: typeof pairReasons[number];
+    steps: [number, number];
+    corner: number[];
+    edge: number[];
+  }[];
+}
+export type F2LReply = Ticket & {stage:'f2l'} & (
+  | {status:'ready'; step:F2LStep; alternative?:F2LStep}
+  | {status:'goalReached'|'solved'|'unsupported'|'timeout'|'invalid'|'unavailable'}
 );
 export type ProgressAction = { action: 'save'; record: ProgressRecord } |
   { action: 'read' | 'delete'; sessionId: string } |
@@ -91,6 +117,12 @@ export function isCoachRequest(value: unknown): value is CoachRequest {
   return ['hint','why','alternative'].includes(req.intent) &&
     (req.preferredGoal === undefined || validId(req.preferredGoal));
 }
+export function isF2LRequest(value: unknown): value is F2LRequest {
+  if (!isTicket(value) || !('stage' in value) || value.stage !== 'f2l') return false;
+  const {stage, ...lesson} = value;
+  return isCoachRequest(lesson) && lesson.method === 'cfop' &&
+    (lesson.preferredGoal === undefined || /^[0-5]:[0-5]{2}$/.test(lesson.preferredGoal));
+}
 export function isProgressRecord(value: unknown): value is ProgressRecord {
   if (!validLesson(value,['version','profileId','lessonId','assistance','completed'])) return false;
   const r = value as ProgressRecord;
@@ -123,11 +155,48 @@ function validStep(step:VerifiedStep):boolean {
 }
 
 export function isCoachReply(value:unknown):value is CoachReply {
-  if (!isTicket(value)) return false;
+  if (!isTicket(value) || 'stage' in value) return false;
   const reply=value as CoachReply;
   return reply.status==='ready'
     ? validStep(reply.step)
       && (reply.alternative===undefined || validStep(reply.alternative))
       && (reply.alternatives===undefined || (Array.isArray(reply.alternatives) && reply.alternatives.length<=6 && reply.alternatives.every(validStep)))
     : ['goalReached','solved','unsupported','timeout','invalid'].includes(reply.status);
+}
+
+function validPairStep(step:F2LStep):boolean {
+  if (!step || typeof step.goal !== 'string' || !/^[0-5]:[0-5]{2}$/.test(step.goal) ||
+      !Array.isArray(step.moves) || !step.moves.length || step.moves.length > F2L_MAX_MOVES ||
+      !Array.from(step.moves).every(m => typeof m === 'string' && /^[URFDLB]['2]?$/.test(m)) ||
+      typeof step.after !== 'string' || !/^[0-5]{54}$/.test(step.after) ||
+      !Array.isArray(step.preserved) || step.preserved[0] !== 'cross' || !step.preserved.every(validId) ||
+      !Array.isArray(step.focus) || step.focus.length !== 2 ||
+      !Array.isArray(step.evidence) || !step.evidence.length || step.evidence.length > step.moves.length) return false;
+  for (const [i, size] of [3, 2].entries()) {
+    const part = step.focus[i];
+    if (!part || !numbers(part.colors,size,6) || !numbers(part.from,size,54) || !numbers(part.to,size,54)) return false;
+  }
+  const [corner, edge] = step.focus;
+  if (corner!.colors.slice(1).join() !== edge!.colors.join() ||
+      step.goal !== corner!.colors[0] + ':' + edge!.colors.slice().sort().join('')) return false;
+  let cursor = 0;
+  for (const e of step.evidence) {
+    if (!e || !pairReasons.includes(e.reason) || !numbers(e.steps,2,step.moves.length+1) ||
+        e.steps[0] !== cursor || e.steps[1] <= cursor || !numbers(e.corner,3,54) || !numbers(e.edge,2,54)) return false;
+    cursor = e.steps[1];
+    if ((e.reason === 'insert') !== (cursor === step.moves.length)) return false;
+  }
+  const last = step.evidence.at(-1)!;
+  return cursor === step.moves.length && last.corner.join() === corner!.to.join() &&
+    last.edge.join() === edge!.to.join();
+}
+
+export function isF2LReply(value:unknown):value is F2LReply {
+  if (!isTicket(value)) return false;
+  const reply = value as F2LReply;
+  if (reply.stage !== 'f2l') return false;
+  return reply.status === 'ready'
+    ? validPairStep(reply.step) && (reply.alternative === undefined ||
+      (validPairStep(reply.alternative) && reply.alternative.goal === reply.step.goal))
+    : ['goalReached','solved','unsupported','timeout','invalid','unavailable'].includes(reply.status);
 }
