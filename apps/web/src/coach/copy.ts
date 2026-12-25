@@ -1,5 +1,5 @@
 import { moveHtmCost, parseMove } from '@rubik/engine';
-import type { Evidence, ReasonId, VerifiedStep } from './protocol';
+import type { Evidence, F2LStep, ReasonId, VerifiedStep } from './protocol';
 
 export type CoachLang = 'vi' | 'en';
 
@@ -119,6 +119,85 @@ export function explainStep(step: VerifiedStep, lang: CoachLang): string[] {
   return lines;
 }
 
+export function slotIdToName(id: string, lang: CoachLang): string {
+  const pairPart = id.split(':')[1] ?? '';
+  const colors = [...pairPart].map(ch => Number(ch)).filter(n => Number.isInteger(n) && n >= 0 && n < 6);
+  return colors.length ? pieceName(colors, lang) : id;
+}
+
+export function f2lCaseLabel(caseType: string, lang: CoachLang): string {
+  const map: Record<CoachLang, Record<string, string>> = {
+    vi: {
+      solved: 'Đã ghép',
+      top_paired: 'Cặp sẵn tầng trên',
+      top_separate: 'Tách rời tầng trên',
+      corner_in_slot: 'Góc kẹt khe',
+      edge_in_slot: 'Cạnh kẹt khe',
+      corner_twisted: 'Góc xoắn tại khe',
+      edge_flipped: 'Cạnh lật tại khe',
+      both_misoriented: 'Cả hai lệch chiều',
+      same_wrong_slot: 'Kẹt chung khe khác',
+      split_slots: 'Mắc hai khe khác nhau',
+      edge_in_cross: 'Cạnh rơi vào Cross',
+    },
+    en: {
+      solved: 'Solved',
+      top_paired: 'Paired on top',
+      top_separate: 'Split on top',
+      corner_in_slot: 'Corner in slot',
+      edge_in_slot: 'Edge in slot',
+      corner_twisted: 'Twisted corner',
+      edge_flipped: 'Flipped edge',
+      both_misoriented: 'Both misoriented',
+      same_wrong_slot: 'Trapped in wrong slot',
+      split_slots: 'Split across slots',
+      edge_in_cross: 'Edge in Cross',
+    },
+  };
+  return map[lang][caseType] ?? caseType;
+}
+
+export function explainF2LEvidence(
+  entry: F2LStep['evidence'][number],
+  moves: readonly string[],
+  pairLabel: string,
+  lang: CoachLang,
+): string {
+  const seq = moves.slice(entry.steps[0], entry.steps[1]).join(' ');
+  const templates: Record<F2LStep['evidence'][number]['reason'], () => string> = {
+    extract: () => lang === 'vi'
+      ? `${seq} — Rút viên của cặp ${pairLabel} đang kẹt trong khe lên tầng trên để dễ ghép.`
+      : `${seq} — Extract the trapped ${pairLabel} piece to the top layer so it can be paired.`,
+    setup: () => lang === 'vi'
+      ? `${seq} — Điều chỉnh vị trí góc và cạnh ${pairLabel} trên tầng trên để chuẩn bị ghép cặp.`
+      : `${seq} — Reposition the ${pairLabel} corner and edge on the top layer to set up pairing.`,
+    pair: () => lang === 'vi'
+      ? `${seq} — Ghép góc và cạnh ${pairLabel} thành cặp đồng màu trên tầng trên.`
+      : `${seq} — Pair the ${pairLabel} corner and edge cleanly on the top layer.`,
+    align: () => lang === 'vi'
+      ? `${seq} — Xoay tầng trên đưa cặp ${pairLabel} đã ghép vào đúng hướng chuẩn bị chèn.`
+      : `${seq} — Align the paired ${pairLabel} block on the top layer above its target slot.`,
+    insert: () => lang === 'vi'
+      ? `${seq} — Chèn cặp ${pairLabel} vào khe đích và đóng khe, giữ nguyên Cross.`
+      : `${seq} — Insert the ${pairLabel} pair into its target slot and close the slot, preserving the Cross.`,
+  };
+  return templates[entry.reason]();
+}
+
+export function explainF2LStep(step: F2LStep, lang: CoachLang): string[] {
+  const pairLabel = slotIdToName(step.goal, lang);
+  const lines = step.evidence.map(entry => explainF2LEvidence(entry, step.moves, pairLabel, lang));
+  const keptPairs = step.preserved.filter(id => id !== 'cross').map(id => slotIdToName(id, lang));
+  lines.push(lang === 'vi'
+    ? (keptPairs.length
+      ? `Bảo toàn Cross và ${keptPairs.length} khe đã giải: ${keptPairs.join(', ')}.`
+      : 'Bảo toàn toàn bộ 4 cạnh Cross sau khi đóng khe.')
+    : (keptPairs.length
+      ? `Preserves the Cross and ${keptPairs.length} solved slot(s): ${keptPairs.join(', ')}.`
+      : 'Preserves all 4 Cross edges after closing the slot.'));
+  return lines;
+}
+
 export interface ComparisonSummary {
   primaryMoves: string;
   primaryHtm: number;
@@ -161,9 +240,9 @@ export const LEARNING_TRACKS: readonly LessonTrack[] = [
   },
   {
     id: 'cfop-f2l',
-    active: false,
-    title: { vi: 'F2L · Ghép bốn cặp', en: 'F2L · Solve four pairs' },
-    subtitle: { vi: 'Ghép góc và cạnh rồi đưa vào đúng khe', en: 'Pair a corner and edge, then insert them into their slot' },
+    active: true,
+    title: { vi: 'F2L · Học một cặp', en: 'F2L · Solve a pair' },
+    subtitle: { vi: 'Chọn khe, ghép góc với cạnh ở tầng trên rồi chèn vào đúng khe', en: 'Pick a slot, pair corner and edge on top, then insert into the slot' },
   },
   {
     id: 'cfop-oll',
@@ -250,7 +329,32 @@ export const UI_COPY = {
     storageMemoryOnly: 'Không thể lưu vào IndexedDB hoặc bộ nhớ tab — bạn vẫn học bình thường nhưng F5 sẽ mất tiến độ.',
     storageSavedLocal: 'Tiến độ lưu cục bộ trên thiết bị (xóa dữ liệu trình duyệt hoặc đổi thiết bị có thể làm mất).',
     contextLost: 'Kết nối đồ họa 3D tạm mất. Đang chờ trình duyệt khôi phục…',
-    scopeNotice: 'Hiện có bài Cross trắng 3×3. Bài tiếp theo là F2L.',
+    scopeNotice: 'Hiện có bài Cross trắng và bài F2L một cặp 3×3. OLL và PLL sẽ mở tiếp theo.',
+    f2lMilestoneBadge: 'Mốc 2 · F2L một cặp',
+    f2lHeading: 'F2L · Một cặp',
+    f2lPresetTop: 'Cặp tầng trên',
+    f2lPresetSlot: 'Viên kẹt khe',
+    f2lNewScramble: 'Đề F2L mới',
+    f2lSlotsLabel: 'Chọn khe F2L',
+    f2lProgressCount: (done: number) => `${done}/4 khe`,
+    f2lSelfPracticeBanner: 'Chế độ tự luyện F2L (ẩn gợi ý) — Tự tìm góc, cạnh và ghép cặp, chỉ mở gợi ý khi cần.',
+    f2lStatusReadyLevel0: (pair: string, stateText: string) => `Khe ${pair} (${stateText}): hãy tự tìm góc và cạnh rồi ghép cặp, hoặc mở Mức 1.`,
+    f2lStatusReadyLevel1: (pair: string, stateText: string) => `Tìm góc và cạnh của cặp ${pair} (viền xanh ngọc) cùng khe đích (viền vàng) — ${stateText}.`,
+    f2lStatusReadyLevel2: (pair: string, moves: string) => `Cặp ${pair}: làm tiếp ${moves}.`,
+    f2lStatusMidCluster: (pair: string, left: number) => `Đang đi tiếp cụm cho cặp ${pair} (còn ${left} nước) — Cross sẽ tự khôi phục khi đóng khe.`,
+    f2lStatusCrossBroken: 'Cross đang tạm lệch (chưa đóng khe). Bấm Hoàn tác để quay lại hoặc chọn ví dụ F2L mới.',
+    f2lStatusSlotSolved: (pair: string) => `Khe ${pair} đã khớp! Chọn khe còn lại ở trên để luyện tiếp.`,
+    f2lStatusAllSolved: 'Tuyệt vời! Cả 4 cặp F2L và Cross đều đã hoàn thành.',
+    f2lStatusAssistedTag: 'Hoàn thành F2L với trợ giúp.',
+    f2lStatusIndependentTag: 'Hoàn thành F2L độc lập (không dùng gợi ý)!',
+    f2lStatusUnavailable: 'Bộ giải F2L trên thiết bị tạm không khả dụng. Hãy bấm Thử lại.',
+    f2lStepCluster: 'Cụm nước cho cặp này',
+    f2lWhyHeading: 'Giải thích từng cụm F2L',
+    continueToF2LBtn: 'Học tiếp F2L · Ghép một cặp',
+    f2lTryNewBlindBtn: 'Thử tự làm đề F2L mới (ẩn gợi ý)',
+    backToCrossBtn: 'Quay lại bài Cross',
+    legendF2LPiece: 'Góc & cạnh mục tiêu',
+    legendF2LSlot: 'Khe đích / điểm đến',
   },
   en: {
     pageTitle: 'AI Coach · Learning Hub · Rubik Lab',
@@ -322,6 +426,31 @@ export const UI_COPY = {
     storageMemoryOnly: 'Both IndexedDB and tab storage are unavailable — you can still practice, but reloading will lose progress.',
     storageSavedLocal: 'Progress is stored locally on this device (clearing browser data or changing devices may remove it).',
     contextLost: '3D graphics context was temporarily lost. Waiting for browser recovery…',
-    scopeNotice: 'The 3×3 White Cross lesson is available now. F2L is next.',
+    scopeNotice: '3×3 White Cross and F2L Single Pair are available now. OLL and PLL come next.',
+    f2lMilestoneBadge: 'Milestone 2 · F2L Single Pair',
+    f2lHeading: 'F2L · Single Pair',
+    f2lPresetTop: 'Top pair',
+    f2lPresetSlot: 'Trapped piece',
+    f2lNewScramble: 'New F2L case',
+    f2lSlotsLabel: 'Pick an F2L slot',
+    f2lProgressCount: (done: number) => `${done}/4 slots`,
+    f2lSelfPracticeBanner: 'F2L self-practice (hints hidden) — Find the corner and edge on your own; open help only if stuck.',
+    f2lStatusReadyLevel0: (pair: string, stateText: string) => `${pair} slot (${stateText}): find the corner and edge yourself, or open Level 1.`,
+    f2lStatusReadyLevel1: (pair: string, stateText: string) => `Locate the ${pair} corner & edge (cyan ring) and target slot (amber ring) — ${stateText}.`,
+    f2lStatusReadyLevel2: (pair: string, moves: string) => `${pair} pair: apply ${moves}.`,
+    f2lStatusMidCluster: (pair: string, left: number) => `Continuing ${pair} cluster (${left} move(s) left) — Cross restores when the slot closes.`,
+    f2lStatusCrossBroken: 'The Cross is currently broken. Press Undo to step back or load a fresh F2L example.',
+    f2lStatusSlotSolved: (pair: string) => `${pair} slot solved! Pick another open slot above to continue.`,
+    f2lStatusAllSolved: 'Awesome! All 4 F2L pairs and the Cross are complete.',
+    f2lStatusAssistedTag: 'Completed F2L with assistance.',
+    f2lStatusIndependentTag: 'Completed F2L independently (no hints used)!',
+    f2lStatusUnavailable: 'The local F2L solver is temporarily unavailable. Please press Retry.',
+    f2lStepCluster: 'Moves for this pair',
+    f2lWhyHeading: 'Why these F2L clusters?',
+    continueToF2LBtn: 'Continue to F2L · Solve a pair',
+    f2lTryNewBlindBtn: 'Try a new F2L case solo (hints off)',
+    backToCrossBtn: 'Back to Cross lesson',
+    legendF2LPiece: 'Target corner & edge',
+    legendF2LSlot: 'Target slot / landing',
   },
 } as const;
