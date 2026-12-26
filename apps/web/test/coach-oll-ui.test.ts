@@ -12,10 +12,10 @@ import {
 import { isProgressRecord, OLL_CASES } from '../src/coach/protocol';
 import type { OLLRequest, ProgressRecord } from '../src/coach/protocol';
 
-it('unlocks 2-look OLL in Learning Hub while keeping PLL locked', () => {
+it('unlocks 2-look OLL and 2-look PLL in Learning Hub', () => {
   const byId = Object.fromEntries(LEARNING_TRACKS.map(t => [t.id, t.active]));
   expect(byId['cfop-oll']).toBe(true);
-  expect(byId['cfop-pll']).toBe(false);
+  expect(byId['cfop-pll']).toBe(true);
 });
 
 it('builds all 3 edge and 7 corner practice scrambles with z2 already included and random U angles', () => {

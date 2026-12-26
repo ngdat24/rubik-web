@@ -23,6 +23,11 @@ export interface F2LRequest extends Omit<CoachRequest, 'stage'> {
 export interface OLLRequest extends Omit<F2LRequest, 'stage' | 'preferredGoal'> {
   stage: 'oll';
 }
+export interface PLLRequest extends Omit<OLLRequest,'stage'> {
+  stage: 'pll';
+}
+export const PLL_CASES = ['corner_adjacent','corner_diagonal','edge_ua','edge_ub','edge_h','edge_z'] as const;
+export type PLLCase = typeof PLL_CASES[number] | 'auf_only';
 export const OLL_CASES = ['edge_dot','edge_l','edge_line','corner_sune','corner_antisune',
   'corner_h','corner_pi','corner_u','corner_t','corner_l'] as const;
 export type OLLCase = typeof OLL_CASES[number];
@@ -41,6 +46,14 @@ export interface OLLStep {
 export type OLLReply = Ticket & {stage:'oll'} & (
   | {status:'ready'; step:OLLStep; alternative?:OLLStep}
   | {status:'goalReached'|'solved'|'unsupported'|'invalid'|'unavailable'}
+);
+export interface PLLStep extends Omit<OLLStep,'caseId'|'phase'> {
+  phase: 'corners' | 'edges' | 'auf';
+  caseId: PLLCase;
+}
+export type PLLReply = Ticket & {stage:'pll'} & (
+  | {status:'ready'; step:PLLStep; alternative?:PLLStep}
+  | {status:'solved'|'unsupported'|'invalid'|'unavailable'}
 );
 export interface ProgressRecord extends Lesson {
   version: 1;
@@ -145,10 +158,16 @@ export function isF2LRequest(value: unknown): value is F2LRequest {
   return isCoachRequest(lesson) && lesson.method === 'cfop' &&
     (lesson.preferredGoal === undefined || /^[0-5]:[0-5]{2}$/.test(lesson.preferredGoal));
 }
-export function isOLLRequest(value: unknown): value is OLLRequest {
+function lastLayerRequest(value:unknown,stage:'oll'|'pll'):boolean {
   return isTicket(value) && validLesson(value,['stage','intent','requestId']) &&
-    'stage' in value && value.stage === 'oll' && 'method' in value && value.method === 'cfop' &&
+    'stage' in value && value.stage === stage && 'method' in value && value.method === 'cfop' &&
     'intent' in value && (value.intent === 'hint' || value.intent === 'why' || value.intent === 'alternative');
+}
+export function isOLLRequest(value:unknown):value is OLLRequest {
+  return lastLayerRequest(value,'oll');
+}
+export function isPLLRequest(value:unknown):value is PLLRequest {
+  return lastLayerRequest(value,'pll');
 }
 export function isProgressRecord(value: unknown): value is ProgressRecord {
   if (!validLesson(value,['version','profileId','lessonId','assistance','completed'])) return false;
@@ -251,4 +270,30 @@ export function isOLLReply(value:unknown):value is OLLReply {
       reply.alternative.caseId === reply.step.caseId && reply.alternative.auf !== reply.step.auf &&
       reply.step.equivalentAufs.includes(reply.alternative.auf)))
     : ['goalReached','solved','unsupported','invalid','unavailable'].includes(reply.status);
+}
+
+function validPLLStep(step:PLLStep):boolean {
+  if (!step || (step.caseId!=='auf_only' && !PLL_CASES.includes(step.caseId))) return false;
+  const {caseId,phase,focus,target,moves,equivalentAufs,auf,after} = step;
+  const count = caseId==='corner_diagonal' || caseId==='edge_h' ? 4 : caseId==='edge_z' ? 2 : 1;
+  if (!numbers(equivalentAufs,count,4) || new Set(equivalentAufs).size!==count ||
+      !equivalentAufs.includes(auf) || typeof after!=='string' || !/^[0-5]{54}$/.test(after)) return false;
+  const n = caseId==='corner_adjacent' ? 6 : caseId==='corner_diagonal' ? 8
+    : caseId==='edge_ua' || caseId==='edge_ub' ? 3 : 4;
+  if (!numbers(focus,n,54) || !numbers(target,n,54) || new Set(focus).size!==n ||
+      new Set(target).size!==n || !Array.isArray(moves) || !moves.length || moves.length>18 ||
+      !Array.from(moves).every(m=>typeof m==='string' && /^[URFDLBMES]['2]?$/.test(m))) return false;
+  if (caseId==='auf_only') return phase==='auf' && auf!==0 && moves.length===1 &&
+    /^[URFDLB]/.test(moves[0]!) && moves[0]!.slice(1)===['','','2',"'"][auf];
+  return phase===(caseId.startsWith('corner_') ? 'corners' : 'edges') && moves.length>1;
+}
+
+export function isPLLReply(value:unknown):value is PLLReply {
+  if (!isTicket(value)) return false;
+  const reply = value as PLLReply;
+  if (reply.stage!=='pll') return false;
+  if (reply.status!=='ready') return ['solved','unsupported','invalid','unavailable'].includes(reply.status);
+  const {step,alternative} = reply;
+  return validPLLStep(step) && (alternative===undefined || (validPLLStep(alternative) &&
+    alternative.caseId===step.caseId && alternative.auf!==step.auf && step.equivalentAufs.includes(alternative.auf)));
 }

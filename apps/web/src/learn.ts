@@ -4,8 +4,9 @@ import { CubeRenderer, displayMove3x3, inverseViewMove, viewMove, viewRotation, 
 import type { CameraPose } from '@rubik/renderer';
 import { CoachClient } from './coach/client.js';
 import {
-  explainF2LStep, explainOLLStep, explainStep, f2lCaseLabel, formatKeyHint, LEARNING_TRACKS,
-  ollCaseName, pieceName, readCoachLang, saveCoachLang, slotIdToName, UI_COPY,
+  explainF2LStep, explainOLLStep, explainPLLStep, explainStep, f2lCaseLabel, formatKeyHint,
+  LEARNING_TRACKS, ollCaseName, pieceName, pllCaseName, pllCaseShortName, readCoachLang,
+  saveCoachLang, slotIdToName, UI_COPY,
 } from './coach/copy.js';
 import type { CoachLang } from './coach/copy.js';
 import { recognizeF2L } from './coach/f2l-recognition.js';
@@ -26,8 +27,17 @@ import {
   ollMoveHighlights, shouldCarryOverToOLL,
 } from './coach/oll-ui.js';
 import type { OLLPlanState } from './coach/oll-ui.js';
+import { recognizePLL } from './coach/pll.js';
+import {
+  advancePLLPlan, buildPLLPracticeScramble, createPLLPlanState, defaultFullPLLScramble,
+  generateRandomPLLPractice, PLL_AUF_CASES, PLL_CASE_GLYPH, PLL_CORNER_CASES, PLL_EDGE_CASES,
+  pllMoveHighlights, shouldCarryOverToPLL,
+} from './coach/pll-ui.js';
+import type { PLLPlanState } from './coach/pll-ui.js';
 import { landingStickers, mountPieceArrow } from './coach/piece-arrow.js';
-import type { CoachReply, F2LReply, F2LStep, OLLCase, OLLReply, OLLStep, ProgressRecord, VerifiedStep } from './coach/protocol.js';
+import type {
+  CoachReply, F2LReply, F2LStep, OLLCase, OLLReply, OLLStep, PLLCase, PLLReply, PLLStep, ProgressRecord, VerifiedStep,
+} from './coach/protocol.js';
 import './theme-tokens.css';
 import { mountNavigation } from './navigation.js';
 import { attachDrag } from './drag.js';
@@ -41,6 +51,7 @@ const CROSS_LESSON_ID = 'cross-white';
 const F2L_LESSON_ID = 'f2l-pair';
 const F2L_FOUR_LESSON_ID = 'f2l-four';
 const OLL_LESSON_ID = 'oll-two-look';
+const PLL_LESSON_ID = 'pll-two-look';
 const SWATCH_HEX = ['#f8fafc', '#dc2626', '#16a34a', '#facc15', '#f97316', '#2563eb'] as const;
 
 const el = (id: string) => document.getElementById(id)!;
@@ -93,8 +104,16 @@ let ollAltLoadedForRev = -1;
 let lastOLLPracticeCase: { caseId: OLLCase; auf: number } | undefined;
 let ollPrevPhase: 'blocked' | 'edges' | 'corners' | 'done' | undefined;
 let ollEdgesJustSolved = false;
+let pllPlan: PLLPlanState | undefined;
+let pllAltRing: PLLStep[] = [];
+let pllAltIndex = 0;
+let pllAltBaseCube: Cube | undefined;
+let pllAltLoadedForRev = -1;
+let lastPLLPracticeCase: { caseId: PLLCase; rotation: number } | undefined;
+let pllPrevPhase: 'blocked' | 'corners' | 'edges' | 'auf' | 'done' | undefined;
+let pllTransitionNote: 'corners' | 'edges' | undefined;
 let noAltNotice = false;
-let lastStatus: CoachReply['status'] | F2LReply['status'] | OLLReply['status'] | 'idle' | 'loading' | 'offline' = 'idle';
+let lastStatus: CoachReply['status'] | F2LReply['status'] | OLLReply['status'] | PLLReply['status'] | 'idle' | 'loading' | 'offline' = 'idle';
 let whyOpen = false;
 let isUndoing = false;
 let storageMode: 'indexeddb' | 'tab' | 'memory' = 'indexeddb';
@@ -129,6 +148,7 @@ function resetViewHint(): void {
 }
 
 function currentLessonId(): string {
+  if (lessonKind === 'pll') return PLL_LESSON_ID;
   if (lessonKind === 'oll') return OLL_LESSON_ID;
   if (lessonKind === 'f2l-four') return F2L_FOUR_LESSON_ID;
   return lessonKind === 'f2l' ? F2L_LESSON_ID : CROSS_LESSON_ID;
@@ -144,6 +164,7 @@ function syncLessonUrl(): void {
 
 function isLessonFinished(cube: Cube): boolean {
   if (cube.isSolved()) return true;
+  if (lessonKind === 'pll') return false;
   if (lessonKind === 'oll') return isOLLComplete(recognizeOLL(cube.state, targetCenter, frontCenter));
   if (isF2LLesson(lessonKind)) return recognizeF2L(cube.state, targetCenter).f2lSolved;
   return crossSolved(cube.state, whiteFaceIndex(cube));
@@ -229,13 +250,16 @@ function renderHubTracks(): void {
     const isCurrent = (track.id === 'cfop-cross' && lessonKind === 'cross')
       || (track.id === 'cfop-f2l' && lessonKind === 'f2l')
       || (track.id === 'cfop-f2l-four' && lessonKind === 'f2l-four')
-      || (track.id === 'cfop-oll' && lessonKind === 'oll');
+      || (track.id === 'cfop-oll' && lessonKind === 'oll')
+      || (track.id === 'cfop-pll' && lessonKind === 'pll');
     item.dataset.current = String(isCurrent);
     item.innerHTML = `<span><span class="hub-item-title">${track.title[lang]}</span><span class="hub-item-sub">${track.subtitle[lang]}</span></span><span class="hub-tag ${track.active ? 'hub-tag-open' : ''}">${track.active ? c.activeTag : c.soonTag}</span>`;
     if (track.active) {
       item.onclick = () => {
         (el('learning-hub') as HTMLDetailsElement).open = false;
-        if (track.id === 'cfop-oll' && lessonKind !== 'oll') {
+        if (track.id === 'cfop-pll' && lessonKind !== 'pll') {
+          enterPLLLesson(true, false);
+        } else if (track.id === 'cfop-oll' && lessonKind !== 'oll') {
           enterOLLLesson(true, false);
         } else if (track.id === 'cfop-f2l-four' && lessonKind !== 'f2l-four') {
           enterF2LFourLesson(true);
@@ -291,13 +315,16 @@ function renderStaticText(): void {
   const isF2L = isF2LLesson(lessonKind);
   const isF2LFour = lessonKind === 'f2l-four';
   const isOLL = lessonKind === 'oll';
+  const isPLL = lessonKind === 'pll';
   document.documentElement.lang = lang;
   document.title = c.pageTitle;
-  el('milestone-badge').textContent = isOLL
-    ? c.ollMilestoneBadge
-    : isF2LFour
-      ? c.f2lFourMilestoneBadge
-      : isF2L ? c.f2lMilestoneBadge : c.milestoneBadge;
+  el('milestone-badge').textContent = isPLL
+    ? c.pllMilestoneBadge
+    : isOLL
+      ? c.ollMilestoneBadge
+      : isF2LFour
+        ? c.f2lFourMilestoneBadge
+        : isF2L ? c.f2lMilestoneBadge : c.milestoneBadge;
   el('local-badge').textContent = c.localBadge;
   const langBtn = document.getElementById('coach-lang');
   if (langBtn) {
@@ -305,50 +332,62 @@ function renderStaticText(): void {
     langBtn.setAttribute('aria-label', c.langSwitchAria);
     langBtn.title = c.langSwitchAria;
   }
-  el('legend-piece').textContent = isOLL ? c.legendOLLPiece : isF2L ? c.legendF2LPiece : c.legendTargetPiece;
-  el('legend-slot').textContent = isOLL ? c.legendOLLSlot : isF2L ? c.legendF2LSlot : c.legendTargetSlot;
+  el('legend-piece').textContent = isPLL ? c.legendPLLPiece : isOLL ? c.legendOLLPiece : isF2L ? c.legendF2LPiece : c.legendTargetPiece;
+  el('legend-slot').textContent = isPLL ? c.legendPLLSlot : isOLL ? c.legendOLLSlot : isF2L ? c.legendF2LSlot : c.legendTargetSlot;
   el('orbit-desktop').textContent = c.orbitDesktop;
   el('orbit-mobile').textContent = c.orbitMobile;
   el('hub-summary').textContent = c.hubSummary;
   el('scope-notice').textContent = c.scopeNotice;
   el('lesson-eyebrow').textContent = `${method.toUpperCase()}  /  3 × 3`;
-  el('lesson-heading').textContent = isOLL
-    ? c.ollHeading
-    : isF2LFour
-      ? c.f2lFourHeading
-      : isF2L ? c.f2lHeading : (lang === 'vi' ? 'Cross trắng' : 'White Cross');
+  el('lesson-heading').textContent = isPLL
+    ? c.pllHeading
+    : isOLL
+      ? c.ollHeading
+      : isF2LFour
+        ? c.f2lFourHeading
+        : isF2L ? c.f2lHeading : (lang === 'vi' ? 'Cross trắng' : 'White Cross');
   el('handoff-text').textContent = c.startSourcePrompt;
   button('start-from-scramble').textContent = c.startFromScramble;
   button('start-from-current').textContent = c.startFromCurrent;
   el('scramble-label').textContent = c.scrambleLabel;
-  button('preset-rd').textContent = isOLL
-    ? c.ollPresetEdge
-    : isF2LFour
-      ? c.f2lFourPresetBalanced
-      : isF2L ? c.f2lPresetTop : c.presetRd;
-  button('preset-fd').textContent = isOLL
-    ? c.ollPresetCorner
-    : isF2LFour
-      ? c.f2lFourPresetHard
-      : isF2L ? c.f2lPresetSlot : c.presetFd;
-  button('new-scramble').textContent = isOLL
-    ? c.ollNewScramble
-    : isF2LFour
-      ? c.f2lFourNewScramble
-      : isF2L ? c.f2lNewScramble : c.newScramble;
+  button('preset-rd').textContent = isPLL
+    ? c.pllPresetFull
+    : isOLL
+      ? c.ollPresetEdge
+      : isF2LFour
+        ? c.f2lFourPresetBalanced
+        : isF2L ? c.f2lPresetTop : c.presetRd;
+  button('preset-fd').textContent = isPLL
+    ? c.pllPresetAuf
+    : isOLL
+      ? c.ollPresetCorner
+      : isF2LFour
+        ? c.f2lFourPresetHard
+        : isF2L ? c.f2lPresetSlot : c.presetFd;
+  button('new-scramble').textContent = isPLL
+    ? c.pllNewScramble
+    : isOLL
+      ? c.ollNewScramble
+      : isF2LFour
+        ? c.f2lFourNewScramble
+        : isF2L ? c.f2lNewScramble : c.newScramble;
   el('f2l-slots-label').textContent = c.f2lSlotsLabel;
   el('f2l-drill-label').textContent = c.f2lDrillLabel;
   el('oll-section-label').textContent = c.ollSectionLabel;
   el('oll-edges-label').textContent = c.ollEdgesGroup;
   el('oll-corners-label').textContent = c.ollCornersGroup;
-  el('oll-pll-note').textContent = c.ollPllNextNote;
-  el('self-practice-banner').textContent = isOLL
-    ? c.ollSelfPracticeBanner
-    : drillSlotId
-      ? c.f2lDrillBanner(slotIdToName(drillSlotId, lang))
-      : isF2LFour
-        ? c.f2lFourSelfPracticeBanner
-        : isF2L ? c.f2lSelfPracticeBanner : c.selfPracticeBanner;
+  el('pll-section-label').textContent = c.pllSectionLabel;
+  el('pll-corners-label').textContent = c.pllCornersGroup;
+  el('pll-edges-label').textContent = c.pllEdgesGroup;
+  el('self-practice-banner').textContent = isPLL
+    ? c.pllSelfPracticeBanner
+    : isOLL
+      ? c.ollSelfPracticeBanner
+      : drillSlotId
+        ? c.f2lDrillBanner(slotIdToName(drillSlotId, lang))
+        : isF2LFour
+          ? c.f2lFourSelfPracticeBanner
+          : isF2L ? c.f2lSelfPracticeBanner : c.selfPracticeBanner;
   el('assist-label').textContent = c.assistTitle;
   button('level-0').textContent = c.level0;
   button('level-1').textContent = c.level1;
@@ -360,13 +399,16 @@ function renderStaticText(): void {
   button('coach-retry').textContent = c.retryBtn;
   button('coach-next-f2l').textContent = c.continueToF2LBtn;
   button('coach-next-oll').textContent = c.continueToOllBtn;
-  button('coach-blind-next').textContent = isOLL
-    ? c.ollTryNewBlindBtn
-    : isF2LFour
-      ? c.f2lFourTryNewBlindBtn
-      : isF2L ? c.f2lTryNewBlindBtn : c.tryNewBlindBtn;
+  button('coach-next-pll').textContent = c.continueToPllBtn;
+  button('coach-blind-next').textContent = isPLL
+    ? c.pllTryNewBlindBtn
+    : isOLL
+      ? c.ollTryNewBlindBtn
+      : isF2LFour
+        ? c.f2lFourTryNewBlindBtn
+        : isF2L ? c.f2lTryNewBlindBtn : c.tryNewBlindBtn;
   button('coach-clear-progress').textContent = c.clearProgressBtn;
-  el('why-heading').textContent = isOLL ? c.ollWhyHeading : isF2L ? c.f2lWhyHeading : c.whyHeading;
+  el('why-heading').textContent = isPLL ? c.pllWhyHeading : isOLL ? c.ollWhyHeading : isF2L ? c.f2lWhyHeading : c.whyHeading;
   renderHubTracks();
   renderStorageNotice();
 }
@@ -390,9 +432,11 @@ function updateKeyHint(): void {
     el('key-hint').textContent = copy().keyHintDone;
     return;
   }
-  const nextMove = lessonKind === 'oll'
-    ? ollPlan?.remaining[0]
-    : isF2LLesson(lessonKind) ? f2lPlan?.remaining[0] : currentStep?.moves[0];
+  const nextMove = lessonKind === 'pll'
+    ? pllPlan?.remaining[0]
+    : lessonKind === 'oll'
+      ? ollPlan?.remaining[0]
+      : isF2LLesson(lessonKind) ? f2lPlan?.remaining[0] : currentStep?.moves[0];
   if (assistance >= 2 && nextMove) {
     const viewKey = inverseViewMove(nextMove, faces);
     const label = formatKeyHint(viewKey, lang);
@@ -592,19 +636,95 @@ function renderOLLPanel(busy: boolean): void {
   }
 }
 
+function renderPLLPanel(busy: boolean): void {
+  const section = el('pll-section');
+  if (lessonKind !== 'pll') {
+    section.hidden = true;
+    return;
+  }
+  section.hidden = false;
+  const c = copy();
+  const rec = recognizePLL(controller.cube.state, targetCenter, frontCenter);
+  const badge = el('pll-phase-badge');
+  if (rec.phase === 'done') badge.textContent = c.pllPhaseDone;
+  else if (rec.phase === 'blocked') badge.textContent = c.pllPhaseBlocked;
+  else if (rec.phase === 'corners') badge.textContent = c.pllPhaseCorners(rec.headlightCount);
+  else if (rec.phase === 'edges') badge.textContent = c.pllPhaseEdges(rec.barCount);
+  else badge.textContent = c.pllPhaseAuf;
+
+  // Never reveal the active case highlight in Try Solo (level 0).
+  const revealCaseId = assistance >= 1 ? (pllPlan?.step.caseId ?? rec.caseId) : undefined;
+
+  const renderGroup = (hostId: string, cases: readonly PLLCase[]) => {
+    const host = el(hostId);
+    host.innerHTML = '';
+    for (const caseId of cases) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'oll-case-btn';
+      btn.dataset.caseId = caseId;
+      btn.setAttribute('aria-pressed', String(revealCaseId === caseId));
+      btn.disabled = busy || Boolean(demo);
+
+      const glyph = document.createElement('span');
+      glyph.className = 'pll-glyph';
+      glyph.setAttribute('aria-hidden', 'true');
+      glyph.textContent = PLL_CASE_GLYPH[caseId];
+
+      const label = document.createElement('span');
+      label.textContent = pllCaseShortName(caseId, lang);
+      btn.append(glyph, label);
+      btn.title = pllCaseName(caseId, lang);
+      btn.onclick = () => {
+        if (demo || renderer.isAnimating || !controller.inputEnabled) return;
+        const avoidRotation = lastPLLPracticeCase?.caseId === caseId ? lastPLLPracticeCase.rotation : undefined;
+        const picked = buildPLLPracticeScramble(caseId, { avoidRotation });
+        lastPLLPracticeCase = { caseId: picked.caseId, rotation: picked.rotation };
+        startFreshPLLLesson(picked.scramble, false);
+      };
+      host.append(btn);
+    }
+  };
+
+  renderGroup('pll-corner-cases', PLL_CORNER_CASES);
+  renderGroup('pll-edge-cases', [...PLL_EDGE_CASES, ...PLL_AUF_CASES]);
+
+  const equivNote = el('pll-equiv-note');
+  if (assistance >= 1 && rec.f2lSolved && rec.ollSolved && rec.phase !== 'done' && rec.equivalentAufs.length > 0) {
+    const equivList = formatEquivalentAufList(rec.equivalentAufs, rec.topFace, lang);
+    equivNote.textContent = c.ollEquivHint(equivList);
+    equivNote.hidden = false;
+  } else {
+    equivNote.hidden = true;
+  }
+}
+
 function renderExplanation(): void {
   const c = copy();
   const whyBox = el('why-box');
   button('coach-why').setAttribute('aria-expanded', String(whyOpen));
   const isF2L = isF2LLesson(lessonKind);
   const isOLL = lessonKind === 'oll';
-  const ringLen = isOLL ? ollAltRing.length : isF2L ? f2lAltRing.length : stepRing.length;
-  const ringPos = isOLL ? ollAltIndex : isF2L ? f2lAltIndex : ringIndex;
+  const isPLL = lessonKind === 'pll';
+  const ringLen = isPLL ? pllAltRing.length : isOLL ? ollAltRing.length : isF2L ? f2lAltRing.length : stepRing.length;
+  const ringPos = isPLL ? pllAltIndex : isOLL ? ollAltIndex : isF2L ? f2lAltIndex : ringIndex;
   button('coach-alt').textContent = ringLen > 1
     ? c.altBtnCount(ringPos + 1, ringLen)
     : c.altBtn;
 
-  if (whyOpen && isOLL && ollPlan) {
+  if (whyOpen && isPLL && pllPlan) {
+    whyBox.hidden = false;
+    const list = el('why-list');
+    list.innerHTML = '';
+    const rec = recognizePLL(pllPlan.expectedFromCube.state, targetCenter, frontCenter);
+    const aufLabel = formatAufTurn(rec.topFace, pllPlan.step.auf, lang);
+    const equivLabel = formatEquivalentAufList(pllPlan.step.equivalentAufs, rec.topFace, lang);
+    for (const line of explainPLLStep(pllPlan.step, aufLabel, equivLabel, lang)) {
+      const li = document.createElement('li');
+      li.textContent = line;
+      list.append(li);
+    }
+  } else if (whyOpen && isOLL && ollPlan) {
     whyBox.hidden = false;
     const list = el('why-list');
     list.innerHTML = '';
@@ -649,6 +769,36 @@ function applyVisualOverlays(): void {
   if (finished || assistance === 0) {
     pieceArrow.clear();
     renderer.clearCoachOverlays();
+    return;
+  }
+  if (lessonKind === 'pll') {
+    let focus: number[] = [];
+    let target: number[] = [];
+    let m0: string | undefined;
+    if (pllPlan) {
+      focus = pllPlan.focus;
+      target = pllPlan.target;
+      m0 = pllPlan.remaining[0];
+    } else {
+      const rec = recognizePLL(cube.state, targetCenter, frontCenter);
+      if (rec.f2lSolved && rec.ollSolved && rec.phase !== 'done') {
+        focus = rec.focus;
+      }
+    }
+    if (!focus.length && !target.length) {
+      pieceArrow.clear();
+      renderer.clearCoachOverlays();
+      return;
+    }
+    if (assistance >= 2 && m0) {
+      const h = pllMoveHighlights(m0, focus, target);
+      if (/^[URFDLB]['2]?$/.test(m0)) pieceArrow.show(m0, h.arrowFrom, h.arrowTo);
+      else pieceArrow.clear();
+      renderer.setCoachHighlight({ highlight: h.highlight, target: h.target, dim: true, outline: true });
+    } else {
+      pieceArrow.clear();
+      renderer.setCoachHighlight({ highlight: focus, target, dim: true, outline: true });
+    }
     return;
   }
   if (lessonKind === 'oll') {
@@ -755,17 +905,22 @@ function renderState(): void {
   const solved = cube.isSolved();
   const isF2L = isF2LLesson(lessonKind);
   const isOLL = lessonKind === 'oll';
+  const isPLL = lessonKind === 'pll';
   const f2lRec = isF2L ? recognizeF2L(cube.state, targetCenter) : undefined;
   const ollRec = isOLL ? recognizeOLL(cube.state, targetCenter, frontCenter) : undefined;
+  const pllRec = isPLL ? recognizePLL(cube.state, targetCenter, frontCenter) : undefined;
   const crossDone = isF2L ? Boolean(f2lRec?.crossSolved) : crossSolved(cube.state, whiteFaceIndex(cube));
-  const f2lDone = isOLL ? Boolean(ollRec?.f2lSolved) : Boolean(f2lRec?.f2lSolved);
-  const ollDone = Boolean(ollRec && isOLLComplete(ollRec));
+  const f2lDone = isPLL ? Boolean(pllRec?.f2lSolved) : isOLL ? Boolean(ollRec?.f2lSolved) : Boolean(f2lRec?.f2lSolved);
+  const ollDone = isPLL ? Boolean(pllRec?.ollSolved) : Boolean(ollRec && isOLLComplete(ollRec));
+  const pllReady = Boolean(pllRec && pllRec.f2lSolved && pllRec.ollSolved);
   const canOpenOll = isF2L && Boolean(f2lRec && canProceedToOll(f2lRec));
-  const finished = isOLL ? (solved || ollDone) : isF2L ? (solved || f2lDone) : (solved || crossDone);
+  const canOpenPll = isOLL && (solved || ollDone);
+  const finished = isPLL ? solved : isOLL ? (solved || ollDone) : isF2L ? (solved || f2lDone) : (solved || crossDone);
 
   renderF2LSlots(busy);
   renderF2LDrillCheckpoints(busy);
   renderOLLPanel(busy);
+  renderPLLPanel(busy);
 
   el('scramble-display').textContent = scrambleMoves.join(' ') || '—';
   el('self-practice-banner').hidden = (!selfPractice && !drillSlotId) || finished;
@@ -779,42 +934,45 @@ function renderState(): void {
   demoBtn.textContent = demo ? c.stopDemo : c.level3;
 
   for (const id of ['preset-rd', 'preset-fd', 'new-scramble',
-    'level-0', 'level-1', 'level-2', 'coach-why', 'coach-alt', 'undo', 'restart', 'peek', 'coach-next-f2l', 'coach-next-oll', 'coach-blind-next']) {
+    'level-0', 'level-1', 'level-2', 'coach-why', 'coach-alt', 'undo', 'restart', 'peek', 'coach-next-f2l', 'coach-next-oll', 'coach-next-pll', 'coach-blind-next']) {
     button(id).disabled = busy || Boolean(demo);
   }
   const f2lBlockedByCross = isF2L && !crossDone && !f2lPlan;
   const ollBlockedByF2L = isOLL && !f2lDone && !ollPlan;
-  demoBtn.disabled = !demo && (busy || finished || f2lBlockedByCross || ollBlockedByF2L);
+  const pllBlockedByLower = isPLL && !pllReady && !pllPlan;
+  demoBtn.disabled = !demo && (busy || finished || f2lBlockedByCross || ollBlockedByF2L || pllBlockedByLower);
 
   if (finished) {
     button('level-1').disabled = true;
     button('level-2').disabled = true;
     button('coach-why').disabled = true;
     button('coach-alt').disabled = true;
-  } else if ((isF2L && !crossDone) || (isOLL && !f2lDone)) {
+  } else if ((isF2L && !crossDone) || (isOLL && !f2lDone) || (isPLL && !pllReady)) {
     button('coach-alt').disabled = true;
   }
 
   const lastMove = lastPlayerMove();
   button('undo').hidden = !lastMove || Boolean(demo);
-  const peekStickerId = isOLL
-    ? (ollPlan?.focus[0] ?? ollRec?.focus[0])
-    : isF2L
-      ? (f2lPlan?.corner[0] ?? pickF2LSlot(f2lRec!, selectedF2LSlotId)?.corner.stickers[0])
-      : currentStep?.focus[0]?.from[0];
+  const peekStickerId = isPLL
+    ? (pllPlan?.focus[0] ?? pllRec?.focus[0])
+    : isOLL
+      ? (ollPlan?.focus[0] ?? ollRec?.focus[0])
+      : isF2L
+        ? (f2lPlan?.corner[0] ?? pickF2LSlot(f2lRec!, selectedF2LSlotId)?.corner.stickers[0])
+        : currentStep?.focus[0]?.from[0];
   const canPeek = !finished && assistance >= 1 && peekStickerId !== undefined;
   button('peek').hidden = !canPeek && !peekReturnPose;
   el('peek-label').textContent = peekReturnPose ? c.peekBack : c.peekOpen;
 
   // Step readout
-  const activeMoves = isOLL ? ollPlan?.remaining : isF2L ? f2lPlan?.remaining : currentStep?.moves;
+  const activeMoves = isPLL ? pllPlan?.remaining : isOLL ? ollPlan?.remaining : isF2L ? f2lPlan?.remaining : currentStep?.moves;
   if (!finished && assistance >= 2 && activeMoves?.[0]) {
     el('step-label').textContent = c.stepSuggested;
     el('move').textContent = displayMove3x3(activeMoves[0]);
     const cluster = el('step-cluster');
     if (activeMoves.length > 1) {
       cluster.hidden = false;
-      const clusterLabel = isOLL ? c.ollStepCluster : isF2L ? c.f2lStepCluster : c.stepCluster;
+      const clusterLabel = isPLL ? c.pllStepCluster : isOLL ? c.ollStepCluster : isF2L ? c.f2lStepCluster : c.stepCluster;
       cluster.textContent = `${clusterLabel}: ${activeMoves.map(displayMove3x3).join(' ')}`;
     } else {
       cluster.hidden = true;
@@ -840,7 +998,7 @@ function renderState(): void {
   } else if (isF2L && f2lDone) {
     statusBox.textContent = c.f2lStatusAllSolved;
     statusBox.dataset.tone = 'success';
-  } else if (!isF2L && !isOLL && crossDone) {
+  } else if (!isF2L && !isOLL && !isPLL && crossDone) {
     statusBox.textContent = c.statusGoalReached;
     statusBox.dataset.tone = 'success';
   } else if (lastStatus === 'loading') {
@@ -850,7 +1008,7 @@ function renderState(): void {
     statusBox.dataset.tone = 'warn';
     retryWrap.hidden = false;
   } else if (lastStatus === 'unavailable') {
-    statusBox.textContent = isOLL ? c.ollStatusUnavailable : c.f2lStatusUnavailable;
+    statusBox.textContent = isPLL ? c.pllStatusUnavailable : isOLL ? c.ollStatusUnavailable : c.f2lStatusUnavailable;
     statusBox.dataset.tone = 'warn';
     retryWrap.hidden = false;
   } else if (lastStatus === 'offline') {
@@ -860,6 +1018,37 @@ function renderState(): void {
   } else if (lastStatus === 'invalid') {
     statusBox.textContent = c.statusInvalid;
     statusBox.dataset.tone = 'warn';
+  } else if (isPLL) {
+    const activeCase = pllPlan?.step.caseId ?? pllRec?.caseId;
+    const activeName = activeCase ? pllCaseName(activeCase, lang) : '';
+    if (pllPlan && pllPlan.completedCount > 0 && !pllReady) {
+      statusBox.textContent = assistance === 0
+        ? c.pllStatusMidClusterSolo
+        : c.pllStatusMidCluster(activeName, pllPlan.remaining.length);
+    } else if (!pllReady) {
+      statusBox.textContent = c.pllStatusBlocked;
+      statusBox.dataset.tone = 'warn';
+    } else if (noAltNotice) {
+      statusBox.textContent = c.altNone;
+    } else if (lastStatus === 'unsupported') {
+      statusBox.textContent = c.statusUnsupported;
+      statusBox.dataset.tone = 'warn';
+    } else if (pllTransitionNote && assistance === 0) {
+      statusBox.textContent = pllTransitionNote === 'corners'
+        ? c.pllStatusCornersJustSolved
+        : c.pllStatusEdgesJustSolved;
+      statusBox.dataset.tone = 'success';
+    } else if (assistance === 0) {
+      const p = pllRec?.phase === 'edges' ? 'edges' : pllRec?.phase === 'auf' ? 'auf' : 'corners';
+      statusBox.textContent = c.pllStatusReadyLevel0(p);
+    } else if (assistance === 1 || !pllPlan) {
+      const equiv = pllRec && pllRec.equivalentAufs.length > 1
+        ? formatEquivalentAufList(pllRec.equivalentAufs, pllRec.topFace, lang)
+        : '';
+      statusBox.textContent = c.pllStatusReadyLevel1(activeName, equiv);
+    } else {
+      statusBox.textContent = c.pllStatusReadyLevel2(activeName, pllPlan.remaining.map(displayMove3x3).join(' '));
+    }
   } else if (isOLL) {
     const activeCase = ollPlan?.step.caseId ?? ollRec?.caseId;
     const activeName = activeCase ? ollCaseName(activeCase, lang) : '';
@@ -932,24 +1121,26 @@ function renderState(): void {
   const compCard = el('completion-card');
   const nextF2LBtn = button('coach-next-f2l');
   const nextOllBtn = button('coach-next-oll');
-  const pllNote = el('oll-pll-note');
+  const nextPllBtn = button('coach-next-pll');
   if (finished) {
     compCard.hidden = false;
-    nextF2LBtn.hidden = isF2L || isOLL;
+    nextF2LBtn.hidden = isF2L || isOLL || isPLL;
     nextOllBtn.hidden = !canOpenOll;
-    pllNote.hidden = !isOLL;
-    button('coach-blind-next').className = isOLL || (isF2L && !canOpenOll) ? 'btn-primary' : 'btn-secondary';
-    el('completion-badge').textContent = isOLL
-      ? (maxAssistanceUsed === 0 ? c.ollStatusIndependentTag : c.ollStatusAssistedTag)
-      : isF2L
-        ? (maxAssistanceUsed === 0 ? c.f2lStatusIndependentTag : c.f2lStatusAssistedTag)
-        : (maxAssistanceUsed === 0 ? c.statusIndependentTag : c.statusAssistedTag);
+    nextPllBtn.hidden = !canOpenPll;
+    button('coach-blind-next').className = isPLL || (isF2L && !canOpenOll) || (isOLL && !canOpenPll) ? 'btn-primary' : 'btn-secondary';
+    el('completion-badge').textContent = isPLL
+      ? (maxAssistanceUsed === 0 ? c.pllStatusIndependentTag : c.pllStatusAssistedTag)
+      : isOLL
+        ? (maxAssistanceUsed === 0 ? c.ollStatusIndependentTag : c.ollStatusAssistedTag)
+        : isF2L
+          ? (maxAssistanceUsed === 0 ? c.f2lStatusIndependentTag : c.f2lStatusAssistedTag)
+          : (maxAssistanceUsed === 0 ? c.statusIndependentTag : c.statusAssistedTag);
     whyOpen = false;
   } else {
     compCard.hidden = true;
     nextF2LBtn.hidden = true;
     nextOllBtn.hidden = true;
-    pllNote.hidden = true;
+    nextPllBtn.hidden = true;
   }
 
   renderExplanation();
@@ -1142,7 +1333,88 @@ async function requestOLLAnalysis(intent: 'hint' | 'why' | 'alternative'): Promi
   }
 }
 
-async function requestAnalysis(intent: 'hint' | 'why' | 'alternative', preferredGoal?: string): Promise<VerifiedStep | F2LStep | OLLStep | undefined> {
+async function requestPLLAnalysis(intent: 'hint' | 'why' | 'alternative'): Promise<PLLStep | undefined> {
+  if (disposed || demo) return undefined;
+  const cube = controller.cube;
+  if (cube.isSolved()) {
+    lastStatus = 'solved';
+    pllPlan = undefined;
+    pllAltRing = [];
+    renderState();
+    return undefined;
+  }
+  const rec = recognizePLL(cube.state, targetCenter, frontCenter);
+  if (!rec.f2lSolved || !rec.ollSolved) {
+    lastStatus = 'unsupported';
+    pllPlan = undefined;
+    pllAltRing = [];
+    renderState();
+    return undefined;
+  }
+
+  const reqRev = revision;
+  const reqSession = sessionId;
+  const requestId = nextRequestId();
+  lastStatus = 'loading';
+  noAltNotice = false;
+  renderState();
+
+  try {
+    const reply = await client.solve({
+      stage: 'pll',
+      sessionId: reqSession,
+      revision: reqRev,
+      requestId,
+      scrambleMoves: scrambleMoves.slice(),
+      userMoves: userMoves.slice(),
+      method,
+      targetCenter,
+      frontCenter,
+      intent,
+    });
+    if (disposed || reqSession !== sessionId || reqRev !== revision) return undefined;
+    lastStatus = reply.status;
+    if (reply.status === 'ready') {
+      const base = controller.cube;
+      pllAltBaseCube = base.clone();
+      if (intent === 'alternative') {
+        pllAltRing = reply.alternative ? [reply.step, reply.alternative] : [reply.step];
+        pllAltLoadedForRev = reqRev;
+        if (pllAltRing.length > 1) {
+          pllAltIndex = 1;
+          pllPlan = createPLLPlanState(pllAltRing[1]!, base);
+        } else {
+          pllAltIndex = 0;
+          pllPlan = createPLLPlanState(reply.step, base);
+          noAltNotice = true;
+        }
+      } else {
+        pllAltRing = [reply.step];
+        pllAltIndex = 0;
+        pllPlan = createPLLPlanState(reply.step, base);
+      }
+      renderState();
+      return pllPlan.step;
+    }
+    pllPlan = undefined;
+    pllAltRing = [];
+    pllAltIndex = 0;
+    renderState();
+    return undefined;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') return undefined;
+    if (disposed || reqSession !== sessionId || reqRev !== revision) return undefined;
+    lastStatus = 'offline';
+    pllPlan = undefined;
+    pllAltRing = [];
+    pllAltIndex = 0;
+    renderState();
+    return undefined;
+  }
+}
+
+async function requestAnalysis(intent: 'hint' | 'why' | 'alternative', preferredGoal?: string): Promise<VerifiedStep | F2LStep | OLLStep | PLLStep | undefined> {
+  if (lessonKind === 'pll') return requestPLLAnalysis(intent);
   if (lessonKind === 'oll') return requestOLLAnalysis(intent);
   if (isF2LLesson(lessonKind)) return requestF2LAnalysis(intent, preferredGoal);
   if (disposed || demo) return undefined;
@@ -1235,7 +1507,7 @@ async function requestAnalysis(intent: 'hint' | 'why' | 'alternative', preferred
 function recordCompletionIfFinished(): void {
   const cube = controller.cube;
   if (!isLessonFinished(cube)) return;
-  const prefix = lessonKind === 'oll' ? 'oll' : lessonKind === 'f2l-four' ? 'f2l-four' : lessonKind === 'f2l' ? 'f2l' : 'cross';
+  const prefix = lessonKind === 'pll' ? 'pll' : lessonKind === 'oll' ? 'oll' : lessonKind === 'f2l-four' ? 'f2l-four' : lessonKind === 'f2l' ? 'f2l' : 'cross';
   const tag = maxAssistanceUsed === 0 ? `${prefix}:independent:${revision}` : `${prefix}:assisted:${revision}`;
   if (!completed.includes(tag)) completed.push(tag);
   persistProgress(true);
@@ -1296,6 +1568,15 @@ function applySessionState(next: {
   ollEdgesJustSolved = false;
   ollPrevPhase = lessonKind === 'oll'
     ? recognizeOLL(controller.cube.state, targetCenter, frontCenter).phase
+    : undefined;
+  pllPlan = undefined;
+  pllAltRing = [];
+  pllAltIndex = 0;
+  pllAltBaseCube = undefined;
+  pllAltLoadedForRev = -1;
+  pllTransitionNote = undefined;
+  pllPrevPhase = lessonKind === 'pll'
+    ? recognizePLL(controller.cube.state, targetCenter, frontCenter).phase
     : undefined;
   noAltNotice = false;
   lastStatus = 'idle';
@@ -1431,6 +1712,43 @@ function enterOLLLesson(keepSolvedF2L = true, keepSolvedCube = false): void {
   startFreshOLLLesson(picked.scramble, false);
 }
 
+/** Start a fresh PLL lesson. `scramble` (from `pllPreset`) already includes `z2` — keep `moves: []`. */
+function startFreshPLLLesson(scramble: string[], solo = false): void {
+  pendingHandoff = undefined;
+  applySessionState({
+    lesson: 'pll',
+    sessionId: newId(),
+    scramble,
+    moves: [],
+    selfPractice: solo,
+    keepRevision: 0,
+    maxAssist: 0,
+    completed: [],
+  });
+}
+
+function enterPLLLesson(keepSolvedOLL = true, keepSolvedCube = false): void {
+  pendingHandoff = undefined;
+  const cube = controller.cube;
+  if (keepSolvedOLL && shouldCarryOverToPLL(cube, targetCenter, frontCenter, keepSolvedCube)) {
+    const start = f2lCarryOverHistory(scrambleMoves, userMoves);
+    applySessionState({
+      lesson: 'pll',
+      sessionId: newId(),
+      scramble: start.scramble,
+      moves: start.moves,
+      resetCamera: false,
+      selfPractice: false,
+      keepRevision: 0,
+      maxAssist: 0,
+      completed: [],
+    });
+    return;
+  }
+  lastPLLPracticeCase = undefined;
+  startFreshPLLLesson(defaultFullPLLScramble(), false);
+}
+
 function enterCrossLesson(): void {
   pendingHandoff = undefined;
   startFreshLesson(['F', 'D'], false);
@@ -1450,7 +1768,7 @@ function generateUnsolvedCrossScramble(): string[] {
 // Carried-over F2L sessions bake the full history into scrambleMoves and start with userMoves = [].
 function lastPlayerMove(): string | undefined {
   if (userMoves.length === 0) return undefined;
-  if (lessonKind === 'oll') return userMoves.at(-1);
+  if (lessonKind === 'oll' || lessonKind === 'pll') return userMoves.at(-1);
   const hasInitialZ2 = isF2LLesson(lessonKind)
     ? f2lNeedsInitialZ2(scrambleMoves, userMoves, targetCenter)
     : userMoves[0] === 'z2';
@@ -1492,7 +1810,14 @@ async function startDemo(): Promise<void> {
   if (renderer.isAnimating || !controller.inputEnabled) return;
   bumpAssistance(3);
   let demoMoves: string[] | undefined;
-  if (lessonKind === 'oll') {
+  if (lessonKind === 'pll') {
+    if (pllPlan?.remaining.length) {
+      demoMoves = pllPlan.remaining.slice();
+    } else {
+      const step = await requestPLLAnalysis('hint');
+      demoMoves = step?.moves.slice();
+    }
+  } else if (lessonKind === 'oll') {
     if (ollPlan?.remaining.length) {
       demoMoves = ollPlan.remaining.slice();
     } else {
@@ -1543,6 +1868,19 @@ async function setAssistanceLevel(level: 0 | 1 | 2): Promise<void> {
   }
   bumpAssistance(level);
   noAltNotice = false;
+  if (lessonKind === 'pll') {
+    if (pllPlan?.remaining.length) {
+      renderState();
+      return;
+    }
+    const rec = recognizePLL(controller.cube.state, targetCenter, frontCenter);
+    if (!rec.f2lSolved || !rec.ollSolved) {
+      renderState();
+      return;
+    }
+    await requestPLLAnalysis('hint');
+    return;
+  }
   if (lessonKind === 'oll') {
     if (ollPlan?.remaining.length) {
       renderState();
@@ -1594,6 +1932,62 @@ renderer.onContextChange = available => {
 controller.onMoveApplied(({ move }) => {
   if (isUndoing) return;
   const nowCube = controller.cube;
+
+  if (lessonKind === 'pll') {
+    userMoves.push(move);
+    revision += 1;
+    pendingHandoff = undefined;
+    customFooterNote = '';
+    progressCleared = false;
+    noAltNotice = false;
+    pllTransitionNote = undefined;
+
+    const advanced = pllPlan ? advancePLLPlan(pllPlan, move, nowCube) : undefined;
+    if (advanced && advanced.remaining.length > 0) {
+      // Preserve guided algorithm mid-sequence even while M/E/S temporarily shifts centers.
+      pllPlan = advanced;
+      pllAltRing = [];
+      pllAltIndex = 0;
+      pllAltBaseCube = undefined;
+      pllAltLoadedForRev = -1;
+      lastStatus = 'ready';
+      persistProgress();
+      renderState();
+      return;
+    }
+
+    pllPlan = undefined;
+    pllAltRing = [];
+    pllAltIndex = 0;
+    pllAltBaseCube = undefined;
+    pllAltLoadedForRev = -1;
+
+    if (nowCube.isSolved()) {
+      pllPrevPhase = 'done';
+      recordCompletionIfFinished();
+      renderState();
+      return;
+    }
+
+    const rec = recognizePLL(nowCube.state, targetCenter, frontCenter);
+    if (pllPrevPhase === 'corners' && rec.phase === 'edges') pllTransitionNote = 'corners';
+    else if ((pllPrevPhase === 'corners' || pllPrevPhase === 'edges') && rec.phase === 'auf') pllTransitionNote = 'edges';
+    pllPrevPhase = rec.phase;
+
+    persistProgress();
+    if (!rec.f2lSolved || !rec.ollSolved) {
+      lastStatus = 'unsupported';
+      renderState();
+      return;
+    }
+    if (assistance >= 1) {
+      void requestPLLAnalysis(whyOpen ? 'why' : 'hint');
+    } else {
+      lastStatus = 'idle';
+      renderState();
+    }
+    return;
+  }
 
   if (lessonKind === 'oll') {
     userMoves.push(move);
@@ -1774,7 +2168,10 @@ button('start-from-current').onclick = () => {
 };
 
 button('preset-rd').onclick = () => {
-  if (lessonKind === 'oll') {
+  if (lessonKind === 'pll') {
+    lastPLLPracticeCase = undefined;
+    startFreshPLLLesson(defaultFullPLLScramble(), false);
+  } else if (lessonKind === 'oll') {
     const picked = generateRandomOLLPractice('edges');
     lastOLLPracticeCase = { caseId: picked.caseId, auf: picked.auf };
     startFreshOLLLesson(picked.scramble, false);
@@ -1783,7 +2180,12 @@ button('preset-rd').onclick = () => {
   else startFreshLesson(['R', 'D'], false);
 };
 button('preset-fd').onclick = () => {
-  if (lessonKind === 'oll') {
+  if (lessonKind === 'pll') {
+    const avoidRotation = lastPLLPracticeCase?.caseId === 'auf_only' ? lastPLLPracticeCase.rotation : undefined;
+    const picked = buildPLLPracticeScramble('auf_only', { avoidRotation });
+    lastPLLPracticeCase = { caseId: picked.caseId, rotation: picked.rotation };
+    startFreshPLLLesson(picked.scramble, false);
+  } else if (lessonKind === 'oll') {
     const picked = generateRandomOLLPractice('corners');
     lastOLLPracticeCase = { caseId: picked.caseId, auf: picked.auf };
     startFreshOLLLesson(picked.scramble, false);
@@ -1792,7 +2194,11 @@ button('preset-fd').onclick = () => {
   else startFreshLesson(['F', 'D'], false);
 };
 button('new-scramble').onclick = () => {
-  if (lessonKind === 'oll') {
+  if (lessonKind === 'pll') {
+    const picked = generateRandomPLLPractice('full');
+    lastPLLPracticeCase = undefined;
+    startFreshPLLLesson(picked.scramble, false);
+  } else if (lessonKind === 'oll') {
     const picked = generateRandomOLLPractice('all');
     lastOLLPracticeCase = { caseId: picked.caseId, auf: picked.auf };
     startFreshOLLLesson(picked.scramble, false);
@@ -1810,8 +2216,21 @@ button('coach-next-oll').onclick = () => {
   }
   enterOLLLesson(true, true);
 };
+button('coach-next-pll').onclick = () => {
+  if (demo || renderer.isAnimating || !controller.inputEnabled) return;
+  const rec = recognizeOLL(controller.cube.state, targetCenter, frontCenter);
+  if (!isOLLComplete(rec) && !controller.cube.isSolved()) {
+    renderState();
+    return;
+  }
+  enterPLLLesson(true, true);
+};
 button('coach-blind-next').onclick = () => {
-  if (lessonKind === 'oll') {
+  if (lessonKind === 'pll') {
+    const picked = generateRandomPLLPractice('full');
+    lastPLLPracticeCase = undefined;
+    startFreshPLLLesson(picked.scramble, true);
+  } else if (lessonKind === 'oll') {
     const picked = generateRandomOLLPractice('all');
     lastOLLPracticeCase = { caseId: picked.caseId, auf: picked.auf };
     startFreshOLLLesson(picked.scramble, true);
@@ -1831,7 +2250,10 @@ button('coach-why').onclick = async () => {
   if (whyOpen) {
     if (assistance < 1) assistance = 1;
     bumpAssistance(1);
-    if (lessonKind === 'oll') {
+    if (lessonKind === 'pll') {
+      if (pllPlan) renderState();
+      else await requestPLLAnalysis('why');
+    } else if (lessonKind === 'oll') {
       if (ollPlan) renderState();
       else await requestOLLAnalysis('why');
     } else if (isF2LLesson(lessonKind)) {
@@ -1851,6 +2273,19 @@ button('coach-alt').onclick = async () => {
   if (demo || renderer.isAnimating || !controller.inputEnabled) return;
   if (assistance < 1) assistance = 1;
   bumpAssistance(1);
+  if (lessonKind === 'pll') {
+    if (pllAltLoadedForRev === revision && pllAltRing.length > 1 && pllAltBaseCube) {
+      pllAltIndex = (pllAltIndex + 1) % pllAltRing.length;
+      pllPlan = createPLLPlanState(pllAltRing[pllAltIndex]!, pllAltBaseCube);
+      noAltNotice = false;
+      peekReturnPose = undefined;
+      renderState();
+      return;
+    }
+    peekReturnPose = undefined;
+    await requestPLLAnalysis('alternative');
+    return;
+  }
   if (lessonKind === 'oll') {
     if (ollAltLoadedForRev === revision && ollAltRing.length > 1 && ollAltBaseCube) {
       ollAltIndex = (ollAltIndex + 1) % ollAltRing.length;
@@ -1899,6 +2334,9 @@ button('peek').onclick = () => {
   if (peekReturnPose) {
     renderer.setCameraPose(peekReturnPose);
     peekReturnPose = undefined;
+  } else if (lessonKind === 'pll') {
+    const sticker = pllPlan?.focus[0] ?? recognizePLL(controller.cube.state, targetCenter, frontCenter).focus[0];
+    if (sticker !== undefined) peekReturnPose = renderer.peekSticker(sticker);
   } else if (lessonKind === 'oll') {
     const sticker = ollPlan?.focus[0] ?? recognizeOLL(controller.cube.state, targetCenter, frontCenter).focus[0];
     if (sticker !== undefined) peekReturnPose = renderer.peekSticker(sticker);
@@ -1943,7 +2381,15 @@ button('undo').onclick = () => {
   ollAltBaseCube = undefined;
   ollAltLoadedForRev = -1;
   ollEdgesJustSolved = false;
-  if (lessonKind === 'oll') {
+  pllPlan = undefined;
+  pllAltRing = [];
+  pllAltIndex = 0;
+  pllAltBaseCube = undefined;
+  pllAltLoadedForRev = -1;
+  pllTransitionNote = undefined;
+  if (lessonKind === 'pll') {
+    pllPrevPhase = recognizePLL(controller.cube.state, targetCenter, frontCenter).phase;
+  } else if (lessonKind === 'oll') {
     ollPrevPhase = recognizeOLL(controller.cube.state, targetCenter, frontCenter).phase;
   } else if (isF2LLesson(lessonKind)) {
     const rec = recognizeF2L(controller.cube.state, targetCenter);
@@ -1965,7 +2411,7 @@ button('restart').onclick = () => {
   applySessionState({
     lesson: lessonKind,
     scramble: scrambleMoves,
-    moves: lessonKind === 'oll'
+    moves: lessonKind === 'oll' || lessonKind === 'pll'
       ? []
       : isF2L ? f2lRestartMoves(scrambleMoves, userMoves, targetCenter) : ['z2'],
     selfPractice,
@@ -2028,12 +2474,12 @@ window.addEventListener('pagehide', event => {
   }
 });
 
-// Bootstrapping: URL ?lesson=oll|f2l|f2l-four|cross → Handoff from Home → IndexedDB / Tab Backup → Default starter
+// Bootstrapping: URL ?lesson=pll|oll|f2l|f2l-four|cross → Handoff from Home → IndexedDB / Tab Backup → Default starter
 async function bootstrap(): Promise<void> {
   const requestedLesson = ((): CoachLessonKind | undefined => {
     try {
       const p = new URLSearchParams(location.search).get('lesson');
-      return p === 'oll' || p === 'f2l' || p === 'f2l-four' || p === 'cross' ? p : undefined;
+      return p === 'pll' || p === 'oll' || p === 'f2l' || p === 'f2l-four' || p === 'cross' ? p : undefined;
     } catch { return undefined; }
   })();
   if (requestedLesson) lessonKind = requestedLesson;
@@ -2059,6 +2505,40 @@ async function bootstrap(): Promise<void> {
     ? (!activeId || tabBackup.sessionId === activeId)
     : (tabBackup.sessionId === best.sessionId && tabBackup.revision > best.revision))) {
     best = tabBackup;
+  }
+
+  if (requestedLesson === 'pll') {
+    if (best && best.method === method && best.lessonId === PLL_LESSON_ID) {
+      applySessionState({
+        lesson: 'pll',
+        sessionId: best.sessionId,
+        scramble: best.scrambleMoves,
+        moves: best.userMoves,
+        keepRevision: best.revision,
+        maxAssist: best.assistance,
+        completed: best.completed,
+      });
+      return;
+    }
+    if (handoff) {
+      const moves = cfopMoves(handoff.scrambleMoves, handoff.userMoves);
+      const probe = new Cube(3).applyMoves([...handoff.scrambleMoves, ...moves]);
+      const rec = recognizePLL(probe.state, targetCenter, frontCenter);
+      if (rec.f2lSolved && rec.ollSolved) {
+        const start = f2lCarryOverHistory(handoff.scrambleMoves, moves);
+        applySessionState({
+          lesson: 'pll',
+          sessionId: handoff.sessionId,
+          scramble: start.scramble,
+          moves: start.moves,
+          keepRevision: 0,
+        });
+        return;
+      }
+    }
+    lastPLLPracticeCase = undefined;
+    startFreshPLLLesson(defaultFullPLLScramble(), false);
+    return;
   }
 
   if (requestedLesson === 'oll') {
@@ -2149,15 +2629,18 @@ async function bootstrap(): Promise<void> {
 
   const isBestNonCross = best?.lessonId === F2L_LESSON_ID
     || best?.lessonId === F2L_FOUR_LESSON_ID
-    || best?.lessonId === OLL_LESSON_ID;
+    || best?.lessonId === OLL_LESSON_ID
+    || best?.lessonId === PLL_LESSON_ID;
   if (best && (!requestedLesson || (requestedLesson === 'cross' && !isBestNonCross))) {
     // Fork the old lesson. Never relabel or overwrite its saved record.
     const legacy = best.method !== method;
-    const restoredLesson: CoachLessonKind = !legacy && best.lessonId === OLL_LESSON_ID
-      ? 'oll'
-      : !legacy && best.lessonId === F2L_FOUR_LESSON_ID
-        ? 'f2l-four'
-        : !legacy && best.lessonId === F2L_LESSON_ID ? 'f2l' : 'cross';
+    const restoredLesson: CoachLessonKind = !legacy && best.lessonId === PLL_LESSON_ID
+      ? 'pll'
+      : !legacy && best.lessonId === OLL_LESSON_ID
+        ? 'oll'
+        : !legacy && best.lessonId === F2L_FOUR_LESSON_ID
+          ? 'f2l-four'
+          : !legacy && best.lessonId === F2L_LESSON_ID ? 'f2l' : 'cross';
     applySessionState({
       lesson: restoredLesson,
       sessionId: legacy ? newId() : best.sessionId,
