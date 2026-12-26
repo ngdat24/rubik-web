@@ -21,6 +21,7 @@ it('unlocks all CFOP tracks (Cross, F2L, OLL, PLL) in Learning Hub', () => {
     'cfop-oll': true,
     'cfop-pll': true,
     'cfop-run': true,
+    'cfop-ll-trainer': true,
   });
 });
 

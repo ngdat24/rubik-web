@@ -283,6 +283,90 @@ html[data-theme="christmas"] .panel {
 .choice-bar p { margin: 0; font-size: 13px; color: var(--text-soft) }
 .choice-actions { display: flex; gap: 8px }
 
+.ll-trainer-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ll-kind-row,
+.ll-action-row,
+.ll-hint-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.ll-mode-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+.panel .ll-mode-row button {
+  padding: 0 6px;
+  min-height: 36px;
+  font-size: 12px;
+}
+.ll-kind-row [aria-pressed="true"],
+.ll-mode-row [aria-pressed="true"] {
+  background: linear-gradient(var(--panel-hover), var(--panel-hover)) padding-box, var(--aurora-gradient) border-box;
+  border: 1px solid transparent;
+  box-shadow: var(--aurora-glow);
+}
+.ll-select-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ll-select-wrap .section-label { margin-bottom: 0 }
+.ll-select {
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: var(--radius-btn);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font: 600 13px/1.3 var(--font-sans);
+}
+.ll-guess-box {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-btn);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ll-guess-box .section-label { margin-bottom: 0 }
+.ll-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.panel .ll-choice-btn[data-result="correct"] {
+  border-color: var(--aurora-teal);
+  background: var(--tier-blue-bg);
+  color: var(--aurora-teal);
+}
+.panel .ll-choice-btn[data-result="wrong"] {
+  border-color: var(--aurora-amber);
+  color: var(--tier-gold);
+}
+.ll-answer-desc {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+  color: var(--text-soft);
+}
+.ll-stats-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+@media (max-width: 440px) {
+  .ll-mode-row {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
 .scramble-bar {
   background: var(--surface);
   border: 1px solid var(--line);

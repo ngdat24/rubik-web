@@ -25,6 +25,18 @@ import {
   cfopMoves, clearHandoffIfCommitted, clearTabProgress, readActiveSessionId, readHandoff, readTabBackup, saveActiveSessionId, saveTabBackup,
 } from './coach/handoff.js';
 import type { CoachHandoff } from './coach/handoff.js';
+import { LL_GROUPS } from './coach/ll-cases.js';
+import type { LLCase, LLKind } from './coach/ll-cases.js';
+import {
+  buildLLChoices, checkLLSolved, describeLLCase, llPreset, pickNextLLCase, recognizeLLCase,
+  scoreLLRound, startLLRound,
+} from './coach/ll-trainer.js';
+import type { LLRound, LLStats } from './coach/ll-trainer.js';
+import {
+  advanceLLHintChunk, applyLLGuess, canGuessLLRound, casesForLLKind, evaluateLLCubeStatus,
+  groupsForLLKind, nextLLRotation, readLLStats, splitLLClusters, summarizeLLStats, writeLLStats,
+} from './coach/ll-ui.js';
+import type { LLPracticeMode } from './coach/ll-ui.js';
 import { recognizeOLL } from './coach/oll.js';
 import {
   advanceOLLPlan, buildOLLPracticeScramble, createOLLPlanState, formatAufTurn, formatEquivalentAufList,
@@ -73,6 +85,22 @@ let lang: CoachLang = readCoachLang();
 let lessonKind: CoachLessonKind = 'cross';
 let fullRun = false;
 let cfopStage: CFOPStage = 'cross';
+let llTrainer = false;
+let llKind: LLKind = 'oll';
+let llMode: LLPracticeMode = 'mix';
+let llGroup: LLCase['group'] = 'dot';
+let llStats: LLStats = readLLStats();
+let llStatsPersisted = true;
+let llRound: LLRound | undefined;
+let llRotation = 0;
+let llOffset = 0;
+let llSetupMoves: string[] = [];
+let llUserMoves: string[] = [];
+let llChoices: LLCase[] = [];
+let llSolution: ReturnType<typeof recognizeLLCase> | undefined;
+let llClusters: string[][] = [];
+let llChunksShown = 0;
+let llWeakEmpty = false;
 let sessionId = newId();
 let revision = 0;
 let requestSeq = 0;
@@ -165,7 +193,7 @@ function currentLessonId(): string {
 function syncLessonUrl(): void {
   try {
     const url = new URL(location.href);
-    url.searchParams.set('lesson', fullRun ? 'cfop' : lessonKind);
+    url.searchParams.set('lesson', llTrainer ? 'll' : fullRun ? 'cfop' : lessonKind);
     history.replaceState(history.state, '', url);
   } catch { /* Non-browser environments. */ }
 }
@@ -261,7 +289,7 @@ function buildRecord(): ProgressRecord {
 
 function persistProgress(immediate = false): void {
   clearTimeout(saveTimer);
-  if (!lessonReady || disposed || demo || progressCleared) return;
+  if (llTrainer || !lessonReady || disposed || demo || progressCleared) return;
   const gen = saveGen;
   const run = () => {
     if (disposed || demo || progressCleared || gen !== saveGen) return;
@@ -309,6 +337,10 @@ function bumpAssistance(level: 1 | 2 | 3): void {
 function renderStorageNotice(): void {
   const c = copy();
   const node = el('coach-storage-notice');
+  if (llTrainer) {
+    node.textContent = llStatsPersisted ? c.llStorageLocalNote : c.llStorageMemoryNote;
+    return;
+  }
   if (customFooterNote) {
     node.textContent = customFooterNote;
     return;
@@ -330,28 +362,31 @@ function renderHubTracks(): void {
     item.className = 'hub-item';
     item.disabled = !track.active;
     item.dataset.active = String(track.active);
-    const isCurrent = (track.id === 'cfop-run' && fullRun)
-      || (!fullRun && track.id === 'cfop-cross' && lessonKind === 'cross')
-      || (!fullRun && track.id === 'cfop-f2l' && lessonKind === 'f2l')
-      || (!fullRun && track.id === 'cfop-f2l-four' && lessonKind === 'f2l-four')
-      || (!fullRun && track.id === 'cfop-oll' && lessonKind === 'oll')
-      || (!fullRun && track.id === 'cfop-pll' && lessonKind === 'pll');
+    const isCurrent = (track.id === 'cfop-ll-trainer' && llTrainer)
+      || (!llTrainer && track.id === 'cfop-run' && fullRun)
+      || (!llTrainer && !fullRun && track.id === 'cfop-cross' && lessonKind === 'cross')
+      || (!llTrainer && !fullRun && track.id === 'cfop-f2l' && lessonKind === 'f2l')
+      || (!llTrainer && !fullRun && track.id === 'cfop-f2l-four' && lessonKind === 'f2l-four')
+      || (!llTrainer && !fullRun && track.id === 'cfop-oll' && lessonKind === 'oll')
+      || (!llTrainer && !fullRun && track.id === 'cfop-pll' && lessonKind === 'pll');
     item.dataset.current = String(isCurrent);
     item.innerHTML = `<span><span class="hub-item-title">${track.title[lang]}</span><span class="hub-item-sub">${track.subtitle[lang]}</span></span><span class="hub-tag ${track.active ? 'hub-tag-open' : ''}">${track.active ? c.activeTag : c.soonTag}</span>`;
     if (track.active) {
       item.onclick = () => {
         (el('learning-hub') as HTMLDetailsElement).open = false;
-        if (track.id === 'cfop-run' && !fullRun) {
+        if (track.id === 'cfop-ll-trainer' && !llTrainer) {
+          enterLLTrainerLesson();
+        } else if (track.id === 'cfop-run' && (llTrainer || !fullRun)) {
           enterCFOPRunLesson();
-        } else if (track.id === 'cfop-pll' && (fullRun || lessonKind !== 'pll')) {
+        } else if (track.id === 'cfop-pll' && (llTrainer || fullRun || lessonKind !== 'pll')) {
           enterPLLLesson(true, false);
-        } else if (track.id === 'cfop-oll' && (fullRun || lessonKind !== 'oll')) {
+        } else if (track.id === 'cfop-oll' && (llTrainer || fullRun || lessonKind !== 'oll')) {
           enterOLLLesson(true, false);
-        } else if (track.id === 'cfop-f2l-four' && (fullRun || lessonKind !== 'f2l-four')) {
+        } else if (track.id === 'cfop-f2l-four' && (llTrainer || fullRun || lessonKind !== 'f2l-four')) {
           enterF2LFourLesson(true);
-        } else if (track.id === 'cfop-f2l' && (fullRun || lessonKind !== 'f2l')) {
+        } else if (track.id === 'cfop-f2l' && (llTrainer || fullRun || lessonKind !== 'f2l')) {
           enterF2LLesson(true);
-        } else if (track.id === 'cfop-cross' && (fullRun || lessonKind !== 'cross')) {
+        } else if (track.id === 'cfop-cross' && (llTrainer || fullRun || lessonKind !== 'cross')) {
           enterCrossLesson();
         }
       };
@@ -404,15 +439,17 @@ function renderStaticText(): void {
   const isPLL = lessonKind === 'pll';
   document.documentElement.lang = lang;
   document.title = c.pageTitle;
-  el('milestone-badge').textContent = fullRun
-    ? c.cfopMilestoneBadge
-    : isPLL
-      ? c.pllMilestoneBadge
-      : isOLL
-        ? c.ollMilestoneBadge
-        : isF2LFour
-          ? c.f2lFourMilestoneBadge
-          : isF2L ? c.f2lMilestoneBadge : c.milestoneBadge;
+  el('milestone-badge').textContent = llTrainer
+    ? c.llMilestoneBadge
+    : fullRun
+      ? c.cfopMilestoneBadge
+      : isPLL
+        ? c.pllMilestoneBadge
+        : isOLL
+          ? c.ollMilestoneBadge
+          : isF2LFour
+            ? c.f2lFourMilestoneBadge
+            : isF2L ? c.f2lMilestoneBadge : c.milestoneBadge;
   el('local-badge').textContent = c.localBadge;
   const langBtn = document.getElementById('coach-lang');
   if (langBtn) {
@@ -427,15 +464,17 @@ function renderStaticText(): void {
   el('hub-summary').textContent = c.hubSummary;
   el('scope-notice').textContent = c.scopeNotice;
   el('lesson-eyebrow').textContent = `${method.toUpperCase()}  /  3 × 3`;
-  el('lesson-heading').textContent = fullRun
-    ? c.cfopHeading
-    : isPLL
-      ? c.pllHeading
-      : isOLL
-        ? c.ollHeading
-        : isF2LFour
-          ? c.f2lFourHeading
-          : isF2L ? c.f2lHeading : (lang === 'vi' ? 'Cross trắng' : 'White Cross');
+  el('lesson-heading').textContent = llTrainer
+    ? c.llHeading
+    : fullRun
+      ? c.cfopHeading
+      : isPLL
+        ? c.pllHeading
+        : isOLL
+          ? c.ollHeading
+          : isF2LFour
+            ? c.f2lFourHeading
+            : isF2L ? c.f2lHeading : (lang === 'vi' ? 'Cross trắng' : 'White Cross');
   el('handoff-text').textContent = c.startSourcePrompt;
   button('start-from-scramble').textContent = c.startFromScramble;
   button('start-from-current').textContent = c.startFromCurrent;
@@ -506,6 +545,18 @@ function renderStaticText(): void {
         : isF2LFour
           ? c.f2lFourTryNewBlindBtn
           : isF2L ? c.f2lTryNewBlindBtn : c.tryNewBlindBtn;
+  button('ll-kind-oll').textContent = c.llKindOll;
+  button('ll-kind-pll').textContent = c.llKindPll;
+  button('ll-mode-mix').textContent = c.llModeMix;
+  button('ll-mode-group').textContent = c.llModeGroup;
+  button('ll-mode-weak').textContent = c.llModeWeak;
+  button('ll-mode-specific').textContent = c.llModeSpecific;
+  el('ll-group-label').textContent = c.llGroupLabel;
+  el('ll-case-label').textContent = c.llCaseLabel;
+  button('ll-rotate-u').textContent = c.llRotateUBtn;
+  button('ll-next-case').textContent = c.llNextCaseBtn;
+  el('ll-guess-label').textContent = c.llGuessLabel;
+  el('ll-answer-heading').textContent = c.llAnswerHeading;
   button('coach-clear-progress').textContent = c.clearProgressBtn;
   el('why-heading').textContent = isPLL ? c.pllWhyHeading : isOLL ? c.ollWhyHeading : isF2L ? c.f2lWhyHeading : c.whyHeading;
   renderHubTracks();
@@ -526,6 +577,11 @@ function updateKeyHint(): void {
   }
   pendingView = faces;
   const cube = controller.cube;
+  if (llTrainer) {
+    const liveSolved = Boolean(llRound && checkLLSolved(cube, llRound.item.kind));
+    el('key-hint').textContent = liveSolved ? copy().keyHintDone : copy().keyHintWaiting;
+    return;
+  }
   const finished = isLessonFinished(cube);
   if (finished) {
     el('key-hint').textContent = copy().keyHintDone;
@@ -931,6 +987,11 @@ function renderExplanation(): void {
 function applyVisualOverlays(): void {
   if (demo || renderer.isAnimating || !controller.inputEnabled) return;
   const cube = controller.cube;
+  if (llTrainer) {
+    const liveSolved = Boolean(llRound && checkLLSolved(cube, llRound.item.kind));
+    el('key-hint').textContent = liveSolved ? copy().keyHintDone : copy().keyHintWaiting;
+    return;
+  }
   const finished = isLessonFinished(cube);
   if (finished || assistance === 0) {
     pieceArrow.clear();
@@ -1063,10 +1124,195 @@ function applyVisualOverlays(): void {
   }
 }
 
+function setCfopElementsHidden(hidden: boolean): void {
+  const cfopSelectors = ['.scramble-bar', '.assist-section', '.step', '.intent-row', '.legend'];
+  for (const sel of cfopSelectors) {
+    const node = document.querySelector<HTMLElement>(sel);
+    if (node) node.hidden = hidden;
+  }
+  button('coach-clear-progress').hidden = hidden;
+  if (hidden) {
+    for (const id of [
+      'handoff-bar',
+      'cfop-run-section',
+      'f2l-slot-section',
+      'f2l-drill-section',
+      'oll-section',
+      'pll-section',
+      'self-practice-banner',
+      'retry-wrap',
+      'peek',
+      'step-cluster',
+      'why-box',
+      'completion-card',
+    ]) {
+      el(id).hidden = true;
+    }
+  }
+}
+
+function populateLLSelects(): void {
+  const groups = groupsForLLKind(llKind);
+  if (!groups.includes(llGroup)) llGroup = groups[0] ?? 'dot';
+  const groupSelect = el('ll-group-select') as HTMLSelectElement;
+  groupSelect.innerHTML = '';
+  for (const g of groups) {
+    const opt = document.createElement('option');
+    opt.value = g;
+    const labels = LL_GROUPS[g];
+    opt.textContent = labels ? labels[lang === 'vi' ? 0 : 1] : g;
+    if (g === llGroup) opt.selected = true;
+    groupSelect.append(opt);
+  }
+
+  const cases = casesForLLKind(llKind);
+  const caseSelect = el('ll-case-select') as HTMLSelectElement;
+  const currentSelected = llMode === 'specific' && llRound?.item.kind === llKind
+    ? llRound.item.id
+    : (cases.some(c => c.id === caseSelect.value) ? caseSelect.value : cases[0]?.id ?? '');
+  caseSelect.innerHTML = '';
+  for (const item of cases) {
+    const opt = document.createElement('option');
+    opt.value = item.id;
+    opt.textContent = item.id;
+    if (item.id === currentSelected) opt.selected = true;
+    caseSelect.append(opt);
+  }
+}
+
+function renderLLTrainerState(busy: boolean): void {
+  const c = copy();
+  setCfopElementsHidden(true);
+  el('ll-trainer-section').hidden = false;
+
+  button('ll-kind-oll').setAttribute('aria-pressed', String(llKind === 'oll'));
+  button('ll-kind-pll').setAttribute('aria-pressed', String(llKind === 'pll'));
+  button('ll-mode-mix').setAttribute('aria-pressed', String(llMode === 'mix'));
+  button('ll-mode-group').setAttribute('aria-pressed', String(llMode === 'group'));
+  button('ll-mode-weak').setAttribute('aria-pressed', String(llMode === 'weak'));
+  button('ll-mode-specific').setAttribute('aria-pressed', String(llMode === 'specific'));
+
+  el('ll-group-wrap').hidden = llMode !== 'group';
+  el('ll-case-wrap').hidden = llMode !== 'specific';
+  populateLLSelects();
+
+  const locked = busy || Boolean(demo);
+  for (const id of ['ll-kind-oll', 'll-kind-pll', 'll-mode-mix', 'll-mode-group', 'll-mode-weak', 'll-mode-specific', 'll-next-case']) {
+    button(id).disabled = locked;
+  }
+  (el('ll-group-select') as HTMLSelectElement).disabled = locked;
+  (el('ll-case-select') as HTMLSelectElement).disabled = locked;
+  button('ll-rotate-u').disabled = locked || !llRound;
+
+  const guessBox = el('ll-guess-box');
+  const choicesEl = el('ll-choices');
+  choicesEl.innerHTML = '';
+  const liveSolved = Boolean(llRound && checkLLSolved(controller.cube, llRound.item.kind));
+  el('ll-guess-label').textContent = llMode === 'specific' ? c.llGuessDisabledSpecific : c.llGuessLabel;
+  if (llRound) {
+    guessBox.hidden = false;
+    const guessLocked = locked || !canGuessLLRound(llMode, llRound);
+    for (const choice of llChoices) {
+      const id = choice.id;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'll-choice-btn';
+      btn.textContent = id;
+      btn.dataset.caseId = id;
+      btn.disabled = guessLocked;
+      if (llRound.guess) {
+        if (id === llRound.item.id) btn.dataset.result = 'correct';
+        else if (id === llRound.guess) btn.dataset.result = 'wrong';
+      }
+      btn.onclick = () => {
+        if (demo || renderer.isAnimating) return;
+        if (!applyLLGuess(llMode, llRound, llStats, id)) return;
+        llStatsPersisted = writeLLStats(llStats);
+        renderState();
+      };
+      choicesEl.append(btn);
+    }
+  } else {
+    guessBox.hidden = true;
+  }
+
+  const hintBtn = button('ll-hint-chunk');
+  const totalChunks = llClusters.length;
+  hintBtn.textContent = c.llHintChunkBtn(llChunksShown, totalChunks);
+  hintBtn.disabled = locked || !llRound || totalChunks === 0 || llChunksShown >= totalChunks;
+
+  const demoBtn = button('ll-demo');
+  demoBtn.setAttribute('aria-pressed', String(Boolean(demo)));
+  demoBtn.textContent = demo ? c.llStopDemoBtn : c.llDemoBtn;
+  demoBtn.disabled = !demo && (busy || !llRound || !llSolution?.moves.length);
+
+  const answerCard = el('ll-answer-card');
+  if (llRound && (llChunksShown > 0 || llRound.revealed || liveSolved)) {
+    answerCard.hidden = false;
+    el('ll-answer-desc').textContent = describeLLCase(llRound.item, lang);
+    const shownCount = llChunksShown > 0
+      ? llChunksShown
+      : (liveSolved && !llRound.revealed ? totalChunks : 1);
+    const visibleMoves = llClusters
+      .slice(0, Math.min(totalChunks, shownCount))
+      .map(chunk => chunk.map(displayMove3x3).join(' '))
+      .join('  ·  ');
+    el('ll-answer-moves').textContent = visibleMoves || llRound.item.algorithm.map(displayMove3x3).join(' ');
+    el('ll-answer-source').textContent = `${c.llSourceLabel}: ${llRound.item.source}`;
+  } else {
+    answerCard.hidden = true;
+  }
+
+  const summary = summarizeLLStats(llKind, llStats);
+  el('ll-stat-guess').textContent = c.llStatsGuess(summary.correct, summary.guesses);
+  el('ll-stat-solo').textContent = c.llStatsSolo(summary.solo, summary.solved);
+  el('ll-stat-hints').textContent = c.llStatsHints(summary.hints);
+  el('ll-stat-weak').textContent = c.llStatsWeak(summary.weakCount);
+
+  const statusBox = el('coach-status');
+  delete statusBox.dataset.tone;
+  if (llWeakEmpty) {
+    statusBox.textContent = c.llStatusWeakEmpty(llKind);
+    statusBox.dataset.tone = 'warn';
+  } else if (llRound && liveSolved) {
+    statusBox.textContent = llRound.revealed
+      ? c.llStatusSolvedHinted(llRound.item.id)
+      : c.llStatusSolvedSolo(llRound.item.id);
+    statusBox.dataset.tone = 'success';
+  } else if (llRound?.guess) {
+    if (llRound.guess === llRound.item.id) {
+      statusBox.textContent = c.llGuessCorrectMsg(llRound.item.id);
+      statusBox.dataset.tone = 'success';
+    } else {
+      statusBox.textContent = c.llGuessWrongMsg(llRound.guess, llRound.item.id);
+      statusBox.dataset.tone = 'warn';
+    }
+  } else if (llRound?.revealed) {
+    statusBox.textContent = c.llGuessLockedAfterReveal;
+  } else {
+    statusBox.textContent = c.llStatusPrompt(llKind);
+  }
+
+  button('undo').hidden = llUserMoves.length === 0 || Boolean(demo);
+  button('undo').disabled = locked;
+  button('restart').disabled = locked || !llRound;
+
+  pieceArrow.clear();
+  renderer.clearCoachOverlays();
+  renderStorageNotice();
+  updateKeyHint();
+}
+
 function renderState(): void {
   if (disposed) return;
   const c = copy();
   const busy = !controller.inputEnabled || renderer.isAnimating;
+  if (llTrainer) {
+    renderLLTrainerState(busy);
+    return;
+  }
+  el('ll-trainer-section').hidden = true;
+  setCfopElementsHidden(false);
   const cube = controller.cube;
   const solved = cube.isSolved();
   const isF2L = isF2LLesson(lessonKind);
@@ -1722,6 +1968,9 @@ function applySessionState(next: {
 }): boolean {
   stopDemo();
   client.cancel();
+  llTrainer = false;
+  llRound = undefined;
+  llWeakEmpty = false;
   if (!controller.loadHistory({ version: 1, scrambleMoves: next.scramble, userMoves: next.moves })) {
     lastStatus = 'invalid';
     renderState();
@@ -1980,6 +2229,127 @@ function enterCrossLesson(): void {
   startFreshLesson(['F', 'D'], false);
 }
 
+function loadLLCase(item: LLCase, rotation: number, offset: number, keepRound = false): void {
+  stopDemo();
+  client.cancel();
+  const setup = llPreset(item, rotation, offset);
+  if (!controller.loadHistory({ version: 1, scrambleMoves: setup, userMoves: [] })) return;
+  llSetupMoves = setup.slice();
+  llUserMoves = [];
+  llRotation = ((rotation % 4) + 4) % 4;
+  llOffset = ((offset % 4) + 4) % 4;
+  llSolution = recognizeLLCase(controller.cube);
+  const algMoves = llSolution?.moves ?? item.algorithm;
+  llClusters = splitLLClusters(algMoves);
+  if (!keepRound || !llRound || llRound.item.id !== item.id) {
+    llRound = startLLRound(item);
+    llChoices = buildLLChoices(item);
+    llChunksShown = 0;
+  } else {
+    llChunksShown = llRound.revealed ? Math.max(1, Math.min(llChunksShown, llClusters.length)) : 0;
+  }
+  llWeakEmpty = false;
+  renderer.setCameraPose(initialPose);
+  resetViewHint();
+  renderStaticText();
+  renderState();
+}
+
+function startNextLLRound(kind: LLKind, mode: LLPracticeMode, specificId?: string): void {
+  llKind = kind;
+  llMode = mode;
+  const groups = groupsForLLKind(kind);
+  if (!groups.includes(llGroup)) llGroup = groups[0] ?? 'dot';
+  const previousId = llRound?.item.kind === kind ? llRound.item.id : undefined;
+
+  let picked: LLCase | undefined;
+  if (mode === 'specific') {
+    const cases = casesForLLKind(kind);
+    picked = (specificId ? cases.find(c => c.id === specificId) : undefined) ?? cases[0];
+  } else {
+    picked = pickNextLLCase(kind, mode, llStats, mode === 'group' ? llGroup : undefined, previousId);
+  }
+
+  if (!picked) {
+    stopDemo();
+    client.cancel();
+    llRound = undefined;
+    llChoices = [];
+    llSolution = undefined;
+    llClusters = [];
+    llChunksShown = 0;
+    llSetupMoves = [];
+    llUserMoves = [];
+    llWeakEmpty = mode === 'weak';
+    renderStaticText();
+    renderState();
+    return;
+  }
+
+  const rotation = Math.floor(Math.random() * 4);
+  const offset = kind === 'pll' ? Math.floor(Math.random() * 4) : 0;
+  loadLLCase(picked, rotation, offset, false);
+}
+
+function enterLLTrainerLesson(kind: LLKind = llKind): void {
+  stopDemo();
+  client.cancel();
+  pendingHandoff = undefined;
+  llTrainer = true;
+  fullRun = false;
+  llStats = readLLStats();
+  llStatsPersisted = true;
+  syncLessonUrl();
+  startNextLLRound(kind, llMode);
+}
+
+function startLLDemo(): void {
+  if (demo) { stopDemo(); return; }
+  if (!llRound || renderer.isAnimating || !controller.inputEnabled) return;
+  if (!llRound.revealed && !llRound.solved) {
+    scoreLLRound(llRound, llStats, 'reveal');
+    llStatsPersisted = writeLLStats(llStats);
+  }
+  llChunksShown = Math.min(llClusters.length, Math.max(1, llChunksShown));
+
+  const liveMatch = llUserMoves.length > 0 ? recognizeLLCase(controller.cube) : undefined;
+  let copyCube: Cube;
+  let demoMoves: string[];
+  if (llUserMoves.length === 0 && llSolution?.moves.length) {
+    copyCube = controller.cube;
+    demoMoves = llSolution.moves.slice();
+  } else if (liveMatch?.moves.length) {
+    copyCube = controller.cube;
+    demoMoves = liveMatch.moves.slice();
+  } else if (llSolution?.moves.length) {
+    copyCube = new Cube(3).applyMoves(llSetupMoves);
+    demoMoves = llSolution.moves.slice();
+  } else {
+    renderState();
+    return;
+  }
+
+  const currentSnapshot = controller.cube.state.slice();
+  demo = { camera: renderer.getCameraPose(), state: currentSnapshot };
+  controller.lockInput(DEMO_LOCK);
+  try {
+    pieceArrow.clear();
+    renderer.clearCoachOverlays();
+    renderer.enableOrbit(false);
+    renderer.setSpeed(550);
+    renderer.setState(copyCube.state.slice());
+    const snapshots = demoMoves.map(move => {
+      copyCube.applyMove(move);
+      return { move, stateAfter: copyCube.state.slice() };
+    });
+    renderer.enqueueMoves(snapshots);
+    renderState();
+  } catch (error) {
+    stopDemo();
+    throw error;
+  }
+}
+
 function generateUnsolvedCrossScramble(): string[] {
   for (let i = 0; i < 32; i++) {
     const moves = scrambleAt(newId(), 3, i);
@@ -2163,6 +2533,15 @@ renderer.onContextChange = available => {
 controller.onMoveApplied(({ move }) => {
   if (isUndoing) return;
   const nowCube = controller.cube;
+
+  if (llTrainer) {
+    if (demo) return;
+    llUserMoves.push(move);
+    const { statsChanged } = evaluateLLCubeStatus(nowCube, llRound, llStats, Boolean(demo));
+    if (statsChanged) llStatsPersisted = writeLLStats(llStats);
+    renderState();
+    return;
+  }
 
   if (lessonKind === 'pll') {
     userMoves.push(move);
@@ -2665,6 +3044,22 @@ button('peek').onclick = () => {
 };
 
 button('undo').onclick = () => {
+  if (llTrainer) {
+    const last = llUserMoves.at(-1);
+    if (!last || !controller.inputEnabled || renderer.isAnimating || demo) return;
+    const inv = invert([last])[0]!;
+    isUndoing = true;
+    let applied = false;
+    try {
+      applied = controller.applyMove(inv, performance.now());
+    } finally {
+      isUndoing = false;
+    }
+    if (!applied) return;
+    llUserMoves.pop();
+    renderState();
+    return;
+  }
   const last = lastPlayerMove();
   if (!last || !controller.inputEnabled || renderer.isAnimating || demo) return;
   const inv = invert([last])[0]!;
@@ -2723,6 +3118,13 @@ button('undo').onclick = () => {
 };
 
 button('restart').onclick = () => {
+  if (llTrainer) {
+    if (!llRound || !controller.inputEnabled || renderer.isAnimating || demo) return;
+    if (!controller.loadHistory({ version: 1, scrambleMoves: llSetupMoves, userMoves: [] })) return;
+    llUserMoves = [];
+    renderState();
+    return;
+  }
   if (fullRun) {
     applySessionState({
       fullRun: true,
@@ -2747,6 +3149,70 @@ button('restart').onclick = () => {
     preferredSlotId: isF2L ? selectedF2LSlotId : undefined,
     drillSlotId,
   });
+};
+
+button('ll-kind-oll').onclick = () => {
+  if (demo || renderer.isAnimating || !controller.inputEnabled) return;
+  if (llKind === 'oll' && !llWeakEmpty) return;
+  startNextLLRound('oll', llMode);
+};
+button('ll-kind-pll').onclick = () => {
+  if (demo || renderer.isAnimating || !controller.inputEnabled) return;
+  if (llKind === 'pll' && !llWeakEmpty) return;
+  startNextLLRound('pll', llMode);
+};
+button('ll-mode-mix').onclick = () => {
+  if (demo || renderer.isAnimating || !controller.inputEnabled) return;
+  startNextLLRound(llKind, 'mix');
+};
+button('ll-mode-group').onclick = () => {
+  if (demo || renderer.isAnimating || !controller.inputEnabled) return;
+  startNextLLRound(llKind, 'group');
+};
+button('ll-mode-weak').onclick = () => {
+  if (demo || renderer.isAnimating || !controller.inputEnabled) return;
+  startNextLLRound(llKind, 'weak');
+};
+button('ll-mode-specific').onclick = () => {
+  if (demo || renderer.isAnimating || !controller.inputEnabled) return;
+  const select = el('ll-case-select') as HTMLSelectElement;
+  startNextLLRound(llKind, 'specific', select.value || undefined);
+};
+(el('ll-group-select') as HTMLSelectElement).onchange = event => {
+  if (demo || renderer.isAnimating || !controller.inputEnabled) return;
+  llGroup = (event.target as HTMLSelectElement).value as LLCase['group'];
+  if (llMode === 'group') startNextLLRound(llKind, 'group');
+};
+(el('ll-case-select') as HTMLSelectElement).onchange = event => {
+  if (demo || renderer.isAnimating || !controller.inputEnabled) return;
+  const chosenId = (event.target as HTMLSelectElement).value;
+  if (llMode === 'specific') startNextLLRound(llKind, 'specific', chosenId);
+};
+button('ll-rotate-u').onclick = () => {
+  if (!llRound || demo || renderer.isAnimating || !controller.inputEnabled) return;
+  const nextRot = nextLLRotation(llRotation);
+  loadLLCase(llRound.item, nextRot, llOffset, true);
+};
+button('ll-next-case').onclick = () => {
+  if (demo || renderer.isAnimating || !controller.inputEnabled) return;
+  if (llMode === 'specific') {
+    const cases = casesForLLKind(llKind);
+    const idx = llRound ? cases.findIndex(item => item.id === llRound!.item.id) : -1;
+    const nextItem = cases[(idx + 1) % cases.length];
+    startNextLLRound(llKind, 'specific', nextItem?.id);
+  } else {
+    startNextLLRound(llKind, llMode);
+  }
+};
+button('ll-hint-chunk').onclick = () => {
+  if (!llRound || demo || renderer.isAnimating || !controller.inputEnabled) return;
+  const next = advanceLLHintChunk(llRound, llStats, llChunksShown, llClusters.length);
+  llChunksShown = next.chunksShown;
+  if (next.statsChanged) llStatsPersisted = writeLLStats(llStats);
+  renderState();
+};
+button('ll-demo').onclick = () => {
+  startLLDemo();
 };
 
 button('coach-clear-progress').onclick = async () => {
@@ -2781,7 +3247,7 @@ const keyPoll = window.setInterval(updateKeyHint, 150);
 
 window.addEventListener('pagehide', event => {
   stopDemo();
-  if (lessonReady && !progressCleared) {
+  if (!llTrainer && lessonReady && !progressCleared) {
     const record = buildRecord();
     saveActiveSessionId(record.sessionId);
     saveTabBackup(record);
@@ -2809,11 +3275,18 @@ async function bootstrap(): Promise<void> {
     try { return new URLSearchParams(location.search).get('lesson'); }
     catch { return null; }
   })();
+  const requestedLL = rawLesson === 'll';
   const requestedCFOP = rawLesson === 'cfop';
   const requestedLesson: CoachLessonKind | undefined =
     rawLesson === 'pll' || rawLesson === 'oll' || rawLesson === 'f2l' || rawLesson === 'f2l-four' || rawLesson === 'cross'
       ? rawLesson
       : undefined;
+  if (requestedLL) {
+    llTrainer = true;
+    mountSharedHeader();
+    enterLLTrainerLesson('oll');
+    return;
+  }
   if (requestedCFOP) fullRun = true;
   else if (requestedLesson) lessonKind = requestedLesson;
 
