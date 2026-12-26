@@ -63,6 +63,14 @@
         <code id="scramble-display" class="scramble-code"></code>
       </div>
 
+      <div id="cfop-run-section" class="cfop-run-section" hidden>
+        <div class="cfop-run-head">
+          <span id="cfop-run-label" class="section-label">Tiến trình trên cùng một đề</span>
+          <span id="cfop-run-assist-badge" class="badge">Tự lực</span>
+        </div>
+        <ol id="cfop-run-steps" class="cfop-run-steps" aria-label="Tiến trình CFOP"></ol>
+      </div>
+
       <div id="f2l-slot-section" class="f2l-slot-section" hidden>
         <div class="f2l-slot-head">
           <span id="f2l-slots-label" class="section-label">Chọn khe F2L</span>
@@ -152,9 +160,14 @@
 
       <div id="completion-card" class="completion-card" hidden>
         <p id="completion-badge" class="completion-tag"></p>
+        <div id="cfop-summary" class="cfop-summary" hidden>
+          <span id="cfop-summary-title" class="cfop-summary-title">Tóm tắt từng chặng</span>
+          <ul id="cfop-summary-list" class="cfop-summary-list"></ul>
+        </div>
         <button id="coach-next-f2l" type="button" class="btn-primary" hidden>Học tiếp F2L · Giải 4 cặp</button>
         <button id="coach-next-oll" type="button" class="btn-primary" hidden>Học tiếp OLL · Hai bước</button>
         <button id="coach-next-pll" type="button" class="btn-primary" hidden>Học tiếp PLL · Hai bước & AUF</button>
+        <button id="coach-next-cfop" type="button" class="btn-primary" hidden>Thử tự giải trọn khối 3×3 (CFOP)</button>
         <button id="coach-blind-next" type="button" class="btn-primary">Thử tự làm scramble mới (ẩn gợi ý)</button>
       </div>
 

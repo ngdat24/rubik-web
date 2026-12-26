@@ -316,6 +316,109 @@ html[data-theme="christmas"] .panel {
   word-break: break-word;
 }
 
+.cfop-run-section {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-btn);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cfop-run-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cfop-run-head .section-label { margin-bottom: 0 }
+.cfop-run-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+.cfop-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 4px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  text-align: center;
+}
+.cfop-step[data-status="done"] {
+  border-color: var(--tier-blue-border);
+  background: var(--tier-blue-bg);
+  color: var(--aurora-teal);
+}
+.cfop-step[data-status="active"] {
+  background: linear-gradient(var(--panel-hover), var(--panel-hover)) padding-box, var(--aurora-gradient) border-box;
+  border: 1px solid transparent;
+  color: var(--text);
+  box-shadow: var(--aurora-glow);
+}
+.cfop-step-meta {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--muted);
+  line-height: 1.15;
+}
+.cfop-step[data-status="done"] .cfop-step-meta { color: var(--aurora-teal) }
+.cfop-step[data-assisted="true"] .cfop-step-meta { color: var(--tier-gold) }
+
+.cfop-summary {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-btn);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cfop-summary-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.cfop-summary-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+.cfop-summary-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 3px;
+  border-radius: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+}
+.cfop-summary-tag {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--aurora-teal);
+}
+.cfop-summary-item[data-assisted="true"] .cfop-summary-tag {
+  color: var(--tier-gold);
+}
+
 .f2l-slot-section {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -662,7 +765,7 @@ kbd {
 .oll-intro-card p { margin: 0 }
 
 .controls { display: flex; gap: 8px }
-#undo[hidden], [hidden] { display: none }
+#undo[hidden], .panel button[hidden], [hidden] { display: none }
 .panel-footer {
   border-top: 1px solid var(--line);
   padding-top: 10px;
