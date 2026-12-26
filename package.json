@@ -6,7 +6,7 @@
     "apps/*"
   ],
   "scripts": {
-    "test": "npm run test --workspaces",
+    "test": "node --test tools/pack-vercel.test.mjs && npm run test --workspaces",
     "typecheck": "npm run typecheck --workspaces",
     "lint": "npm run lint --workspaces --if-present",
     "check:ui": "node tools/check-ui-guardrails.mjs",
@@ -23,6 +23,7 @@
     "test:time-limit": "node --test server/time-limit.test.mjs server/time-limit-browser.test.mjs"
   },
   "devDependencies": {
+    "pngjs": "7.0.0",
     "postcss": "8.5.32",
     "typescript": "^5.0.0"
   }
