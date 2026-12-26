@@ -51,6 +51,59 @@
         </div>
       </div>
 
+      <div id="ll-trainer-section" class="ll-trainer-section" hidden>
+        <div class="ll-kind-row" role="group" aria-label="Bộ thuật toán">
+          <button id="ll-kind-oll" type="button" aria-pressed="true">57 OLL</button>
+          <button id="ll-kind-pll" type="button" aria-pressed="false">21 PLL</button>
+        </div>
+
+        <div class="ll-mode-row" role="group" aria-label="Chế độ luyện">
+          <button id="ll-mode-mix" type="button" aria-pressed="true">Trộn</button>
+          <button id="ll-mode-group" type="button" aria-pressed="false">Theo nhóm</button>
+          <button id="ll-mode-weak" type="button" aria-pressed="false">Hay nhầm</button>
+          <button id="ll-mode-specific" type="button" aria-pressed="false">Chọn mẫu</button>
+        </div>
+
+        <div id="ll-group-wrap" class="ll-select-wrap" hidden>
+          <label id="ll-group-label" for="ll-group-select" class="section-label">Nhóm hình</label>
+          <select id="ll-group-select" class="ll-select"></select>
+        </div>
+
+        <div id="ll-case-wrap" class="ll-select-wrap" hidden>
+          <label id="ll-case-label" for="ll-case-select" class="section-label">Mẫu cụ thể</label>
+          <select id="ll-case-select" class="ll-select"></select>
+        </div>
+
+        <div class="ll-action-row">
+          <button id="ll-rotate-u" type="button" class="btn-secondary">Đổi góc U</button>
+          <button id="ll-next-case" type="button" class="btn-primary">Mẫu mới</button>
+        </div>
+
+        <div id="ll-guess-box" class="ll-guess-box">
+          <span id="ll-guess-label" class="section-label">Đoán tên mẫu trước khi mở đáp án</span>
+          <div id="ll-choices" class="ll-choices" role="group" aria-label="Chọn tên mẫu"></div>
+        </div>
+
+        <div class="ll-hint-row">
+          <button id="ll-hint-chunk" type="button" class="btn-secondary">Mở cụm 1</button>
+          <button id="ll-demo" type="button" class="btn-secondary">Xem mẫu chậm</button>
+        </div>
+
+        <div id="ll-answer-card" class="info-card" hidden>
+          <strong id="ll-answer-heading">Đáp án & cụm gợi ý</strong>
+          <p id="ll-answer-desc" class="ll-answer-desc"></p>
+          <code id="ll-answer-moves" class="scramble-code"></code>
+          <p id="ll-answer-source" class="muted-note"></p>
+        </div>
+
+        <div id="ll-stats-bar" class="ll-stats-bar" aria-live="polite">
+          <span id="ll-stat-guess" class="badge">Đoán đúng: 0/0</span>
+          <span id="ll-stat-solo" class="badge">Tự xoay: 0/0</span>
+          <span id="ll-stat-hints" class="badge">Gợi ý: 0</span>
+          <span id="ll-stat-weak" class="badge">Hay nhầm: 0</span>
+        </div>
+      </div>
+
       <div class="scramble-bar">
         <div class="scramble-head">
           <span id="scramble-label">Đề luyện tập</span>
