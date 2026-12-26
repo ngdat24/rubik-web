@@ -470,6 +470,12 @@ export const LEARNING_TRACKS: readonly LessonTrack[] = [
     title: { vi: 'PLL · Hoán vị tầng cuối & AUF (2 bước)', en: 'PLL · Permute the last layer & AUF (2-look)' },
     subtitle: { vi: '2 ca góc → 4 ca cạnh (Ua/Ub/H/Z) → chỉnh U cuối để hoàn tất khối', en: '2 corner cases → 4 edge cases (Ua/Ub/H/Z) → final AUF to solve the cube' },
   },
+  {
+    id: 'cfop-run',
+    active: true,
+    title: { vi: 'CFOP · Tự giải trọn khối (Cross → PLL)', en: 'CFOP · Full Solo Solve (Cross → PLL)' },
+    subtitle: { vi: 'Một đề xuyên suốt Cross, 4 cặp F2L, OLL, PLL và AUF; tự thử mặc định', en: 'One scramble through Cross, 4 F2L pairs, OLL, PLL, and AUF; solo by default' },
+  },
 ];
 
 export const UI_COPY = {
@@ -543,7 +549,7 @@ export const UI_COPY = {
     storageMemoryOnly: 'Không thể lưu vào IndexedDB hoặc bộ nhớ tab — bạn vẫn học bình thường nhưng F5 sẽ mất tiến độ.',
     storageSavedLocal: 'Tiến độ lưu cục bộ trên thiết bị (xóa dữ liệu trình duyệt hoặc đổi thiết bị có thể làm mất).',
     contextLost: 'Kết nối đồ họa 3D tạm mất. Đang chờ trình duyệt khôi phục…',
-    scopeNotice: 'Đã mở đủ lộ trình CFOP 3×3: Cross trắng, F2L một cặp, F2L bốn cặp, OLL hai bước và PLL hai bước + AUF.',
+    scopeNotice: 'Đã mở đủ lộ trình CFOP 3×3: Cross, F2L, OLL, PLL và Tự giải trọn khối trên một đề.',
     f2lMilestoneBadge: 'Mốc 2 · F2L một cặp',
     f2lFourMilestoneBadge: 'Mốc 2 · F2L bốn cặp',
     f2lHeading: 'F2L · Một cặp',
@@ -643,6 +649,30 @@ export const UI_COPY = {
     pllStepCluster: 'Chuỗi nước cho bước PLL này',
     pllWhyHeading: 'Cách nhận diện & giải thích PLL',
     pllTryNewBlindBtn: 'Thử tự giải đề PLL mới (ẩn đáp án)',
+    continueToCfopBtn: 'Thử tự giải trọn khối 3×3 (CFOP)',
+    cfopMilestoneBadge: 'Mốc 3 · Tự giải trọn khối CFOP',
+    cfopHeading: 'Tự giải trọn khối · CFOP',
+    cfopNewScramble: 'Đề mới',
+    cfopRunLabel: 'Tiến trình trên cùng một đề',
+    cfopAssistIndependent: 'Tự lực',
+    cfopAssistUsed: (level: number) => `Đã mở Mức ${level}`,
+    cfopStageShort: { cross: 'Cross', f2l: 'F2L', oll: 'OLL', pll: 'PLL', auf: 'AUF' } as const,
+    cfopStageSolo: (stage: 'cross' | 'f2l' | 'oll' | 'pll' | 'auf', f2lCount: number) => stage === 'cross'
+      ? 'Chặng 1/5 · Cross trắng: tự dựng dấu cộng ở đáy D, chỉ mở gợi ý khi thật sự bí.'
+      : stage === 'f2l'
+        ? `Chặng 2/5 · F2L (${f2lCount}/4 khe): tự ghép các cặp còn lại, chỉ mở gợi ý khi cần.`
+        : stage === 'oll'
+          ? 'Chặng 3/5 · OLL hai bước: tự đưa mặt trên về đồng màu vàng, giữ nguyên F2L.'
+          : stage === 'pll'
+            ? 'Chặng 4/5 · PLL hai bước: tự hoán vị góc rồi cạnh tầng cuối.'
+            : 'Chặng 5/5 · AUF: xoay 1 nước mặt trên khớp tâm bên để hoàn tất khối!',
+    cfopSelfPracticeBanner: 'Chế độ tự giải trọn khối (mặc định ẩn gợi ý) — Tự đi hết Cross → F2L → OLL → PLL → AUF trên cùng đề.',
+    cfopStatusIndependentTag: 'Tự giải trọn khối 3×3 độc lập (không dùng gợi ý)!',
+    cfopStatusAssistedTag: 'Hoàn thành trọn khối 3×3 (có dùng trợ giúp).',
+    cfopSummaryTitle: 'Tóm tắt từng chặng',
+    cfopSummaryIndependent: 'Tự lực',
+    cfopSummaryAssisted: (level: number) => `Mức ${level}`,
+    cfopTryNewBlindBtn: 'Tự giải đề trọn khối mới (ẩn gợi ý)',
     legendPLLPiece: 'Màu bên cần hoán vị',
     legendPLLSlot: 'Vị trí đích sau cụm',
     ollEquivHint: (equiv: string) => `Hướng U tương đương: ${equiv}`,
@@ -724,7 +754,7 @@ export const UI_COPY = {
     storageMemoryOnly: 'Both IndexedDB and tab storage are unavailable — you can still practice, but reloading will lose progress.',
     storageSavedLocal: 'Progress is stored locally on this device (clearing browser data or changing devices may remove it).',
     contextLost: '3D graphics context was temporarily lost. Waiting for browser recovery…',
-    scopeNotice: 'Full 3×3 CFOP track unlocked: White Cross, F2L Single Pair, F2L Four Pairs, 2-Look OLL, and 2-Look PLL + AUF.',
+    scopeNotice: 'Full 3×3 CFOP track unlocked: Cross, F2L, OLL, PLL, and Full Solo Solve on one scramble.',
     f2lMilestoneBadge: 'Milestone 2 · F2L Single Pair',
     f2lFourMilestoneBadge: 'Milestone 2 · F2L Four Pairs',
     f2lHeading: 'F2L · Single Pair',
@@ -824,6 +854,30 @@ export const UI_COPY = {
     pllStepCluster: 'Algorithm for this PLL step',
     pllWhyHeading: 'Recognition & PLL explanation',
     pllTryNewBlindBtn: 'Try a new PLL case solo (answer hidden)',
+    continueToCfopBtn: 'Try Full Solo Solve (CFOP 3×3)',
+    cfopMilestoneBadge: 'Milestone 3 · Full CFOP Solo',
+    cfopHeading: 'Full Solo Solve · CFOP',
+    cfopNewScramble: 'New scramble',
+    cfopRunLabel: 'Progress on this scramble',
+    cfopAssistIndependent: 'Solo',
+    cfopAssistUsed: (level: number) => `Used Lv.${level}`,
+    cfopStageShort: { cross: 'Cross', f2l: 'F2L', oll: 'OLL', pll: 'PLL', auf: 'AUF' } as const,
+    cfopStageSolo: (stage: 'cross' | 'f2l' | 'oll' | 'pll' | 'auf', f2lCount: number) => stage === 'cross'
+      ? 'Stage 1/5 · White Cross: build the bottom cross solo; open hints only if stuck.'
+      : stage === 'f2l'
+        ? `Stage 2/5 · F2L (${f2lCount}/4 slots): pair and insert the remaining slots solo.`
+        : stage === 'oll'
+          ? 'Stage 3/5 · 2-Look OLL: orient the top face solid yellow while keeping F2L intact.'
+          : stage === 'pll'
+            ? 'Stage 4/5 · 2-Look PLL: permute last-layer corners then edges.'
+            : 'Stage 5/5 · AUF: align the top face with side centers to finish the cube!',
+    cfopSelfPracticeBanner: 'Full solo solve (hints off by default) — Go all the way from Cross → F2L → OLL → PLL → AUF on one scramble.',
+    cfopStatusIndependentTag: 'Solved the full 3×3 cube independently (no hints used)!',
+    cfopStatusAssistedTag: 'Completed the full 3×3 cube (with assistance).',
+    cfopSummaryTitle: 'Stage breakdown',
+    cfopSummaryIndependent: 'Solo',
+    cfopSummaryAssisted: (level: number) => `Lv.${level}`,
+    cfopTryNewBlindBtn: 'Start a new full solo scramble (hints off)',
     legendPLLPiece: 'Side stickers to permute',
     legendPLLSlot: 'Destination after cluster',
     ollEquivHint: (equiv: string) => `Equivalent U turns: ${equiv}`,

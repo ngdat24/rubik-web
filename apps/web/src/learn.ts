@@ -2,6 +2,11 @@ import { CubeController } from '@rubik/controller';
 import { crossSolved, Cube, invert, scrambleAt } from '@rubik/engine';
 import { CubeRenderer, displayMove3x3, inverseViewMove, viewMove, viewRotation, WESTERN_COLORS } from '@rubik/renderer';
 import type { CameraPose } from '@rubik/renderer';
+import {
+  CFOP_RUN_LESSON_ID, cfopLessonFor, detectCFOPStage, generateCFOPRunScramble,
+  recordCFOPCompletion, recordCFOPStageAssist, resolveCFOPActiveStage, summarizeCFOPRun,
+} from './coach/cfop-run.js';
+import type { CFOPStage, CFOPStep } from './coach/cfop-run.js';
 import { CoachClient } from './coach/client.js';
 import {
   explainF2LStep, explainOLLStep, explainPLLStep, explainStep, f2lCaseLabel, formatKeyHint,
@@ -66,6 +71,8 @@ const initialPose = renderer.getCameraPose();
 
 let lang: CoachLang = readCoachLang();
 let lessonKind: CoachLessonKind = 'cross';
+let fullRun = false;
+let cfopStage: CFOPStage = 'cross';
 let sessionId = newId();
 let revision = 0;
 let requestSeq = 0;
@@ -148,6 +155,7 @@ function resetViewHint(): void {
 }
 
 function currentLessonId(): string {
+  if (fullRun) return CFOP_RUN_LESSON_ID;
   if (lessonKind === 'pll') return PLL_LESSON_ID;
   if (lessonKind === 'oll') return OLL_LESSON_ID;
   if (lessonKind === 'f2l-four') return F2L_FOUR_LESSON_ID;
@@ -157,17 +165,81 @@ function currentLessonId(): string {
 function syncLessonUrl(): void {
   try {
     const url = new URL(location.href);
-    url.searchParams.set('lesson', lessonKind);
+    url.searchParams.set('lesson', fullRun ? 'cfop' : lessonKind);
     history.replaceState(history.state, '', url);
   } catch { /* Non-browser environments. */ }
 }
 
 function isLessonFinished(cube: Cube): boolean {
   if (cube.isSolved()) return true;
-  if (lessonKind === 'pll') return false;
+  if (fullRun || lessonKind === 'pll') return false;
   if (lessonKind === 'oll') return isOLLComplete(recognizeOLL(cube.state, targetCenter, frontCenter));
   if (isF2LLesson(lessonKind)) return recognizeF2L(cube.state, targetCenter).f2lSolved;
   return crossSolved(cube.state, whiteFaceIndex(cube));
+}
+
+function activeCFOPPlanStage(): CFOPStep | undefined {
+  if (f2lPlan?.remaining.length) return 'f2l';
+  if (ollPlan?.remaining.length) return 'oll';
+  if (pllPlan?.remaining.length) return pllPlan.step.phase === 'auf' ? 'auf' : 'pll';
+  return undefined;
+}
+
+function clearStagePlans(): void {
+  currentStep = undefined;
+  stepBaseCube = undefined;
+  pickedGoal = undefined;
+  stepRing = [];
+  ringIndex = 0;
+  altLoadedForRev = -1;
+  f2lPlan = undefined;
+  f2lAltRing = [];
+  f2lAltIndex = 0;
+  f2lAltBaseCube = undefined;
+  f2lAltLoadedForRev = -1;
+  selectedF2LSlotId = undefined;
+  ollPlan = undefined;
+  ollAltRing = [];
+  ollAltIndex = 0;
+  ollAltBaseCube = undefined;
+  ollAltLoadedForRev = -1;
+  ollEdgesJustSolved = false;
+  pllPlan = undefined;
+  pllAltRing = [];
+  pllAltIndex = 0;
+  pllAltBaseCube = undefined;
+  pllAltLoadedForRev = -1;
+  pllTransitionNote = undefined;
+}
+
+function syncFullRunStage(resetAssistOnChange = false): CFOPStage {
+  const actual = detectCFOPStage(controller.cube.state, targetCenter, frontCenter);
+  const nextStage = resolveCFOPActiveStage(actual, activeCFOPPlanStage());
+  const prevStage = cfopStage;
+  const nextLesson = cfopLessonFor(nextStage);
+  cfopStage = nextStage;
+  if (lessonKind !== nextLesson) {
+    lessonKind = nextLesson;
+    clearStagePlans();
+    if (resetAssistOnChange) {
+      assistance = 0;
+      whyOpen = false;
+      noAltNotice = false;
+    }
+    if (isF2LLesson(lessonKind)) {
+      f2lSolvedIds = new Set(recognizeF2L(controller.cube.state, targetCenter).slots.filter(s => s.solved).map(s => s.id));
+    } else if (lessonKind === 'oll') {
+      ollPrevPhase = recognizeOLL(controller.cube.state, targetCenter, frontCenter).phase;
+    } else if (lessonKind === 'pll') {
+      pllPrevPhase = recognizePLL(controller.cube.state, targetCenter, frontCenter).phase;
+    }
+    renderStaticText();
+  } else if (resetAssistOnChange && prevStage !== nextStage) {
+    assistance = 0;
+    whyOpen = false;
+    noAltNotice = false;
+  }
+  return nextStage;
 }
 
 function buildRecord(): ProgressRecord {
@@ -215,8 +287,19 @@ function persistProgress(immediate = false): void {
 }
 
 function bumpAssistance(level: 1 | 2 | 3): void {
+  let changed = false;
   if (level > maxAssistanceUsed) {
     maxAssistanceUsed = level;
+    changed = true;
+  }
+  if (fullRun) {
+    const nextCompleted = recordCFOPStageAssist(completed, cfopStage, level);
+    if (nextCompleted.length !== completed.length || nextCompleted.some((t, i) => t !== completed[i])) {
+      completed = nextCompleted;
+      changed = true;
+    }
+  }
+  if (changed) {
     revision += 1;
     progressCleared = false;
     persistProgress(true);
@@ -247,25 +330,28 @@ function renderHubTracks(): void {
     item.className = 'hub-item';
     item.disabled = !track.active;
     item.dataset.active = String(track.active);
-    const isCurrent = (track.id === 'cfop-cross' && lessonKind === 'cross')
-      || (track.id === 'cfop-f2l' && lessonKind === 'f2l')
-      || (track.id === 'cfop-f2l-four' && lessonKind === 'f2l-four')
-      || (track.id === 'cfop-oll' && lessonKind === 'oll')
-      || (track.id === 'cfop-pll' && lessonKind === 'pll');
+    const isCurrent = (track.id === 'cfop-run' && fullRun)
+      || (!fullRun && track.id === 'cfop-cross' && lessonKind === 'cross')
+      || (!fullRun && track.id === 'cfop-f2l' && lessonKind === 'f2l')
+      || (!fullRun && track.id === 'cfop-f2l-four' && lessonKind === 'f2l-four')
+      || (!fullRun && track.id === 'cfop-oll' && lessonKind === 'oll')
+      || (!fullRun && track.id === 'cfop-pll' && lessonKind === 'pll');
     item.dataset.current = String(isCurrent);
     item.innerHTML = `<span><span class="hub-item-title">${track.title[lang]}</span><span class="hub-item-sub">${track.subtitle[lang]}</span></span><span class="hub-tag ${track.active ? 'hub-tag-open' : ''}">${track.active ? c.activeTag : c.soonTag}</span>`;
     if (track.active) {
       item.onclick = () => {
         (el('learning-hub') as HTMLDetailsElement).open = false;
-        if (track.id === 'cfop-pll' && lessonKind !== 'pll') {
+        if (track.id === 'cfop-run' && !fullRun) {
+          enterCFOPRunLesson();
+        } else if (track.id === 'cfop-pll' && (fullRun || lessonKind !== 'pll')) {
           enterPLLLesson(true, false);
-        } else if (track.id === 'cfop-oll' && lessonKind !== 'oll') {
+        } else if (track.id === 'cfop-oll' && (fullRun || lessonKind !== 'oll')) {
           enterOLLLesson(true, false);
-        } else if (track.id === 'cfop-f2l-four' && lessonKind !== 'f2l-four') {
+        } else if (track.id === 'cfop-f2l-four' && (fullRun || lessonKind !== 'f2l-four')) {
           enterF2LFourLesson(true);
-        } else if (track.id === 'cfop-f2l' && lessonKind !== 'f2l') {
+        } else if (track.id === 'cfop-f2l' && (fullRun || lessonKind !== 'f2l')) {
           enterF2LLesson(true);
-        } else if (track.id === 'cfop-cross' && lessonKind !== 'cross') {
+        } else if (track.id === 'cfop-cross' && (fullRun || lessonKind !== 'cross')) {
           enterCrossLesson();
         }
       };
@@ -318,13 +404,15 @@ function renderStaticText(): void {
   const isPLL = lessonKind === 'pll';
   document.documentElement.lang = lang;
   document.title = c.pageTitle;
-  el('milestone-badge').textContent = isPLL
-    ? c.pllMilestoneBadge
-    : isOLL
-      ? c.ollMilestoneBadge
-      : isF2LFour
-        ? c.f2lFourMilestoneBadge
-        : isF2L ? c.f2lMilestoneBadge : c.milestoneBadge;
+  el('milestone-badge').textContent = fullRun
+    ? c.cfopMilestoneBadge
+    : isPLL
+      ? c.pllMilestoneBadge
+      : isOLL
+        ? c.ollMilestoneBadge
+        : isF2LFour
+          ? c.f2lFourMilestoneBadge
+          : isF2L ? c.f2lMilestoneBadge : c.milestoneBadge;
   el('local-badge').textContent = c.localBadge;
   const langBtn = document.getElementById('coach-lang');
   if (langBtn) {
@@ -339,13 +427,15 @@ function renderStaticText(): void {
   el('hub-summary').textContent = c.hubSummary;
   el('scope-notice').textContent = c.scopeNotice;
   el('lesson-eyebrow').textContent = `${method.toUpperCase()}  /  3 × 3`;
-  el('lesson-heading').textContent = isPLL
-    ? c.pllHeading
-    : isOLL
-      ? c.ollHeading
-      : isF2LFour
-        ? c.f2lFourHeading
-        : isF2L ? c.f2lHeading : (lang === 'vi' ? 'Cross trắng' : 'White Cross');
+  el('lesson-heading').textContent = fullRun
+    ? c.cfopHeading
+    : isPLL
+      ? c.pllHeading
+      : isOLL
+        ? c.ollHeading
+        : isF2LFour
+          ? c.f2lFourHeading
+          : isF2L ? c.f2lHeading : (lang === 'vi' ? 'Cross trắng' : 'White Cross');
   el('handoff-text').textContent = c.startSourcePrompt;
   button('start-from-scramble').textContent = c.startFromScramble;
   button('start-from-current').textContent = c.startFromCurrent;
@@ -364,13 +454,17 @@ function renderStaticText(): void {
       : isF2LFour
         ? c.f2lFourPresetHard
         : isF2L ? c.f2lPresetSlot : c.presetFd;
-  button('new-scramble').textContent = isPLL
-    ? c.pllNewScramble
-    : isOLL
-      ? c.ollNewScramble
-      : isF2LFour
-        ? c.f2lFourNewScramble
-        : isF2L ? c.f2lNewScramble : c.newScramble;
+  button('new-scramble').textContent = fullRun
+    ? c.cfopNewScramble
+    : isPLL
+      ? c.pllNewScramble
+      : isOLL
+        ? c.ollNewScramble
+        : isF2LFour
+          ? c.f2lFourNewScramble
+          : isF2L ? c.f2lNewScramble : c.newScramble;
+  el('cfop-run-label').textContent = c.cfopRunLabel;
+  el('cfop-summary-title').textContent = c.cfopSummaryTitle;
   el('f2l-slots-label').textContent = c.f2lSlotsLabel;
   el('f2l-drill-label').textContent = c.f2lDrillLabel;
   el('oll-section-label').textContent = c.ollSectionLabel;
@@ -379,15 +473,17 @@ function renderStaticText(): void {
   el('pll-section-label').textContent = c.pllSectionLabel;
   el('pll-corners-label').textContent = c.pllCornersGroup;
   el('pll-edges-label').textContent = c.pllEdgesGroup;
-  el('self-practice-banner').textContent = isPLL
-    ? c.pllSelfPracticeBanner
-    : isOLL
-      ? c.ollSelfPracticeBanner
-      : drillSlotId
-        ? c.f2lDrillBanner(slotIdToName(drillSlotId, lang))
-        : isF2LFour
-          ? c.f2lFourSelfPracticeBanner
-          : isF2L ? c.f2lSelfPracticeBanner : c.selfPracticeBanner;
+  el('self-practice-banner').textContent = fullRun
+    ? c.cfopSelfPracticeBanner
+    : isPLL
+      ? c.pllSelfPracticeBanner
+      : isOLL
+        ? c.ollSelfPracticeBanner
+        : drillSlotId
+          ? c.f2lDrillBanner(slotIdToName(drillSlotId, lang))
+          : isF2LFour
+            ? c.f2lFourSelfPracticeBanner
+            : isF2L ? c.f2lSelfPracticeBanner : c.selfPracticeBanner;
   el('assist-label').textContent = c.assistTitle;
   button('level-0').textContent = c.level0;
   button('level-1').textContent = c.level1;
@@ -400,13 +496,16 @@ function renderStaticText(): void {
   button('coach-next-f2l').textContent = c.continueToF2LBtn;
   button('coach-next-oll').textContent = c.continueToOllBtn;
   button('coach-next-pll').textContent = c.continueToPllBtn;
-  button('coach-blind-next').textContent = isPLL
-    ? c.pllTryNewBlindBtn
-    : isOLL
-      ? c.ollTryNewBlindBtn
-      : isF2LFour
-        ? c.f2lFourTryNewBlindBtn
-        : isF2L ? c.f2lTryNewBlindBtn : c.tryNewBlindBtn;
+  button('coach-next-cfop').textContent = c.continueToCfopBtn;
+  button('coach-blind-next').textContent = fullRun
+    ? c.cfopTryNewBlindBtn
+    : isPLL
+      ? c.pllTryNewBlindBtn
+      : isOLL
+        ? c.ollTryNewBlindBtn
+        : isF2LFour
+          ? c.f2lFourTryNewBlindBtn
+          : isF2L ? c.f2lTryNewBlindBtn : c.tryNewBlindBtn;
   button('coach-clear-progress').textContent = c.clearProgressBtn;
   el('why-heading').textContent = isPLL ? c.pllWhyHeading : isOLL ? c.ollWhyHeading : isF2L ? c.f2lWhyHeading : c.whyHeading;
   renderHubTracks();
@@ -448,7 +547,7 @@ function updateKeyHint(): void {
 
 function renderF2LSlots(busy: boolean): void {
   const section = el('f2l-slot-section');
-  if (!isF2LLesson(lessonKind)) {
+  if (!isF2LLesson(lessonKind) || (fullRun && assistance === 0)) {
     section.hidden = true;
     return;
   }
@@ -518,7 +617,7 @@ function renderF2LSlots(busy: boolean): void {
 
 function renderF2LDrillCheckpoints(busy: boolean): void {
   const section = el('f2l-drill-section');
-  if (!isF2LLesson(lessonKind)) {
+  if (fullRun || !isF2LLesson(lessonKind)) {
     section.hidden = true;
     return;
   }
@@ -574,7 +673,7 @@ function renderF2LDrillCheckpoints(busy: boolean): void {
 
 function renderOLLPanel(busy: boolean): void {
   const section = el('oll-section');
-  if (lessonKind !== 'oll') {
+  if (fullRun || lessonKind !== 'oll') {
     section.hidden = true;
     return;
   }
@@ -638,7 +737,7 @@ function renderOLLPanel(busy: boolean): void {
 
 function renderPLLPanel(busy: boolean): void {
   const section = el('pll-section');
-  if (lessonKind !== 'pll') {
+  if (fullRun || lessonKind !== 'pll') {
     section.hidden = true;
     return;
   }
@@ -696,6 +795,73 @@ function renderPLLPanel(busy: boolean): void {
     equivNote.hidden = false;
   } else {
     equivNote.hidden = true;
+  }
+}
+
+function renderCFOPRunBar(): void {
+  const section = el('cfop-run-section');
+  if (!fullRun) {
+    section.hidden = true;
+    return;
+  }
+  section.hidden = false;
+  const c = copy();
+  const summary = summarizeCFOPRun(cfopStage, completed, maxAssistanceUsed);
+  const f2lCount = recognizeF2L(controller.cube.state, targetCenter).solvedCount;
+  el('cfop-run-assist-badge').textContent = summary.independent
+    ? c.cfopAssistIndependent
+    : c.cfopAssistUsed(maxAssistanceUsed || Math.max(...summary.stages.map(s => s.assistance)));
+
+  const list = el('cfop-run-steps');
+  list.innerHTML = '';
+  for (const item of summary.stages) {
+    const li = document.createElement('li');
+    li.className = 'cfop-step';
+    li.dataset.stage = item.id;
+    li.dataset.status = item.status;
+    li.dataset.assisted = String(item.assistance > 0);
+    const title = document.createElement('span');
+    title.textContent = c.cfopStageShort[item.id];
+    const meta = document.createElement('span');
+    meta.className = 'cfop-step-meta';
+    if (item.id === 'f2l') {
+      meta.textContent = `${f2lCount}/4`;
+    } else if (item.assistance > 0) {
+      meta.textContent = c.cfopSummaryAssisted(item.assistance);
+    } else if (item.status === 'done') {
+      meta.textContent = '✓';
+    } else {
+      meta.textContent = '·';
+    }
+    li.append(title, meta);
+    list.append(li);
+  }
+}
+
+function renderCFOPSummary(visible: boolean): void {
+  const box = el('cfop-summary');
+  if (!visible) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const c = copy();
+  const summary = summarizeCFOPRun('solved', completed, maxAssistanceUsed);
+  const list = el('cfop-summary-list');
+  list.innerHTML = '';
+  for (const item of summary.stages) {
+    const li = document.createElement('li');
+    li.className = 'cfop-summary-item';
+    li.dataset.assisted = String(item.assistance > 0);
+    const name = document.createElement('span');
+    name.textContent = c.cfopStageShort[item.id];
+    const tag = document.createElement('span');
+    tag.className = 'cfop-summary-tag';
+    tag.textContent = item.assistance > 0
+      ? c.cfopSummaryAssisted(item.assistance)
+      : c.cfopSummaryIndependent;
+    li.append(name, tag);
+    list.append(li);
   }
 }
 
@@ -913,10 +1079,15 @@ function renderState(): void {
   const f2lDone = isPLL ? Boolean(pllRec?.f2lSolved) : isOLL ? Boolean(ollRec?.f2lSolved) : Boolean(f2lRec?.f2lSolved);
   const ollDone = isPLL ? Boolean(pllRec?.ollSolved) : Boolean(ollRec && isOLLComplete(ollRec));
   const pllReady = Boolean(pllRec && pllRec.f2lSolved && pllRec.ollSolved);
-  const canOpenOll = isF2L && Boolean(f2lRec && canProceedToOll(f2lRec));
-  const canOpenPll = isOLL && (solved || ollDone);
-  const finished = isPLL ? solved : isOLL ? (solved || ollDone) : isF2L ? (solved || f2lDone) : (solved || crossDone);
+  const canOpenOll = !fullRun && isF2L && Boolean(f2lRec && canProceedToOll(f2lRec));
+  const canOpenPll = !fullRun && isOLL && (solved || ollDone);
+  const canOpenCfop = !fullRun && isPLL && solved;
+  const finished = fullRun ? solved : isPLL ? solved : isOLL ? (solved || ollDone) : isF2L ? (solved || f2lDone) : (solved || crossDone);
 
+  button('preset-rd').hidden = fullRun;
+  button('preset-fd').hidden = fullRun;
+
+  renderCFOPRunBar();
   renderF2LSlots(busy);
   renderF2LDrillCheckpoints(busy);
   renderOLLPanel(busy);
@@ -934,7 +1105,7 @@ function renderState(): void {
   demoBtn.textContent = demo ? c.stopDemo : c.level3;
 
   for (const id of ['preset-rd', 'preset-fd', 'new-scramble',
-    'level-0', 'level-1', 'level-2', 'coach-why', 'coach-alt', 'undo', 'restart', 'peek', 'coach-next-f2l', 'coach-next-oll', 'coach-next-pll', 'coach-blind-next']) {
+    'level-0', 'level-1', 'level-2', 'coach-why', 'coach-alt', 'undo', 'restart', 'peek', 'coach-next-f2l', 'coach-next-oll', 'coach-next-pll', 'coach-next-cfop', 'coach-blind-next']) {
     button(id).disabled = busy || Boolean(demo);
   }
   const f2lBlockedByCross = isF2L && !crossDone && !f2lPlan;
@@ -992,13 +1163,13 @@ function renderState(): void {
   if (solved) {
     statusBox.textContent = c.statusSolved;
     statusBox.dataset.tone = 'success';
-  } else if (isOLL && ollDone) {
+  } else if (!fullRun && isOLL && ollDone) {
     statusBox.textContent = c.ollStatusGoalReached;
     statusBox.dataset.tone = 'success';
-  } else if (isF2L && f2lDone) {
+  } else if (!fullRun && isF2L && f2lDone) {
     statusBox.textContent = c.f2lStatusAllSolved;
     statusBox.dataset.tone = 'success';
-  } else if (!isF2L && !isOLL && !isPLL && crossDone) {
+  } else if (!fullRun && !isF2L && !isOLL && !isPLL && crossDone) {
     statusBox.textContent = c.statusGoalReached;
     statusBox.dataset.tone = 'success';
   } else if (lastStatus === 'loading') {
@@ -1018,6 +1189,9 @@ function renderState(): void {
   } else if (lastStatus === 'invalid') {
     statusBox.textContent = c.statusInvalid;
     statusBox.dataset.tone = 'warn';
+  } else if (fullRun && assistance === 0 && !activeCFOPPlanStage()) {
+    const f2lCount = f2lRec?.solvedCount ?? recognizeF2L(cube.state, targetCenter).solvedCount;
+    statusBox.textContent = c.cfopStageSolo(cfopStage === 'solved' ? 'auf' : cfopStage, f2lCount);
   } else if (isPLL) {
     const activeCase = pllPlan?.step.caseId ?? pllRec?.caseId;
     const activeName = activeCase ? pllCaseName(activeCase, lang) : '';
@@ -1122,25 +1296,39 @@ function renderState(): void {
   const nextF2LBtn = button('coach-next-f2l');
   const nextOllBtn = button('coach-next-oll');
   const nextPllBtn = button('coach-next-pll');
+  const nextCfopBtn = button('coach-next-cfop');
   if (finished) {
     compCard.hidden = false;
-    nextF2LBtn.hidden = isF2L || isOLL || isPLL;
+    nextF2LBtn.hidden = fullRun || isF2L || isOLL || isPLL;
     nextOllBtn.hidden = !canOpenOll;
     nextPllBtn.hidden = !canOpenPll;
-    button('coach-blind-next').className = isPLL || (isF2L && !canOpenOll) || (isOLL && !canOpenPll) ? 'btn-primary' : 'btn-secondary';
-    el('completion-badge').textContent = isPLL
-      ? (maxAssistanceUsed === 0 ? c.pllStatusIndependentTag : c.pllStatusAssistedTag)
-      : isOLL
-        ? (maxAssistanceUsed === 0 ? c.ollStatusIndependentTag : c.ollStatusAssistedTag)
-        : isF2L
-          ? (maxAssistanceUsed === 0 ? c.f2lStatusIndependentTag : c.f2lStatusAssistedTag)
-          : (maxAssistanceUsed === 0 ? c.statusIndependentTag : c.statusAssistedTag);
+    nextCfopBtn.hidden = !canOpenCfop;
+    renderCFOPSummary(fullRun && solved);
+    button('coach-blind-next').className = fullRun || (isF2L && !canOpenOll) || (isOLL && !canOpenPll) || (isPLL && !canOpenCfop)
+      ? 'btn-primary'
+      : 'btn-secondary';
+    if (fullRun) {
+      const summary = summarizeCFOPRun('solved', completed, maxAssistanceUsed);
+      el('completion-badge').textContent = summary.independent
+        ? c.cfopStatusIndependentTag
+        : c.cfopStatusAssistedTag;
+    } else {
+      el('completion-badge').textContent = isPLL
+        ? (maxAssistanceUsed === 0 ? c.pllStatusIndependentTag : c.pllStatusAssistedTag)
+        : isOLL
+          ? (maxAssistanceUsed === 0 ? c.ollStatusIndependentTag : c.ollStatusAssistedTag)
+          : isF2L
+            ? (maxAssistanceUsed === 0 ? c.f2lStatusIndependentTag : c.f2lStatusAssistedTag)
+            : (maxAssistanceUsed === 0 ? c.statusIndependentTag : c.statusAssistedTag);
+    }
     whyOpen = false;
   } else {
     compCard.hidden = true;
     nextF2LBtn.hidden = true;
     nextOllBtn.hidden = true;
     nextPllBtn.hidden = true;
+    nextCfopBtn.hidden = true;
+    renderCFOPSummary(false);
   }
 
   renderExplanation();
@@ -1507,6 +1695,11 @@ async function requestAnalysis(intent: 'hint' | 'why' | 'alternative', preferred
 function recordCompletionIfFinished(): void {
   const cube = controller.cube;
   if (!isLessonFinished(cube)) return;
+  if (fullRun) {
+    completed = recordCFOPCompletion(completed, revision, maxAssistanceUsed);
+    persistProgress(true);
+    return;
+  }
   const prefix = lessonKind === 'pll' ? 'pll' : lessonKind === 'oll' ? 'oll' : lessonKind === 'f2l-four' ? 'f2l-four' : lessonKind === 'f2l' ? 'f2l' : 'cross';
   const tag = maxAssistanceUsed === 0 ? `${prefix}:independent:${revision}` : `${prefix}:assisted:${revision}`;
   if (!completed.includes(tag)) completed.push(tag);
@@ -1515,6 +1708,7 @@ function recordCompletionIfFinished(): void {
 
 function applySessionState(next: {
   lesson?: CoachLessonKind;
+  fullRun?: boolean;
   sessionId?: string;
   scramble: string[];
   moves: string[];
@@ -1533,7 +1727,13 @@ function applySessionState(next: {
     renderState();
     return false;
   }
-  if (next.lesson) lessonKind = next.lesson;
+  if (next.fullRun !== undefined) fullRun = next.fullRun;
+  if (fullRun) {
+    cfopStage = detectCFOPStage(controller.cube.state, targetCenter, frontCenter);
+    lessonKind = cfopLessonFor(cfopStage);
+  } else if (next.lesson) {
+    lessonKind = next.lesson;
+  }
   if (next.sessionId) sessionId = next.sessionId;
   scrambleMoves = next.scramble.slice();
   userMoves = next.moves.slice();
@@ -1599,6 +1799,7 @@ function applySessionState(next: {
 function startFreshF2LLesson(scramble: string[], solo = false, preferredSlotId?: string): void {
   pendingHandoff = undefined;
   applySessionState({
+    fullRun: false,
     lesson: 'f2l',
     sessionId: newId(),
     scramble,
@@ -1614,6 +1815,7 @@ function startFreshF2LLesson(scramble: string[], solo = false, preferredSlotId?:
 function startFreshF2LFourLesson(scramble: string[], solo = false, preferredSlotId?: string): void {
   pendingHandoff = undefined;
   applySessionState({
+    fullRun: false,
     lesson: 'f2l-four',
     sessionId: newId(),
     scramble,
@@ -1634,6 +1836,7 @@ function enterF2LLesson(keepSolvedCross = true): void {
     if (rec.crossSolved && !rec.f2lSolved) {
       const start = f2lCarryOverHistory(scrambleMoves, userMoves);
       applySessionState({
+        fullRun: false,
         lesson: 'f2l',
         sessionId: newId(),
         scramble: start.scramble,
@@ -1658,6 +1861,7 @@ function enterF2LFourLesson(keepSolvedCross = true): void {
     if (rec.crossSolved) {
       const start = f2lCarryOverHistory(scrambleMoves, userMoves);
       applySessionState({
+        fullRun: false,
         lesson: 'f2l-four',
         sessionId: newId(),
         scramble: start.scramble,
@@ -1678,6 +1882,7 @@ function enterF2LFourLesson(keepSolvedCross = true): void {
 function startFreshOLLLesson(scramble: string[], solo = false): void {
   pendingHandoff = undefined;
   applySessionState({
+    fullRun: false,
     lesson: 'oll',
     sessionId: newId(),
     scramble,
@@ -1695,6 +1900,7 @@ function enterOLLLesson(keepSolvedF2L = true, keepSolvedCube = false): void {
   if (keepSolvedF2L && shouldCarryOverToOLL(cube, targetCenter, frontCenter, keepSolvedCube)) {
     const start = f2lCarryOverHistory(scrambleMoves, userMoves);
     applySessionState({
+      fullRun: false,
       lesson: 'oll',
       sessionId: newId(),
       scramble: start.scramble,
@@ -1716,6 +1922,7 @@ function enterOLLLesson(keepSolvedF2L = true, keepSolvedCube = false): void {
 function startFreshPLLLesson(scramble: string[], solo = false): void {
   pendingHandoff = undefined;
   applySessionState({
+    fullRun: false,
     lesson: 'pll',
     sessionId: newId(),
     scramble,
@@ -1733,6 +1940,7 @@ function enterPLLLesson(keepSolvedOLL = true, keepSolvedCube = false): void {
   if (keepSolvedOLL && shouldCarryOverToPLL(cube, targetCenter, frontCenter, keepSolvedCube)) {
     const start = f2lCarryOverHistory(scrambleMoves, userMoves);
     applySessionState({
+      fullRun: false,
       lesson: 'pll',
       sessionId: newId(),
       scramble: start.scramble,
@@ -1747,6 +1955,24 @@ function enterPLLLesson(keepSolvedOLL = true, keepSolvedCube = false): void {
   }
   lastPLLPracticeCase = undefined;
   startFreshPLLLesson(defaultFullPLLScramble(), false);
+}
+
+function startFreshCFOPRun(scramble?: string[]): void {
+  pendingHandoff = undefined;
+  applySessionState({
+    fullRun: true,
+    sessionId: newId(),
+    scramble: scramble ?? generateCFOPRunScramble(newId()),
+    moves: ['z2'],
+    selfPractice: true,
+    keepRevision: 0,
+    maxAssist: 0,
+    completed: [],
+  });
+}
+
+function enterCFOPRunLesson(): void {
+  startFreshCFOPRun();
 }
 
 function enterCrossLesson(): void {
@@ -1768,6 +1994,10 @@ function generateUnsolvedCrossScramble(): string[] {
 // Carried-over F2L sessions bake the full history into scrambleMoves and start with userMoves = [].
 function lastPlayerMove(): string | undefined {
   if (userMoves.length === 0) return undefined;
+  if (fullRun) {
+    const hasInitialZ2 = f2lNeedsInitialZ2(scrambleMoves, userMoves, targetCenter);
+    return userMoves.length === 1 && hasInitialZ2 ? undefined : userMoves.at(-1);
+  }
   if (lessonKind === 'oll' || lessonKind === 'pll') return userMoves.at(-1);
   const hasInitialZ2 = isF2LLesson(lessonKind)
     ? f2lNeedsInitialZ2(scrambleMoves, userMoves, targetCenter)
@@ -1778,6 +2008,7 @@ function lastPlayerMove(): string | undefined {
 function startFreshLesson(moves: string[], solo = false): void {
   pendingHandoff = undefined;
   applySessionState({
+    fullRun: false,
     lesson: 'cross',
     sessionId: newId(),
     scramble: moves,
@@ -1964,8 +2195,21 @@ controller.onMoveApplied(({ move }) => {
 
     if (nowCube.isSolved()) {
       pllPrevPhase = 'done';
+      if (fullRun) syncFullRunStage(false);
       recordCompletionIfFinished();
       renderState();
+      return;
+    }
+
+    if (fullRun) {
+      syncFullRunStage(true);
+      persistProgress();
+      if (assistance >= 1) {
+        void requestAnalysis(whyOpen ? 'why' : 'hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : undefined);
+      } else {
+        lastStatus = 'idle';
+        renderState();
+      }
       return;
     }
 
@@ -2023,6 +2267,24 @@ controller.onMoveApplied(({ move }) => {
       ollEdgesJustSolved = true;
     }
     ollPrevPhase = rec.phase;
+
+    if (fullRun) {
+      if (nowCube.isSolved()) {
+        syncFullRunStage(false);
+        recordCompletionIfFinished();
+        renderState();
+        return;
+      }
+      syncFullRunStage(true);
+      persistProgress();
+      if (assistance >= 1) {
+        void requestAnalysis(whyOpen ? 'why' : 'hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : undefined);
+      } else {
+        lastStatus = 'idle';
+        renderState();
+      }
+      return;
+    }
 
     if (nowCube.isSolved() || isOLLComplete(rec)) {
       recordCompletionIfFinished();
@@ -2085,6 +2347,28 @@ controller.onMoveApplied(({ move }) => {
       renderStaticText();
     }
 
+    if (fullRun) {
+      if (nowCube.isSolved()) {
+        syncFullRunStage(false);
+        recordCompletionIfFinished();
+        renderState();
+        return;
+      }
+      syncFullRunStage(true);
+      if (isF2LLesson(lessonKind)) {
+        const nextSlot = pickF2LSlot(recognizeF2L(nowCube.state, targetCenter), selectedF2LSlotId);
+        selectedF2LSlotId = nextSlot?.id;
+      }
+      persistProgress();
+      if (assistance >= 1) {
+        void requestAnalysis(whyOpen ? 'why' : 'hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : undefined);
+      } else {
+        lastStatus = 'idle';
+        renderState();
+      }
+      return;
+    }
+
     if (nowCube.isSolved() || rec.f2lSolved) {
       selectedF2LSlotId = undefined;
       recordCompletionIfFinished();
@@ -2133,6 +2417,24 @@ controller.onMoveApplied(({ move }) => {
   pendingHandoff = undefined;
   customFooterNote = '';
   progressCleared = false;
+
+  if (fullRun) {
+    if (nowCube.isSolved()) {
+      syncFullRunStage(false);
+      recordCompletionIfFinished();
+      renderState();
+      return;
+    }
+    syncFullRunStage(true);
+    persistProgress();
+    if (assistance >= 1) {
+      void requestAnalysis(whyOpen ? 'why' : 'hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : followedGoal);
+    } else {
+      lastStatus = 'idle';
+      renderState();
+    }
+    return;
+  }
 
   const finished = nowCube.isSolved() || crossSolved(nowCube.state, whiteFaceIndex(nowCube));
   if (finished) {
@@ -2194,6 +2496,10 @@ button('preset-fd').onclick = () => {
   else startFreshLesson(['F', 'D'], false);
 };
 button('new-scramble').onclick = () => {
+  if (fullRun) {
+    startFreshCFOPRun();
+    return;
+  }
   if (lessonKind === 'pll') {
     const picked = generateRandomPLLPractice('full');
     lastPLLPracticeCase = undefined;
@@ -2225,7 +2531,15 @@ button('coach-next-pll').onclick = () => {
   }
   enterPLLLesson(true, true);
 };
+button('coach-next-cfop').onclick = () => {
+  if (demo || renderer.isAnimating || !controller.inputEnabled) return;
+  enterCFOPRunLesson();
+};
 button('coach-blind-next').onclick = () => {
+  if (fullRun) {
+    startFreshCFOPRun();
+    return;
+  }
   if (lessonKind === 'pll') {
     const picked = generateRandomPLLPractice('full');
     lastPLLPracticeCase = undefined;
@@ -2387,7 +2701,9 @@ button('undo').onclick = () => {
   pllAltBaseCube = undefined;
   pllAltLoadedForRev = -1;
   pllTransitionNote = undefined;
-  if (lessonKind === 'pll') {
+  if (fullRun) {
+    syncFullRunStage(true);
+  } else if (lessonKind === 'pll') {
     pllPrevPhase = recognizePLL(controller.cube.state, targetCenter, frontCenter).phase;
   } else if (lessonKind === 'oll') {
     ollPrevPhase = recognizeOLL(controller.cube.state, targetCenter, frontCenter).phase;
@@ -2407,8 +2723,21 @@ button('undo').onclick = () => {
 };
 
 button('restart').onclick = () => {
+  if (fullRun) {
+    applySessionState({
+      fullRun: true,
+      sessionId,
+      scramble: scrambleMoves,
+      moves: f2lRestartMoves(scrambleMoves, userMoves, targetCenter),
+      selfPractice: true,
+      maxAssist: maxAssistanceUsed,
+      completed,
+    });
+    return;
+  }
   const isF2L = isF2LLesson(lessonKind);
   applySessionState({
+    fullRun: false,
     lesson: lessonKind,
     scramble: scrambleMoves,
     moves: lessonKind === 'oll' || lessonKind === 'pll'
@@ -2474,15 +2803,19 @@ window.addEventListener('pagehide', event => {
   }
 });
 
-// Bootstrapping: URL ?lesson=pll|oll|f2l|f2l-four|cross → Handoff from Home → IndexedDB / Tab Backup → Default starter
+// Bootstrapping: URL ?lesson=cfop|pll|oll|f2l|f2l-four|cross → Handoff from Home → IndexedDB / Tab Backup → Default starter
 async function bootstrap(): Promise<void> {
-  const requestedLesson = ((): CoachLessonKind | undefined => {
-    try {
-      const p = new URLSearchParams(location.search).get('lesson');
-      return p === 'pll' || p === 'oll' || p === 'f2l' || p === 'f2l-four' || p === 'cross' ? p : undefined;
-    } catch { return undefined; }
+  const rawLesson = (() => {
+    try { return new URLSearchParams(location.search).get('lesson'); }
+    catch { return null; }
   })();
-  if (requestedLesson) lessonKind = requestedLesson;
+  const requestedCFOP = rawLesson === 'cfop';
+  const requestedLesson: CoachLessonKind | undefined =
+    rawLesson === 'pll' || rawLesson === 'oll' || rawLesson === 'f2l' || rawLesson === 'f2l-four' || rawLesson === 'cross'
+      ? rawLesson
+      : undefined;
+  if (requestedCFOP) fullRun = true;
+  else if (requestedLesson) lessonKind = requestedLesson;
 
   mountSharedHeader();
   renderStaticText();
@@ -2505,6 +2838,35 @@ async function bootstrap(): Promise<void> {
     ? (!activeId || tabBackup.sessionId === activeId)
     : (tabBackup.sessionId === best.sessionId && tabBackup.revision > best.revision))) {
     best = tabBackup;
+  }
+
+  if (requestedCFOP) {
+    if (best && best.method === method && best.lessonId === CFOP_RUN_LESSON_ID) {
+      applySessionState({
+        fullRun: true,
+        sessionId: best.sessionId,
+        scramble: best.scrambleMoves,
+        moves: best.userMoves,
+        selfPractice: true,
+        keepRevision: best.revision,
+        maxAssist: best.assistance,
+        completed: best.completed,
+      });
+      return;
+    }
+    if (handoff) {
+      applySessionState({
+        fullRun: true,
+        sessionId: handoff.sessionId,
+        scramble: handoff.scrambleMoves,
+        moves: cfopMoves(handoff.scrambleMoves, handoff.userMoves),
+        selfPractice: true,
+        keepRevision: 0,
+      });
+      return;
+    }
+    startFreshCFOPRun();
+    return;
   }
 
   if (requestedLesson === 'pll') {
@@ -2630,10 +2992,24 @@ async function bootstrap(): Promise<void> {
   const isBestNonCross = best?.lessonId === F2L_LESSON_ID
     || best?.lessonId === F2L_FOUR_LESSON_ID
     || best?.lessonId === OLL_LESSON_ID
-    || best?.lessonId === PLL_LESSON_ID;
+    || best?.lessonId === PLL_LESSON_ID
+    || best?.lessonId === CFOP_RUN_LESSON_ID;
   if (best && (!requestedLesson || (requestedLesson === 'cross' && !isBestNonCross))) {
     // Fork the old lesson. Never relabel or overwrite its saved record.
     const legacy = best.method !== method;
+    if (!legacy && best.lessonId === CFOP_RUN_LESSON_ID) {
+      applySessionState({
+        fullRun: true,
+        sessionId: best.sessionId,
+        scramble: best.scrambleMoves,
+        moves: best.userMoves,
+        selfPractice: true,
+        keepRevision: best.revision,
+        maxAssist: best.assistance,
+        completed: best.completed,
+      });
+      return;
+    }
     const restoredLesson: CoachLessonKind = !legacy && best.lessonId === PLL_LESSON_ID
       ? 'pll'
       : !legacy && best.lessonId === OLL_LESSON_ID
@@ -2642,6 +3018,7 @@ async function bootstrap(): Promise<void> {
           ? 'f2l-four'
           : !legacy && best.lessonId === F2L_LESSON_ID ? 'f2l' : 'cross';
     applySessionState({
+      fullRun: false,
       lesson: restoredLesson,
       sessionId: legacy ? newId() : best.sessionId,
       scramble: best.scrambleMoves,
