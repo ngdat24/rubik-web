@@ -1,5 +1,10 @@
-import { isCoachReply, isCoachRequest, isF2LReply, isF2LRequest, isOLLReply, isOLLRequest, isTicket, sameTicket, ticketOf } from './protocol';
-import type { CoachReply, CoachRequest, F2LReply, F2LRequest, OLLReply, OLLRequest, ProgressAction, ProgressResult } from './protocol';
+import { isCoachReply, isCoachRequest, isF2LReply, isF2LRequest, isOLLReply, isOLLRequest,
+  isPLLReply, isPLLRequest, isTicket, sameTicket, ticketOf } from './protocol';
+import type { CoachReply, CoachRequest, F2LReply, F2LRequest, OLLReply, OLLRequest,
+  PLLReply, PLLRequest, ProgressAction, ProgressResult } from './protocol';
+
+type SolveRequest = CoachRequest | F2LRequest | OLLRequest | PLLRequest;
+type SolveReply = CoachReply | F2LReply | OLLReply | PLLReply;
 
 function createWorker() {
   return new Worker(new URL('./worker.ts', import.meta.url), {type:'module'});
@@ -24,16 +29,17 @@ export class CoachClient {
     this.rejectSolve=undefined;
   }
 
+  solve(request:PLLRequest):Promise<PLLReply>;
   solve(request:OLLRequest):Promise<OLLReply>;
   solve(request:F2LRequest):Promise<F2LReply>;
   solve(request:CoachRequest):Promise<CoachReply>;
-  solve(request:CoachRequest | F2LRequest | OLLRequest):Promise<CoachReply | F2LReply | OLLReply> {
+  solve(request:SolveRequest):Promise<SolveReply> {
     this.cancel();
     const pair = isF2LRequest(request);
-    const oll = isOLLRequest(request);
-    if (!oll && !pair && !isCoachRequest(request)) return Promise.reject(new TypeError('Invalid coach request'));
-    const accepts: (value:unknown) => value is OLLReply | F2LReply | CoachReply =
-      oll ? isOLLReply : pair ? isF2LReply : isCoachReply;
+    const accepts: ((value:unknown) => value is SolveReply) | undefined =
+      pair ? isF2LReply : isOLLRequest(request) ? isOLLReply : isPLLRequest(request) ? isPLLReply
+        : isCoachRequest(request) ? isCoachReply : undefined;
+    if (!accepts) return Promise.reject(new TypeError('Invalid coach request'));
     const ticket=ticketOf(request);
     return new Promise((resolve,reject)=>{
       const worker=this.solver ??= this.spawn();

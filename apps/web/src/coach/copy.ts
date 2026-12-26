@@ -1,5 +1,5 @@
 import { moveHtmCost, parseMove } from '@rubik/engine';
-import type { Evidence, F2LStep, OLLCase, OLLStep, ReasonId, VerifiedStep } from './protocol';
+import type { Evidence, F2LStep, OLLCase, OLLStep, PLLCase, PLLStep, ReasonId, VerifiedStep } from './protocol';
 
 export type CoachLang = 'vi' | 'en';
 
@@ -293,6 +293,119 @@ export function explainOLLStep(
   return lines;
 }
 
+export function pllCaseName(caseId: PLLCase, lang: CoachLang): string {
+  const names: Record<CoachLang, Record<PLLCase, string>> = {
+    vi: {
+      corner_adjacent: 'Đổi góc kề',
+      corner_diagonal: 'Đổi góc chéo',
+      edge_ua: 'Ua (3 cạnh ngược chiều)',
+      edge_ub: 'Ub (3 cạnh thuận chiều)',
+      edge_h: 'H (đổi cạnh đối diện)',
+      edge_z: 'Z (đổi 2 cặp cạnh kề)',
+      auf_only: 'Chỉnh U cuối (AUF)',
+    },
+    en: {
+      corner_adjacent: 'Adjacent corners',
+      corner_diagonal: 'Diagonal corners',
+      edge_ua: 'Ua (CCW 3-edge)',
+      edge_ub: 'Ub (CW 3-edge)',
+      edge_h: 'H (opposite edges)',
+      edge_z: 'Z (adjacent swaps)',
+      auf_only: 'Final U alignment (AUF)',
+    },
+  };
+  return names[lang][caseId];
+}
+
+export function pllCaseShortName(caseId: PLLCase, lang: CoachLang): string {
+  const names: Record<CoachLang, Record<PLLCase, string>> = {
+    vi: {
+      corner_adjacent: 'Góc kề',
+      corner_diagonal: 'Góc chéo',
+      edge_ua: 'Ua',
+      edge_ub: 'Ub',
+      edge_h: 'H',
+      edge_z: 'Z',
+      auf_only: 'Chỉ AUF',
+    },
+    en: {
+      corner_adjacent: 'Adj. corners',
+      corner_diagonal: 'Diag. corners',
+      edge_ua: 'Ua',
+      edge_ub: 'Ub',
+      edge_h: 'H',
+      edge_z: 'Z',
+      auf_only: 'AUF only',
+    },
+  };
+  return names[lang][caseId];
+}
+
+export function pllCaseCue(caseId: PLLCase, lang: CoachLang): string {
+  const cues: Record<CoachLang, Record<PLLCase, string>> = {
+    vi: {
+      corner_adjacent: 'Tìm đúng 1 mặt bên có cặp đèn pha (2 góc cùng màu); đưa cặp đèn pha sang bên trái rồi đổi 2 góc còn lại.',
+      corner_diagonal: 'Không có mặt bên nào có cặp đèn pha (0/4); thực hiện cụm đổi góc chéo từ bất kỳ hướng U nào.',
+      edge_ua: '4 góc đã khớp, có đúng 1 thanh đầy 3 ô cùng màu; đưa thanh về mặt sau, 3 cạnh còn lại xoay vòng ngược chiều kim đồng hồ.',
+      edge_ub: '4 góc đã khớp, có đúng 1 thanh đầy 3 ô cùng màu; đưa thanh về mặt sau, 3 cạnh còn lại xoay vòng thuận chiều kim đồng hồ.',
+      edge_h: '4 góc đã khớp, 0 thanh đầy; mỗi cạnh mang màu đối diện với 2 góc kề nó (đổi chéo 2 cặp cạnh đối diện bằng lớp giữa M).',
+      edge_z: '4 góc đã khớp, 0 thanh đầy; 2 cặp cạnh kề nhau đổi chỗ qua lại (dùng lớp giữa M để hoán vị).',
+      auf_only: 'Cả 4 mặt bên tầng trên đã tạo thành 4 thanh đầy; chỉ cần 1 nước xoay mặt trên đưa trùng màu tâm bên để hoàn tất khối.',
+    },
+    en: {
+      corner_adjacent: 'Spot the single pair of corner headlights (2 matching corner stickers); place them on the left to swap the other two corners.',
+      corner_diagonal: 'No headlights on any side (0/4); apply the diagonal corner swap from any U alignment.',
+      edge_ua: 'All 4 corners match with 1 solid bar; place the bar in the back and cycle the remaining 3 edges counter-clockwise.',
+      edge_ub: 'All 4 corners match with 1 solid bar; place the bar in the back and cycle the remaining 3 edges clockwise.',
+      edge_h: 'All 4 corners match with 0 bars; every edge shows the opposite color of its adjacent corners (swap opposite edges with M turns).',
+      edge_z: 'All 4 corners match with 0 bars; two pairs of adjacent edges trade places (swap using M turns).',
+      auf_only: 'All 4 top-layer bars are complete; a single top-face turn aligns them with the side centers to solve the cube.',
+    },
+  };
+  return cues[lang][caseId];
+}
+
+export function explainPLLStep(
+  step: PLLStep,
+  aufLabel: string,
+  equivLabel: string,
+  lang: CoachLang,
+): string[] {
+  const name = pllCaseName(step.caseId, lang);
+  const phaseText = step.phase === 'corners'
+    ? (lang === 'vi' ? 'Bước 1 (PLL góc)' : 'Step 1 (PLL corners)')
+    : step.phase === 'edges'
+      ? (lang === 'vi' ? 'Bước 2 (PLL cạnh)' : 'Step 2 (PLL edges)')
+      : (lang === 'vi' ? 'Bước cuối (AUF)' : 'Final step (AUF)');
+  const lines = [
+    lang === 'vi'
+      ? `${phaseText} · Nhận diện ${name}: ${pllCaseCue(step.caseId, lang)}`
+      : `${phaseText} · Recognized ${name}: ${pllCaseCue(step.caseId, lang)}`,
+  ];
+  if (step.phase === 'auf') {
+    lines.push(lang === 'vi'
+      ? `Thực hiện đúng 1 nước ${step.moves[0]} để khớp tâm bên và hoàn tất toàn bộ khối 3×3.`
+      : `Apply a single ${step.moves[0]} turn to align the side centers and solve the 3×3 cube.`);
+  } else if (step.auf > 0) {
+    lines.push(lang === 'vi'
+      ? `Căn mặt trên trước bằng ${aufLabel}, rồi thực hiện ${step.moves.slice(1).join(' ')}.`
+      : `Align the top face first with ${aufLabel}, then execute ${step.moves.slice(1).join(' ')}.`);
+  } else {
+    lines.push(lang === 'vi'
+      ? `Hướng mặt trên đã khớp sẵn (${aufLabel}), thực hiện ngay ${step.moves.join(' ')}.`
+      : `Top-face alignment is already set (${aufLabel}); execute ${step.moves.join(' ')}.`);
+  }
+  if (step.equivalentAufs.length > 1) {
+    lines.push(lang === 'vi'
+      ? `Các hướng xoay U tương đương: ${equivLabel} (bấm Cách khác để đổi hướng).`
+      : `Equivalent U alignments: ${equivLabel} (press Another way to switch).`);
+  }
+  lines.push(lang === 'vi'
+    ? 'Hai tầng đầu (F2L) và mặt trên đồng màu (OLL) đều được bảo toàn sau khi kết thúc cụm.'
+    : 'Both the first two layers (F2L) and solid top face (OLL) remain intact once the sequence finishes.');
+  return lines;
+}
+
 export interface ComparisonSummary {
   primaryMoves: string;
   primaryHtm: number;
@@ -353,9 +466,9 @@ export const LEARNING_TRACKS: readonly LessonTrack[] = [
   },
   {
     id: 'cfop-pll',
-    active: false,
-    title: { vi: 'PLL · Hoán vị tầng cuối', en: 'PLL · Permute the last layer' },
-    subtitle: { vi: 'Đổi chỗ các viên và chỉnh mặt U', en: 'Position the pieces and align the U face' },
+    active: true,
+    title: { vi: 'PLL · Hoán vị tầng cuối & AUF (2 bước)', en: 'PLL · Permute the last layer & AUF (2-look)' },
+    subtitle: { vi: '2 ca góc → 4 ca cạnh (Ua/Ub/H/Z) → chỉnh U cuối để hoàn tất khối', en: '2 corner cases → 4 edge cases (Ua/Ub/H/Z) → final AUF to solve the cube' },
   },
 ];
 
@@ -430,7 +543,7 @@ export const UI_COPY = {
     storageMemoryOnly: 'Không thể lưu vào IndexedDB hoặc bộ nhớ tab — bạn vẫn học bình thường nhưng F5 sẽ mất tiến độ.',
     storageSavedLocal: 'Tiến độ lưu cục bộ trên thiết bị (xóa dữ liệu trình duyệt hoặc đổi thiết bị có thể làm mất).',
     contextLost: 'Kết nối đồ họa 3D tạm mất. Đang chờ trình duyệt khôi phục…',
-    scopeNotice: 'Hiện có Cross trắng, F2L một cặp, F2L bốn cặp và OLL hai bước 3×3. PLL hai bước sẽ mở tiếp theo.',
+    scopeNotice: 'Đã mở đủ lộ trình CFOP 3×3: Cross trắng, F2L một cặp, F2L bốn cặp, OLL hai bước và PLL hai bước + AUF.',
     f2lMilestoneBadge: 'Mốc 2 · F2L một cặp',
     f2lFourMilestoneBadge: 'Mốc 2 · F2L bốn cặp',
     f2lHeading: 'F2L · Một cặp',
@@ -495,7 +608,43 @@ export const UI_COPY = {
     ollStepCluster: 'Chuỗi nước cho mẫu OLL này',
     ollWhyHeading: 'Cách nhận diện & giải thích OLL',
     ollTryNewBlindBtn: 'Thử tự làm đề OLL mới (ẩn đáp án)',
-    ollPllNextNote: 'Bước tiếp theo: PLL hai bước và chỉnh U (AUF) sẽ mở ở mốc LL-02.',
+    continueToPllBtn: 'Học tiếp PLL · Hai bước & AUF',
+    pllMilestoneBadge: 'Mốc 3 · PLL hai bước & AUF',
+    pllHeading: 'PLL · Hai bước & AUF',
+    pllPresetFull: 'Đề đủ 2 bước',
+    pllPresetAuf: 'Chỉ chỉnh AUF',
+    pllNewScramble: 'Đề PLL mới',
+    pllSectionLabel: 'Luyện mẫu PLL & AUF (chọn mẫu đổi ngẫu nhiên hướng U)',
+    pllCornersGroup: '2 mẫu góc (Bước 1 · Đèn pha)',
+    pllEdgesGroup: '4 mẫu cạnh & AUF (Bước 2 · Thanh & vòng cạnh)',
+    pllPhaseCorners: (headlights: number) => `Bước 1 · Góc (${headlights}/4 đèn pha)`,
+    pllPhaseEdges: (bars: number) => `Bước 2 · Cạnh (${bars}/4 thanh)`,
+    pllPhaseAuf: 'Bước cuối · Chỉnh U (AUF)',
+    pllPhaseDone: 'Khối đã hoàn tất',
+    pllPhaseBlocked: 'Cần xong F2L + OLL',
+    pllSelfPracticeBanner: 'Chế độ tự luyện PLL (ẩn đáp án) — Quan sát màu bên, đèn pha và thanh để nhận diện, chỉ mở gợi ý khi cần.',
+    pllStatusReadyLevel0: (phase: 'corners' | 'edges' | 'auf') => phase === 'corners'
+      ? 'Bước 1 (Góc): tìm cặp đèn pha (2 góc cùng màu bên) để nhận diện đổi góc kề hay chéo, tự xoay hoặc mở Mức 1.'
+      : phase === 'edges'
+        ? 'Bước 2 (Cạnh · 4 góc đã khớp): tìm thanh đầy và chiều vòng màu cạnh (Ua/Ub/H/Z), tự xoay hoặc mở Mức 1.'
+        : 'Bước cuối (AUF · đã xong PLL): xoay 1 nước mặt trên khớp màu tâm bên để giải hoàn chỉnh khối.',
+    pllStatusReadyLevel1: (name: string, equiv: string) => equiv
+      ? `Nhận diện ${name} — tô sáng các sticker màu bên cần đổi chỗ. Hướng U tương đương: ${equiv}.`
+      : `Nhận diện ${name} — tô sáng các sticker màu bên cần đổi chỗ và vị trí đích.`,
+    pllStatusReadyLevel2: (name: string, moves: string) => `${name}: thực hiện ${moves}.`,
+    pllStatusMidCluster: (name: string, left: number) => `Đang đi tiếp cụm ${name} (còn ${left} nước) — tầng dưới và mặt trên sẽ tự khôi phục khi xong cụm.`,
+    pllStatusMidClusterSolo: 'Đang ở giữa chuỗi xoay (tầng dưới/tâm tạm dịch). Hãy tự xoay tiếp hoàn tất cụm hoặc mở Mức 1/2 nếu cần gợi ý.',
+    pllStatusBlocked: 'F2L hoặc mặt trên (OLL) đang tạm lệch. Bấm Hoàn tác hoặc khôi phục hai tầng đầu + mặt trên để tiếp tục PLL.',
+    pllStatusCornersJustSolved: 'Đã khớp xong 4 góc tầng cuối! Chuyển sang Bước 2 (PLL cạnh) — tự quan sát thanh & màu cạnh hoặc mở Mức 1.',
+    pllStatusEdgesJustSolved: 'Đã xong hoán vị cạnh! Chỉ còn 1 nước chỉnh U cuối (AUF) để hoàn tất toàn bộ khối.',
+    pllStatusAssistedTag: 'Hoàn thành PLL + AUF (giải trọn khối 3×3) với trợ giúp.',
+    pllStatusIndependentTag: 'Hoàn thành PLL + AUF (giải trọn khối 3×3) độc lập!',
+    pllStatusUnavailable: 'Bộ giải PLL trên thiết bị tạm không khả dụng. Hãy bấm Thử lại.',
+    pllStepCluster: 'Chuỗi nước cho bước PLL này',
+    pllWhyHeading: 'Cách nhận diện & giải thích PLL',
+    pllTryNewBlindBtn: 'Thử tự giải đề PLL mới (ẩn đáp án)',
+    legendPLLPiece: 'Màu bên cần hoán vị',
+    legendPLLSlot: 'Vị trí đích sau cụm',
     ollEquivHint: (equiv: string) => `Hướng U tương đương: ${equiv}`,
     legendOLLPiece: 'Màu mặt trên ở mặt bên',
     legendOLLSlot: 'Vị trí đích mặt trên',
@@ -575,7 +724,7 @@ export const UI_COPY = {
     storageMemoryOnly: 'Both IndexedDB and tab storage are unavailable — you can still practice, but reloading will lose progress.',
     storageSavedLocal: 'Progress is stored locally on this device (clearing browser data or changing devices may remove it).',
     contextLost: '3D graphics context was temporarily lost. Waiting for browser recovery…',
-    scopeNotice: '3×3 White Cross, F2L Single Pair, F2L Four Pairs, and 2-Look OLL are available now. 2-Look PLL comes next.',
+    scopeNotice: 'Full 3×3 CFOP track unlocked: White Cross, F2L Single Pair, F2L Four Pairs, 2-Look OLL, and 2-Look PLL + AUF.',
     f2lMilestoneBadge: 'Milestone 2 · F2L Single Pair',
     f2lFourMilestoneBadge: 'Milestone 2 · F2L Four Pairs',
     f2lHeading: 'F2L · Single Pair',
@@ -640,7 +789,43 @@ export const UI_COPY = {
     ollStepCluster: 'Algorithm for this OLL case',
     ollWhyHeading: 'Recognition & OLL explanation',
     ollTryNewBlindBtn: 'Try a new OLL case solo (answer hidden)',
-    ollPllNextNote: 'Up next: 2-Look PLL and AUF unlock in milestone LL-02.',
+    continueToPllBtn: 'Continue to PLL · 2-Look & AUF',
+    pllMilestoneBadge: 'Milestone 3 · 2-Look PLL & AUF',
+    pllHeading: 'PLL · Two-Look & AUF',
+    pllPresetFull: 'Full 2-look case',
+    pllPresetAuf: 'AUF only',
+    pllNewScramble: 'New PLL case',
+    pllSectionLabel: 'Practice PLL & AUF cases (randomizes U angle)',
+    pllCornersGroup: '2 Corner cases (Step 1 · Headlights)',
+    pllEdgesGroup: '4 Edge cases & AUF (Step 2 · Bars & cycle)',
+    pllPhaseCorners: (headlights: number) => `Step 1 · Corners (${headlights}/4 headlights)`,
+    pllPhaseEdges: (bars: number) => `Step 2 · Edges (${bars}/4 bars)`,
+    pllPhaseAuf: 'Final step · Align U (AUF)',
+    pllPhaseDone: 'Cube solved',
+    pllPhaseBlocked: 'Needs F2L + OLL',
+    pllSelfPracticeBanner: 'PLL self-practice (answer hidden) — Read side colors, headlights, and bars; open help only if stuck.',
+    pllStatusReadyLevel0: (phase: 'corners' | 'edges' | 'auf') => phase === 'corners'
+      ? 'Step 1 (Corners): look for corner headlights to tell adjacent vs diagonal swap; turn solo or open Level 1.'
+      : phase === 'edges'
+        ? 'Step 2 (Edges · corners aligned): check for a solid bar and edge cycle (Ua/Ub/H/Z); turn solo or open Level 1.'
+        : 'Final step (AUF · PLL done): turn the top face once to match side centers and finish the cube.',
+    pllStatusReadyLevel1: (name: string, equiv: string) => equiv
+      ? `Recognized ${name} — highlighting side stickers to permute. Equivalent U angles: ${equiv}.`
+      : `Recognized ${name} — highlighting side stickers to permute and their landing spots.`,
+    pllStatusReadyLevel2: (name: string, moves: string) => `${name}: apply ${moves}.`,
+    pllStatusMidCluster: (name: string, left: number) => `Continuing ${name} (${left} move(s) left) — lower layers and top face restore when the sequence finishes.`,
+    pllStatusMidClusterSolo: 'Mid-sequence (layers/centers temporarily shifted). Continue turning on your own or open Level 1/2 if you need a hint.',
+    pllStatusBlocked: 'F2L or the top face (OLL) is currently broken. Press Undo or restore F2L + OLL to continue PLL.',
+    pllStatusCornersJustSolved: 'All 4 last-layer corners aligned! Moving to Step 2 (PLL edges) — read the bar & edges or open Level 1.',
+    pllStatusEdgesJustSolved: 'Edges permuted! Only one final U alignment (AUF) remains to solve the cube.',
+    pllStatusAssistedTag: 'Completed PLL + AUF (full 3×3 solved) with assistance.',
+    pllStatusIndependentTag: 'Completed PLL + AUF (full 3×3 solved) independently!',
+    pllStatusUnavailable: 'The local PLL solver is temporarily unavailable. Please press Retry.',
+    pllStepCluster: 'Algorithm for this PLL step',
+    pllWhyHeading: 'Recognition & PLL explanation',
+    pllTryNewBlindBtn: 'Try a new PLL case solo (answer hidden)',
+    legendPLLPiece: 'Side stickers to permute',
+    legendPLLSlot: 'Destination after cluster',
     ollEquivHint: (equiv: string) => `Equivalent U turns: ${equiv}`,
     legendOLLPiece: 'Top color on sides',
     legendOLLSlot: 'Top-face target',

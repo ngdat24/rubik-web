@@ -502,8 +502,28 @@ html[data-theme="christmas"] .panel {
 .oll-mini i[data-on="1"] {
   background: #facc15;
 }
+.pll-corner-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.pll-edge-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.pll-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font: 700 12px/1 var(--font-mono);
+  color: var(--aurora-teal);
+}
 @media (max-width: 440px) {
-  .oll-corner-grid {
+  .oll-corner-grid,
+  .pll-edge-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }

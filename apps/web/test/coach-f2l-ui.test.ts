@@ -12,14 +12,14 @@ import { cfopMoves } from '../src/coach/handoff';
 import { isProgressRecord } from '../src/coach/protocol';
 import type { F2LRequest, ProgressRecord } from '../src/coach/protocol';
 
-it('unlocks Cross, F2L single pair, F2L four pairs, and 2-look OLL in Learning Hub while keeping PLL locked', () => {
+it('unlocks all CFOP tracks (Cross, F2L, OLL, PLL) in Learning Hub', () => {
   const byId = Object.fromEntries(LEARNING_TRACKS.map(t => [t.id, t.active]));
   expect(byId).toEqual({
     'cfop-cross': true,
     'cfop-f2l': true,
     'cfop-f2l-four': true,
     'cfop-oll': true,
-    'cfop-pll': false,
+    'cfop-pll': true,
   });
 });
 
