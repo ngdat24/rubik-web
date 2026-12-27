@@ -8,6 +8,11 @@ export function solveOLL(request:OLLRequest):OLLReply {
   const ticket = {...ticketOf(request),stage:'oll' as const};
   if (!isOLLRequest(request)) return {...ticket,status:'invalid'};
   const cube = new Cube(3).applyMoves([...request.scrambleMoves,...request.userMoves]);
+  return planOLL(cube, request);
+}
+
+export function planOLL(cube:Cube, request:Omit<OLLRequest, 'scrambleMoves' | 'userMoves'>):OLLReply {
+  const ticket = {...ticketOf(request),stage:'oll' as const};
   const inspect = (c:Cube)=>recognizeOLL(c.state,request.targetCenter,request.frontCenter);
   const {phase,caseId,topFace,sides,equivalentAufs,focus,target} = inspect(cube);
   if (cube.isSolved()) return {...ticket,status:'solved'};
