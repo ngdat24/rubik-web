@@ -1,5 +1,6 @@
 import { Cube } from '@rubik/engine';
 import { displayMove3x3 } from '@rubik/renderer';
+import { lastLayerName } from './case-names';
 import { f2lCaseLabel, ollCaseName, pllCaseName, slotIdToName } from './copy';
 import type { CoachLang } from './copy';
 import type { OLLCase, PLLCase } from './protocol';
@@ -8,10 +9,18 @@ import type { LiveRequest, PlanRow } from './live-route';
 
 function label(row:PlanRow, lang:CoachLang, trainer:boolean) {
   const parts = [row.stage === 'cross' ? 'Cross' : row.stage.toUpperCase()];
+  if (row.f2lCase) parts[0] += ' ' + row.f2lCase;
+  if (row.slotCode) parts.push(row.slotCode);
   if (row.goal) parts.push(slotIdToName(row.goal,lang));
-  if (row.pattern && row.stage !== 'auf') {
+  if (row.llCaseId) {
+    const name = lastLayerName(row.llCaseId);
+    parts[0] = row.stage === 'pll' && !trainer ? 'PLL · ' + name : name;
+    if (row.stage === 'oll' && row.pattern?.startsWith('edge_')) {
+      parts.push(ollCaseName(row.pattern as OLLCase,lang));
+    }
+  } else if (row.pattern && !row.f2lCase && row.stage !== 'auf') {
     if (row.stage === 'f2l') parts.push(f2lCaseLabel(row.pattern,lang));
-    else if (trainer) parts[0] = row.pattern;
+    else if (trainer) parts[0] = lastLayerName(row.pattern);
     else if (row.stage === 'oll') parts.push(ollCaseName(row.pattern as OLLCase,lang));
     else if (row.stage === 'pll') parts.push(pllCaseName(row.pattern as PLLCase,lang));
   }

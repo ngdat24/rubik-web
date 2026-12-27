@@ -1,6 +1,8 @@
 import { Cube, simplify } from '@rubik/engine';
 import { detectCFOPStage, CFOP_STAGES } from './cfop-run';
 import type { CFOPStage, CFOPStep } from './cfop-run';
+import { slotCode } from './case-names';
+import { f2lNumber } from './f2l-cases';
 import { shortestCross } from './cross-solver';
 import { recognizeF2L } from './f2l-recognition';
 import { planF2L } from './f2l-solver';
@@ -25,6 +27,8 @@ function nextRow(cube:Cube, stage:CFOPStep, request:LiveRequest):PlanRow {
       return {
         stage,
         goal:slot.id,
+        slotCode:slotCode(slot.sides),
+        f2lCase:f2lNumber(slot),
         pattern:slot.caseType,
         moves:simplify(reply.step.moves),
         ...(brokenRestore && slot.id === brokenRestore ? {recovery:true} : {}),
@@ -33,7 +37,7 @@ function nextRow(cube:Cube, stage:CFOPStep, request:LiveRequest):PlanRow {
   } else {
     if (request.trainer && stage !== 'auf') {
       const match = recognizeLLCase(cube);
-      if (match) return {stage, pattern:match.item.id, moves:match.moves};
+      if (match) return {stage, pattern:match.item.id, llCaseId:match.item.id, moves:match.moves};
     }
     const reply = stage === 'oll' ? planOLL(cube,{...ticket, stage}) : planPLL(cube,{...ticket, stage:'pll'});
     if (reply.status === 'ready') return {stage, pattern:reply.step.caseId, moves:reply.step.moves};
@@ -53,7 +57,20 @@ export function buildLivePlan(request:LiveRequest):PlanRow[] {
     const row = i === 0 && request.prefix ? request.prefix : nextRow(cube,stage,request);
     if (!row.moves.length) throw new Error('Empty step');
     const recovery = Boolean(row.recovery) || (!request.full && rank(row.stage) < rank(request.goal));
-    rows.push({...row, recovery});
+    // Identify the position BEFORE this row, independently of the two-look
+    // algorithm chosen to teach it. A prefix can be mid-trigger.
+    const step:PlanRow = {...row, recovery};
+    if (row.stage === stage && (stage === 'oll' || stage === 'pll')) {
+      const id = row.llCaseId ?? recognizeLLCase(cube)?.item.id;
+      if (id) step.llCaseId = id;
+    } else if (row.stage === 'f2l' && row.goal && !row.slotCode) {
+      const slot = recognizeF2L(cube.state).slots.find(s=>s.id === row.goal);
+      if (slot) {
+        step.slotCode = slotCode(slot.sides);
+        step.f2lCase = f2lNumber(slot);
+      }
+    }
+    rows.push(step);
     cube.applyMoves(row.moves);
   }
   throw new Error('Lesson did not converge');

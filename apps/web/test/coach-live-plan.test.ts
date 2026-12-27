@@ -1,12 +1,15 @@
 import { Cube } from '@rubik/engine';
 import { expect, it, vi } from 'vitest';
 import { detectCFOPStage, generateCFOPRunScramble } from '../src/coach/cfop-run';
+import { lastLayerName, pllDrillNames, slotCode } from '../src/coach/case-names';
+import { pllPreset } from '../src/coach/pll';
 import { LiveGuide } from '../src/coach/live-guide';
 import { buildLivePlan } from '../src/coach/live-plan';
 import { cheaperRoute, followRoute, moveCount } from '../src/coach/live-route';
 import type { LiveRequest } from '../src/coach/live-route';
 import { LL_CASES } from '../src/coach/ll-cases';
 import { checkLLSolved, llPreset } from '../src/coach/ll-trainer';
+import { f2lNumber } from '../src/coach/f2l-cases';
 import { recognizeF2L } from '../src/coach/f2l-recognition';
 
 function plan(cube:Cube, goal:LiveRequest['goal'], full=false) {
@@ -53,6 +56,7 @@ it('uses the actual last layer for every trainer case, including AUF',()=>{
     const cube = new Cube().applyMoves(llPreset(item,i%4,(i+1)%4));
     const rows=buildLivePlan({state:cube.toString(),goal:item.kind,trainer:true,full:false});
     expect(rows[0]!.pattern).toBe(item.id);
+    expect(rows[0]!.llCaseId).toBe(item.id);
     expect(checkLLSolved(cube.applyMoves(rows.flatMap(row=>row.moves)),item.kind)).toBe(true);
   });
 });
@@ -249,4 +253,66 @@ it('retains the whole active row in LiveGuide.queue, drops completed rows, resto
     vi.unstubAllGlobals();
     vi.useRealTimers();
   }
+});
+
+it('names all 78 actual positions independently of their two-look algorithms',()=>{
+  for (const [i,item] of LL_CASES.entries()) {
+    const cube = new Cube().applyMoves(llPreset(item, i%4, (i+1)%4));
+    const row = plan(cube,item.kind)[0]!;
+    expect(row.llCaseId).toBe(item.id);
+    expect(lastLayerName(item.id)).toMatch(item.kind === 'pll' ? /^[A-Z][a-d]?-perm$/ : /^OLL [0-9]+/);
+    if (item.id === 'PLL Jb') {
+      expect(row.pattern).toBe('corner_adjacent');
+      expect(lastLayerName(row.llCaseId!)).toBe('Jb-perm');
+    }
+  }
+  expect(lastLayerName('OLL 27')).toBe('OLL 27 · Sune');
+});
+
+it('keeps AUF separate and names each PLL practice button after the case it creates',()=>{
+  for (const id of Object.keys(pllDrillNames) as (keyof typeof pllDrillNames)[]) {
+    const row = plan(new Cube().applyMoves(pllPreset(id,2,1)),'pll')[0]!;
+    if (id === 'auf_only') expect(row.llCaseId).toBeUndefined();
+    else expect(lastLayerName(row.llCaseId!)).toBe(pllDrillNames[id]);
+  }
+  const cube = new Cube().applyMoves("z2 R U R'");
+  const slots = recognizeF2L(cube.state).slots;
+  expect(slots.map(s=>slotCode(s.sides)).sort()).toEqual(['BL','BR','FL','FR']);
+  expect(plan(cube,'f2l')[0]?.slotCode).toBe('FR');
+});
+
+it('keeps F2L numbers stable under AUF and rotations and leaves other slots unnumbered',()=>{
+  for (const hold of ['', 'y', 'y2', "y'", 'x', "z'"]) {
+    for (const u of ['', 'U', 'U2', "U'"]) {
+      const cube = new Cube().applyMoves("z2 R U R'").applyMoves([u,hold].filter(Boolean));
+      const slots = recognizeF2L(cube.state).slots;
+      expect(slots.map(f2lNumber).filter(Boolean)).toEqual([1]);
+      expect(plan(cube,'f2l')[0]?.f2lCase).toBe(1);
+    }
+  }
+  const cube = new Cube().applyMoves("z2 F' U F U' R' U' R");
+  const other = recognizeF2L(cube.state).slots.filter(s=>s.edge.zone === 'other_slot' || s.corner.zone === 'other_slot');
+  expect(other.length).toBeGreaterThan(0);
+  for (const slot of other) expect(f2lNumber(slot)).toBeUndefined();
+});
+
+// Enumerate the FR pair using insertions and U turns. The white corner
+// sticker and one edge sticker determine the pair's complete pose.
+it('groups all 150 valid FR poses into 41 F2L numbers plus solved',()=>{
+  const queue = [new Cube().applyMove('z2')];
+  const seen = new Set<string>();
+  const numbers = new Set<number>();
+  for (const cube of queue) {
+    const slot = recognizeF2L(cube.state).slots.find(s=>slotCode(s.sides) === 'FR')!;
+    const key = slot.corner.stickers[0] + ':' + slot.edge.stickers[0];
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const id = f2lNumber(slot);
+    if (slot.solved) expect(id).toBeUndefined();
+    else if (id) numbers.add(id);
+    else throw new Error('Missing F2L number for ' + key);
+    for (const move of ["R U R'", "F' U F", "U"]) queue.push(cube.clone().applyMoves(move));
+  }
+  expect(seen.size).toBe(150);
+  expect([...numbers].sort((a,b)=>a-b)).toEqual(Array.from({length:41},(_,i)=>i+1));
 });

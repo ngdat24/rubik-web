@@ -38,7 +38,7 @@ const faceOf = (state:CubeState, color:number) =>
   Array.from(FACE_NAMES).findIndex((_,i) => center(state,i) === color);
 
 // View the ring from the last layer. A clockwise U brings the old R to F.
-function ring(top:number, front:number) {
+export function layerRing(top:number, front:number) {
   const [x,y,z] = NORMALS[top]!;
   const [a,b,c] = NORMALS[front]!;
   const right = NORMALS.findIndex(([i,j,k]) => i===y*c-z*b && j===z*a-x*c && k===x*b-y*a);
@@ -65,7 +65,7 @@ const pattern = (pieces:RingPiece[]) => pieces.map(p=>p.orientation).join('');
 const references = OLL_CASES.map(caseId=>{
   const state = new Cube(3).applyMoves(ollPreset(caseId)).state;
   const phase = caseId.startsWith('edge_') ? 'edges' as const : 'corners' as const;
-  return {caseId,phase,signature:pattern(readOrientation(state,0,ring(0,2))[phase])};
+  return {caseId,phase,signature:pattern(readOrientation(state,0,layerRing(0,2))[phase])};
 });
 
 /** Left/right side stickers distinguish twists with the same top-face pattern. */
@@ -74,7 +74,7 @@ export function recognizeOLL(state:CubeState, targetCenter=0, frontCenter=2) {
   const front = faceOf(state,frontCenter);
   if (state.length !== 54 || bottom < 0 || front < 0) throw new RangeError('Invalid OLL frame');
   const topFace = opposite(bottom);
-  const sides = ring(topFace,front);
+  const sides = layerRing(topFace,front);
   const ready = f2lSolved(state,bottom);
   const {edges,corners} = readOrientation(state,topFace,sides);
   const edgeOrientedCount = edges.filter(p=>p.orientation===0).length;
