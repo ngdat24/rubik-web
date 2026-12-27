@@ -3,8 +3,13 @@
 ## Phối hợp Antigravity, Codex CLI và Orchestra
 
 - Trước khi thao tác file: đọc AGENTS.md, BAN_GIAO_ANTIGRAVITY_CODEX.md và STATUS.md nếu có; sau đó đọc spec/API liên quan. Hiện không có STATUS.md: không tạo file trạng thái trùng lặp. Quy tắc kỹ thuật bên dưới vẫn áp dụng; bàn giao không tự mở rộng scope hay quyền phát hành.
-- Logic/Backend/Test (`LOGIC_TEST`) theo thứ tự Antigravity `PLAN` → Codex 6.2-Sol Medium `WRITE` và test → Antigravity `REVIEW_READONLY`.
-- UI/3D & Skin (`UI_3D`) theo thứ tự Antigravity Neon `WRITE` và Preview → `PREVIEW_WAIT_USER` → người dùng `APPROVED` → Codex review và Pre-Push Gate.
+- **Phân công mặc định 70/30** theo công sức ước tính cho mỗi đầu việc. Tỷ lệ này giúp tiết kiệm quota Codex, không phải số đo quota thực tế.
+  - **Antigravity (AGY) ~70%** nhận việc ngay khi chốt phạm vi. AGY khảo sát mã nguồn, lập kế hoạch, triển khai logic/backend/UI/3D/Skin thông thường, viết test, sửa lỗi, kiểm tra theo phạm vi và chuẩn bị một bản Preview gộp nếu có thay đổi hiển thị.
+  - **Codex ~30%** chốt phạm vi và tiêu chí nghiệm thu, quyết định thiết kế quan trọng, chỉ trực tiếp viết phần rủi ro cao khi cần. Codex review tập trung vào rủi ro và hợp đồng, phụ trách Pre-Push Gate, Git, PR, CI và merge.
+  - Giao trọn phần việc cho AGY ngay từ đầu. Khi bàn giao, dùng diff và kết quả kiểm tra ngắn gọn. Tránh đọc lại, triển khai lại hoặc chạy trùng kiểm tra còn hiệu lực. Vẫn chạy đủ Pre-Push Gate trên đúng nội dung sẽ push.
+- Logic/Backend/Test (`LOGIC_TEST`) theo thứ tự Codex chốt phạm vi → AGY `PLAN` và `WRITE`, kiểm thử → Codex `REVIEW_READONLY` và Pre-Push Gate.
+- UI/3D & Skin (`UI_3D`) và việc có thay đổi hiển thị theo thứ tự Antigravity Neon `WRITE` và Preview → `PREVIEW_WAIT_USER` → người dùng `APPROVED` → Codex review và Pre-Push Gate.
+- Nếu AGY không khả dụng, Codex báo ngắn gọn và tiếp tục phần cần thiết khi đã xác nhận quyền ghi. Giữ nguyên giới hạn xử lý `BLOCKER` và điều kiện phát hành bên dưới.
 - Sonnet 5.5 review state và Playwright. Chỉ bật Carbon/Opus/GPT-6-Astra khi kẹt sau hai vòng có chẩn đoán và người dùng chọn model/phiên khả dụng.
 - Gemini Web chỉ cố vấn: đề xuất phải đối chiếu code/spec; không thay thế quyết định người dùng, kiểm thử hay quyền merge/migration.
 - Orchestra là vai trò điều phối trong Antigravity nếu có: chia task, phạm vi, tiêu chí kiểm tra và tổng hợp kết quả; không tự coi là cơ chế khóa file hoặc cầu nối Codex. Không giả định tích hợp/model chưa được xác minh.
