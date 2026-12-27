@@ -1,3 +1,5 @@
+import { f2lNumber } from './coach/f2l-cases.js';
+import { lastLayerName, pllDrillNames, slotCode } from './coach/case-names.js';
 import { LiveGuide } from './coach/live-guide.js';
 import type { PlanRow } from './coach/live-route.js';
 import { CubeController } from '@rubik/controller';
@@ -12,7 +14,7 @@ import type { CFOPStage, CFOPStep } from './coach/cfop-run.js';
 import { CoachClient } from './coach/client.js';
 import {
   f2lCaseLabel, formatKeyHint,
-  LEARNING_TRACKS, ollCaseName, pieceName, pllCaseName, pllCaseShortName, readCoachLang,
+  LEARNING_TRACKS, ollCaseName, pieceName, pllCaseName, readCoachLang,
   saveCoachLang, slotIdToName, UI_COPY,
 } from './coach/copy.js';
 import type { CoachLang } from './coach/copy.js';
@@ -338,19 +340,20 @@ function bumpAssistance(level: 1 | 2 | 3): void {
 function renderStorageNotice(): void {
   const c = copy();
   const node = el('coach-storage-notice');
+  let text = '';
   if (llTrainer) {
-    node.textContent = llStatsPersisted ? c.llStorageLocalNote : c.llStorageMemoryNote;
-    return;
+    if (!llStatsPersisted) text = c.llStorageMemoryNote;
+  } else if (customFooterNote) {
+    text = customFooterNote;
+  } else if (storageMode === 'memory') {
+    text = c.storageMemoryOnly;
+  } else if (storageMode === 'tab') {
+    text = c.storageTabOnly;
   }
-  if (customFooterNote) {
-    node.textContent = customFooterNote;
-    return;
-  }
-  node.textContent = storageMode === 'memory'
-    ? c.storageMemoryOnly
-    : storageMode === 'tab'
-      ? c.storageTabOnly
-      : c.storageSavedLocal;
+  node.textContent = text;
+  node.hidden = !text;
+  const footer = document.querySelector<HTMLElement>('.panel-footer');
+  if (footer) footer.hidden = node.hidden;
 }
 
 function renderHubTracks(): void {
@@ -440,18 +443,6 @@ function renderStaticText(): void {
   const isPLL = lessonKind === 'pll';
   document.documentElement.lang = lang;
   document.title = c.pageTitle;
-  el('milestone-badge').textContent = llTrainer
-    ? c.llMilestoneBadge
-    : fullRun
-      ? c.cfopMilestoneBadge
-      : isPLL
-        ? c.pllMilestoneBadge
-        : isOLL
-          ? c.ollMilestoneBadge
-          : isF2LFour
-            ? c.f2lFourMilestoneBadge
-            : isF2L ? c.f2lMilestoneBadge : c.milestoneBadge;
-  el('local-badge').textContent = c.localBadge;
   const langBtn = document.getElementById('coach-lang');
   if (langBtn) {
     langBtn.textContent = c.langSwitch;
@@ -463,8 +454,6 @@ function renderStaticText(): void {
   el('orbit-desktop').textContent = c.orbitDesktop;
   el('orbit-mobile').textContent = c.orbitMobile;
   el('hub-summary').textContent = c.hubSummary;
-  el('scope-notice').textContent = c.scopeNotice;
-  el('lesson-eyebrow').textContent = `${method.toUpperCase()}  /  3 × 3`;
   el('lesson-heading').textContent = llTrainer
     ? c.llHeading
     : fullRun
@@ -499,17 +488,9 @@ function renderStaticText(): void {
   el('pll-section-label').textContent = c.pllSectionLabel;
   el('pll-corners-label').textContent = c.pllCornersGroup;
   el('pll-edges-label').textContent = c.pllEdgesGroup;
-  el('self-practice-banner').textContent = fullRun
-    ? c.cfopSelfPracticeBanner
-    : isPLL
-      ? c.pllSelfPracticeBanner
-      : isOLL
-        ? c.ollSelfPracticeBanner
-        : drillSlotId
-          ? c.f2lDrillBanner(slotIdToName(drillSlotId, lang))
-          : isF2LFour
-            ? c.f2lFourSelfPracticeBanner
-            : isF2L ? c.f2lSelfPracticeBanner : c.selfPracticeBanner;
+  el('self-practice-banner').textContent = drillSlotId
+    ? c.f2lDrillBanner(slotIdToName(drillSlotId, lang))
+    : '';
   el('assist-label').textContent = c.assistTitle;
   button('level-0').textContent = c.level0;
   button('level-1').textContent = c.level1;
@@ -588,14 +569,19 @@ function renderF2LSlots(busy: boolean): void {
     section.hidden = true;
     return;
   }
-  section.hidden = false;
   const c = copy();
   const rec = recognizeF2L(controller.cube.state, targetCenter);
-  el('f2l-progress').textContent = c.f2lProgressCount(rec.solvedCount);
   const picked = pickF2LSlot(rec, selectedF2LSlotId);
   if (picked && (!selectedF2LSlotId || rec.slots.find(s => s.id === selectedF2LSlotId)?.solved)) {
     selectedF2LSlotId = picked.id;
   }
+  const unsolvedCount = rec.slots.filter(s => !s.solved).length;
+  if (!fullRun && lessonKind === 'f2l' && showPlan && unsolvedCount <= 1) {
+    section.hidden = true;
+    return;
+  }
+  section.hidden = false;
+  el('f2l-progress').textContent = c.f2lProgressCount(rec.solvedCount);
   const activeId = f2lPlan?.step.goal ?? (showPlan ? guide.rows[0]?.goal : undefined) ?? picked?.id;
 
   const grid = el('f2l-slots');
@@ -621,12 +607,13 @@ function renderF2LSlots(busy: boolean): void {
       swatches.append(dot);
     }
     const name = document.createElement('span');
-    name.textContent = slotIdToName(slot.id, lang);
+    name.textContent = slotCode(slot.sides) + ' · ' + slotIdToName(slot.id, lang);
     top.append(swatches, name);
 
     const state = document.createElement('span');
     state.className = 'f2l-slot-state';
-    state.textContent = f2lCaseLabel(slot.caseType, lang);
+    const caseNumber = rec.crossSolved ? f2lNumber(slot) : undefined;
+    state.textContent = caseNumber ? 'F2L ' + caseNumber : f2lCaseLabel(slot.caseType, lang);
 
     btn.append(top, state);
     if (!slot.solved) {
@@ -789,8 +776,10 @@ function renderPLLPanel(busy: boolean): void {
   else if (rec.phase === 'edges') badge.textContent = c.pllPhaseEdges(rec.barCount);
   else badge.textContent = c.pllPhaseAuf;
 
-  // Never reveal the active case highlight in Try Solo (level 0).
-  const revealCaseId = assistance >= 1 ? (pllPlan?.step.caseId ?? rec.caseId) : undefined;
+  // Two-look corner swaps alone cannot distinguish T from Jb and friends.
+  const actual = guide.rows[0];
+  const activeName = actual?.llCaseId ? lastLayerName(actual.llCaseId)
+    : actual?.stage === 'auf' ? 'AUF' : undefined;
 
   const renderGroup = (hostId: string, cases: readonly PLLCase[]) => {
     const host = el(hostId);
@@ -800,7 +789,7 @@ function renderPLLPanel(busy: boolean): void {
       btn.type = 'button';
       btn.className = 'oll-case-btn';
       btn.dataset.caseId = caseId;
-      btn.setAttribute('aria-pressed', String(revealCaseId === caseId));
+      btn.setAttribute('aria-pressed', String((showPlan || assistance >= 1) && activeName === pllDrillNames[caseId]));
       btn.disabled = busy || Boolean(demo);
 
       const glyph = document.createElement('span');
@@ -809,7 +798,7 @@ function renderPLLPanel(busy: boolean): void {
       glyph.textContent = PLL_CASE_GLYPH[caseId];
 
       const label = document.createElement('span');
-      label.textContent = pllCaseShortName(caseId, lang);
+      label.textContent = pllDrillNames[caseId];
       btn.append(glyph, label);
       btn.title = pllCaseName(caseId, lang);
       btn.onclick = () => {
@@ -1052,13 +1041,18 @@ function applyVisualOverlays(): void {
 }
 
 function setCfopElementsHidden(hidden: boolean): void {
-  const cfopSelectors = ['.scramble-bar', '.assist-section', '.step', '.intent-row', '.legend'];
+  const cfopSelectors = ['.scramble-bar', '.assist-section', '.legend'];
   for (const sel of cfopSelectors) {
     const node = document.querySelector<HTMLElement>(sel);
     if (node) node.hidden = hidden;
   }
   button('coach-clear-progress').hidden = hidden;
   if (hidden) {
+    const stepEl = document.querySelector<HTMLElement>('.step');
+    if (stepEl) stepEl.hidden = true;
+    const intentRow = document.querySelector<HTMLElement>('.intent-row');
+    if (intentRow) intentRow.hidden = true;
+    button('coach-alt').hidden = true;
     for (const id of [
       'handoff-bar',
       'cfop-run-section',
@@ -1099,7 +1093,7 @@ function populateLLSelects(): void {
   for (const item of cases) {
     const opt = document.createElement('option');
     opt.value = item.id;
-    opt.textContent = item.id;
+    opt.textContent = lastLayerName(item.id);
     if (item.id === currentSelected) opt.selected = true;
     caseSelect.append(opt);
   }
@@ -1137,8 +1131,8 @@ function renderLLTrainerState(busy: boolean): void {
   else guide.paint(lang,false,true,false);
   llClusters = liveSolved ? [] : splitLLClusters(guide.queue.flatMap(row=>row.moves));
   const fullClusters = llRound ? splitLLClusters(llRound.item.algorithm) : [];
-  el('ll-guess-label').textContent = llMode === 'specific' ? c.llGuessDisabledSpecific : c.llGuessLabel;
-  if (llRound) {
+  el('ll-guess-label').textContent = c.llGuessLabel;
+  if (llRound && llMode !== 'specific') {
     guessBox.hidden = false;
     const guessLocked = locked || !canGuessLLRound(llMode, llRound);
     for (const choice of llChoices) {
@@ -1146,7 +1140,7 @@ function renderLLTrainerState(busy: boolean): void {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'll-choice-btn';
-      btn.textContent = id;
+      btn.textContent = lastLayerName(id);
       btn.dataset.caseId = id;
       btn.disabled = guessLocked;
       if (llRound.guess) {
@@ -1204,27 +1198,28 @@ function renderLLTrainerState(busy: boolean): void {
 
   const statusBox = el('coach-status');
   delete statusBox.dataset.tone;
+  let llStatusText = '';
   if (llWeakEmpty) {
-    statusBox.textContent = c.llStatusWeakEmpty(llKind);
+    llStatusText = c.llStatusWeakEmpty(llKind);
     statusBox.dataset.tone = 'warn';
   } else if (llRound && liveSolved) {
-    statusBox.textContent = llRound.revealed
-      ? c.llStatusSolvedHinted(llRound.item.id)
-      : c.llStatusSolvedSolo(llRound.item.id);
+    llStatusText = llRound.revealed
+      ? c.llStatusSolvedHinted(lastLayerName(llRound.item.id))
+      : c.llStatusSolvedSolo(lastLayerName(llRound.item.id));
     statusBox.dataset.tone = 'success';
   } else if (llRound?.guess) {
     if (llRound.guess === llRound.item.id) {
-      statusBox.textContent = c.llGuessCorrectMsg(llRound.item.id);
+      llStatusText = c.llGuessCorrectMsg(lastLayerName(llRound.item.id));
       statusBox.dataset.tone = 'success';
     } else {
-      statusBox.textContent = c.llGuessWrongMsg(llRound.guess, llRound.item.id);
+      llStatusText = c.llGuessWrongMsg(lastLayerName(llRound.guess), lastLayerName(llRound.item.id));
       statusBox.dataset.tone = 'warn';
     }
-  } else if (llRound?.revealed) {
-    statusBox.textContent = c.llGuessLockedAfterReveal;
-  } else {
-    statusBox.textContent = c.llStatusPrompt(llKind);
+  } else if (llRound?.revealed && llMode !== 'specific') {
+    llStatusText = c.llGuessLockedAfterReveal;
   }
+  statusBox.textContent = llStatusText;
+  statusBox.hidden = !llStatusText;
 
   button('undo').hidden = llUserMoves.length === 0 || Boolean(demo);
   button('undo').disabled = locked;
@@ -1291,7 +1286,7 @@ function renderState(): void {
   renderPLLPanel(busy);
 
   el('scramble-display').textContent = scrambleMoves.join(' ') || '—';
-  el('self-practice-banner').hidden = (!selfPractice && !drillSlotId) || finished || showPlan;
+  el('self-practice-banner').hidden = !drillSlotId || finished;
   el('handoff-bar').hidden = !pendingHandoff;
   button('level-0').setAttribute('aria-pressed', String(!showPlan && assistance === 0 && !demo));
   button('level-1').setAttribute('aria-pressed', String(!showPlan && assistance === 1 && !demo));
@@ -1310,10 +1305,21 @@ function renderState(): void {
   if (finished) {
     button('level-1').disabled = true;
     button('level-2').disabled = true;
-    button('coach-alt').disabled = true;
-  } else if ((isF2L && !crossDone) || (isOLL && !f2lDone) || (isPLL && !pllReady)) {
-    button('coach-alt').disabled = true;
   }
+
+  const prereqBlocked = (isF2L && !crossDone) || (isOLL && !f2lDone) || (isPLL && !pllReady);
+  const altExhausted = isPLL
+    ? (pllAltLoadedForRev === revision && pllAltRing.length <= 1)
+    : isOLL
+      ? (ollAltLoadedForRev === revision && ollAltRing.length <= 1)
+      : isF2L
+        ? (f2lAltLoadedForRev === revision && f2lAltRing.length <= 1)
+        : (altLoadedForRev === revision && stepRing.length <= 1);
+  const canShowAlt = !finished && (showPlan || assistance >= 1) && !prereqBlocked && !guide.rows[0]?.recovery && !altExhausted;
+  const altBtn = button('coach-alt');
+  altBtn.hidden = !canShowAlt;
+  const intentRow = document.querySelector<HTMLElement>('.intent-row');
+  if (intentRow) intentRow.hidden = altBtn.hidden;
 
   const lastMove = lastPlayerMove();
   button('undo').hidden = !lastMove || Boolean(demo);
@@ -1328,162 +1334,132 @@ function renderState(): void {
   button('peek').hidden = !canPeek && !peekReturnPose;
   el('peek-label').textContent = peekReturnPose ? c.peekBack : c.peekOpen;
 
-  // Step readout
-  const activeMoves = showPlan ? guide.rows[0]?.moves : undefined;
-  if (!finished && activeMoves?.[0]) {
-    el('step-label').textContent = c.stepSuggested;
-    el('move').textContent = displayMove3x3(activeMoves[0]);
-  } else {
-    el('step-label').textContent = lastMove ? c.stepLastMove : c.stepSuggested;
-    el('move').textContent = lastMove ? displayMove3x3(lastMove) : '—';
+  // Step readout: hide duplicate suggested move row while playlist is shown.
+  const stepEl = document.querySelector<HTMLElement>('.step');
+  const showLastMove = !showPlan && Boolean(lastMove);
+  if (stepEl) stepEl.hidden = !showLastMove;
+  if (showLastMove && lastMove) {
+    el('step-label').textContent = c.stepLastMove;
+    el('move').textContent = displayMove3x3(lastMove);
   }
 
-  // Status box
+  // Status box: show only actionable feedback, warnings, errors, recovery, or level-1 cues.
   const statusBox = el('coach-status');
   const retryWrap = el('retry-wrap');
   retryWrap.hidden = true;
   delete statusBox.dataset.tone;
+  let statusText = '';
 
   if (solved) {
-    statusBox.textContent = c.statusSolved;
+    statusText = c.statusSolved;
     statusBox.dataset.tone = 'success';
   } else if (!fullRun && isOLL && ollDone) {
-    statusBox.textContent = c.ollStatusGoalReached;
+    statusText = c.ollStatusGoalReached;
     statusBox.dataset.tone = 'success';
   } else if (!fullRun && isF2L && f2lDone) {
-    statusBox.textContent = c.f2lStatusAllSolved;
+    statusText = c.f2lStatusAllSolved;
     statusBox.dataset.tone = 'success';
   } else if (!fullRun && !isF2L && !isOLL && !isPLL && crossDone) {
-    statusBox.textContent = c.statusGoalReached;
+    statusText = c.statusGoalReached;
     statusBox.dataset.tone = 'success';
   } else if (showPlan && !guide.rows.length) {
-    statusBox.textContent = guide.failed ? c.statusOfflineWorker : c.statusAnalyzing;
+    statusText = guide.failed ? c.statusOfflineWorker : c.statusAnalyzing;
+    if (guide.failed) statusBox.dataset.tone = 'warn';
     retryWrap.hidden = !guide.failed;
-  } else if (showPlan && guide.rows[0] && (guide.rows[0].recovery || assistance === 0 || !guidedPrefix())) {
+  } else if (showPlan && guide.rows[0]?.recovery) {
     const row = guide.rows[0];
     const stage = row.stage === 'cross' ? 'Cross' : row.stage.toUpperCase();
     const next = displayMove3x3(row.moves[0]!);
-    statusBox.textContent = row.recovery
-      ? (lang === 'vi' ? `Khôi phục ${stage} · Đi ${next} rồi tiếp tục theo kế hoạch dưới khối.` : `Recover ${stage} · Play ${next}, then follow the plan below the cube.`)
-      : (lang === 'vi' ? `${stage} · Nước tiếp theo là ${next}.` : `${stage} · Next move is ${next}.`);
-  } else if (lastStatus === 'loading') {
-    statusBox.textContent = c.statusAnalyzing;
+    statusText = lang === 'vi'
+      ? `Khôi phục ${stage} · Đi ${next} rồi theo kế hoạch dưới khối.`
+      : `Recover ${stage} · Play ${next}, then follow the plan below.`;
+    statusBox.dataset.tone = 'warn';
   } else if (lastStatus === 'timeout') {
-    statusBox.textContent = c.statusTimeout;
+    statusText = c.statusTimeout;
     statusBox.dataset.tone = 'warn';
     retryWrap.hidden = false;
   } else if (lastStatus === 'unavailable') {
-    statusBox.textContent = isPLL ? c.pllStatusUnavailable : isOLL ? c.ollStatusUnavailable : c.f2lStatusUnavailable;
+    statusText = isPLL ? c.pllStatusUnavailable : isOLL ? c.ollStatusUnavailable : c.f2lStatusUnavailable;
     statusBox.dataset.tone = 'warn';
     retryWrap.hidden = false;
   } else if (lastStatus === 'offline') {
-    statusBox.textContent = c.statusOfflineWorker;
+    statusText = c.statusOfflineWorker;
     statusBox.dataset.tone = 'warn';
     retryWrap.hidden = false;
   } else if (lastStatus === 'invalid') {
-    statusBox.textContent = c.statusInvalid;
+    statusText = c.statusInvalid;
     statusBox.dataset.tone = 'warn';
-  } else if (fullRun && assistance === 0 && !activeCFOPPlanStage()) {
-    const f2lCount = f2lRec?.solvedCount ?? recognizeF2L(cube.state, targetCenter).solvedCount;
-    statusBox.textContent = c.cfopStageSolo(cfopStage === 'solved' ? 'auf' : cfopStage, f2lCount);
+  } else if (lastStatus === 'unsupported') {
+    statusText = c.statusUnsupported;
+    statusBox.dataset.tone = 'warn';
+  } else if (noAltNotice) {
+    statusText = c.altNone;
+  } else if (showPlan && guide.rows.length > 0) {
+    // Playlist below the cube already displays the live sequence and next move.
+    statusText = '';
+  } else if (lastStatus === 'loading') {
+    statusText = c.statusAnalyzing;
   } else if (isPLL) {
     const activeCase = pllPlan?.step.caseId ?? pllRec?.caseId;
     const activeName = activeCase ? pllCaseName(activeCase, lang) : '';
     if (pllPlan && pllPlan.completedCount > 0 && !pllReady) {
-      statusBox.textContent = assistance === 0
+      statusText = assistance === 0
         ? c.pllStatusMidClusterSolo
         : c.pllStatusMidCluster(activeName, pllPlan.remaining.length);
     } else if (!pllReady) {
-      statusBox.textContent = c.pllStatusBlocked;
-      statusBox.dataset.tone = 'warn';
-    } else if (noAltNotice) {
-      statusBox.textContent = c.altNone;
-    } else if (lastStatus === 'unsupported') {
-      statusBox.textContent = c.statusUnsupported;
+      statusText = c.pllStatusBlocked;
       statusBox.dataset.tone = 'warn';
     } else if (pllTransitionNote && assistance === 0) {
-      statusBox.textContent = pllTransitionNote === 'corners'
+      statusText = pllTransitionNote === 'corners'
         ? c.pllStatusCornersJustSolved
         : c.pllStatusEdgesJustSolved;
       statusBox.dataset.tone = 'success';
-    } else if (assistance === 0) {
-      const p = pllRec?.phase === 'edges' ? 'edges' : pllRec?.phase === 'auf' ? 'auf' : 'corners';
-      statusBox.textContent = c.pllStatusReadyLevel0(p);
-    } else if (assistance === 1 || !pllPlan) {
+    } else if (assistance === 1) {
       const equiv = pllRec && pllRec.equivalentAufs.length > 1
         ? formatEquivalentAufList(pllRec.equivalentAufs, pllRec.topFace, lang)
         : '';
-      statusBox.textContent = c.pllStatusReadyLevel1(activeName, equiv);
-    } else {
-      statusBox.textContent = c.pllStatusReadyLevel2(activeName, pllPlan.remaining.map(displayMove3x3).join(' '));
+      statusText = c.pllStatusReadyLevel1(activeName, equiv);
     }
   } else if (isOLL) {
     const activeCase = ollPlan?.step.caseId ?? ollRec?.caseId;
     const activeName = activeCase ? ollCaseName(activeCase, lang) : '';
     if (ollPlan && ollPlan.completedCount > 0 && !f2lDone) {
-      statusBox.textContent = assistance === 0
+      statusText = assistance === 0
         ? c.ollStatusMidClusterSolo
         : c.ollStatusMidCluster(activeName, ollPlan.remaining.length);
     } else if (!f2lDone) {
-      statusBox.textContent = c.ollStatusF2LBroken;
-      statusBox.dataset.tone = 'warn';
-    } else if (noAltNotice) {
-      statusBox.textContent = c.altNone;
-    } else if (lastStatus === 'unsupported') {
-      statusBox.textContent = c.statusUnsupported;
+      statusText = c.ollStatusF2LBroken;
       statusBox.dataset.tone = 'warn';
     } else if (ollEdgesJustSolved && assistance === 0) {
-      statusBox.textContent = c.ollStatusEdgesJustSolved;
+      statusText = c.ollStatusEdgesJustSolved;
       statusBox.dataset.tone = 'success';
-    } else if (assistance === 0) {
-      statusBox.textContent = c.ollStatusReadyLevel0(ollRec?.phase === 'corners' ? 'corners' : 'edges');
-    } else if (assistance === 1 || !ollPlan) {
+    } else if (assistance === 1) {
       const equiv = ollRec && ollRec.equivalentAufs.length > 1
         ? formatEquivalentAufList(ollRec.equivalentAufs, ollRec.topFace, lang)
         : '';
-      statusBox.textContent = c.ollStatusReadyLevel1(activeName, equiv);
-    } else {
-      statusBox.textContent = c.ollStatusReadyLevel2(activeName, ollPlan.remaining.map(displayMove3x3).join(' '));
+      statusText = c.ollStatusReadyLevel1(activeName, equiv);
     }
   } else if (isF2L) {
     const slot = pickF2LSlot(f2lRec!, selectedF2LSlotId);
     const pairLabel = slotIdToName(f2lPlan?.step.goal ?? slot?.id ?? '', lang);
     if (f2lPlan && f2lPlan.completedCount > 0 && !crossDone) {
-      statusBox.textContent = c.f2lStatusMidCluster(pairLabel, f2lPlan.remaining.length);
+      statusText = c.f2lStatusMidCluster(pairLabel, f2lPlan.remaining.length);
     } else if (!crossDone) {
-      statusBox.textContent = c.f2lStatusCrossBroken;
-      statusBox.dataset.tone = 'warn';
-    } else if (noAltNotice) {
-      statusBox.textContent = c.altNone;
-    } else if (lastStatus === 'unsupported') {
-      statusBox.textContent = c.statusUnsupported;
+      statusText = c.f2lStatusCrossBroken;
       statusBox.dataset.tone = 'warn';
     } else if (justSolvedSlotId && assistance === 0) {
-      statusBox.textContent = c.f2lPairJustSolved(slotIdToName(justSolvedSlotId, lang), f2lRec!.solvedCount);
+      statusText = c.f2lPairJustSolved(slotIdToName(justSolvedSlotId, lang), f2lRec!.solvedCount);
       statusBox.dataset.tone = 'success';
-    } else if (assistance === 0) {
-      statusBox.textContent = c.f2lStatusReadyLevel0(pairLabel, slot ? f2lCaseLabel(slot.caseType, lang) : '');
-    } else if (assistance === 1 || !f2lPlan) {
-      statusBox.textContent = c.f2lStatusReadyLevel1(pairLabel, slot ? f2lCaseLabel(slot.caseType, lang) : '');
-    } else {
-      statusBox.textContent = c.f2lStatusReadyLevel2(pairLabel, f2lPlan.remaining.map(displayMove3x3).join(' '));
+    } else if (assistance === 1) {
+      statusText = c.f2lStatusReadyLevel1(pairLabel, slot ? f2lCaseLabel(slot.caseType, lang) : '');
     }
-  } else if (lastStatus === 'unsupported') {
-    statusBox.textContent = c.statusUnsupported;
-    statusBox.dataset.tone = 'warn';
-  } else if (assistance === 0 || !currentStep) {
-    statusBox.textContent = c.statusReadyLevel0;
-  } else if (noAltNotice) {
-    statusBox.textContent = c.altNone;
-  } else if (assistance === 1) {
+  } else if (assistance === 1 && currentStep) {
     const focus = currentStep.focus[0];
     const edge = focus ? pieceName(focus.colors, lang) : '';
-    statusBox.textContent = c.statusReadyLevel1(edge);
-  } else {
-    const focus = currentStep.focus[0];
-    const edge = focus ? pieceName(focus.colors, lang) : '';
-    statusBox.textContent = c.statusReadyLevel2(edge, currentStep.moves.map(displayMove3x3).join(' '));
+    statusText = c.statusReadyLevel1(edge);
   }
+  statusBox.textContent = statusText;
+  statusBox.hidden = !statusText;
 
   // Completion card
   const compCard = el('completion-card');
@@ -1524,6 +1500,7 @@ function renderState(): void {
     renderCFOPSummary(false);
   }
 
+  renderStorageNotice();
   renderAlternativeLabel();
   applyVisualOverlays();
   updateKeyHint();

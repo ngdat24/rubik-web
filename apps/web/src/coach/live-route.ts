@@ -9,6 +9,9 @@ export interface PlanRow {
   moves:string[];
   goal?:string;
   pattern?:string;
+  llCaseId?:string;
+  slotCode?:string;
+  f2lCase?:number | undefined;
   recovery?:boolean;
 }
 export interface LiveRequest {
@@ -51,9 +54,15 @@ export function cheaperRoute(fresh:PlanRow[], previous:PlanRow[], move:string) {
     ];
   } else {
     const moves = simplify([...inverse, ...first.moves]);
-    repaired = moves.length === first.moves.length + 1
-      ? [{stage:first.stage, recovery:true, moves:inverse}, ...previous]
-      : moves.length ? [{...first, recovery:true, moves}, ...previous.slice(1)] : previous.slice(1);
+    if (moves.length === first.moves.length + 1) {
+      repaired = [{stage:first.stage, recovery:true, moves:inverse}, ...previous];
+    } else {
+      // A correction merged into a row starts from a different position.
+      const sameTarget = first.goal && first.goal === headFresh.goal;
+      const start = first.llCaseId || sameTarget ? headFresh : first;
+      repaired = previous.slice(1);
+      if (moves.length) repaired.unshift({...start, recovery:true, moves});
+    }
   }
   return moveCount(repaired) < moveCount(fresh) ? repaired : fresh;
 }

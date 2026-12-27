@@ -34,18 +34,13 @@
     </div>
 
     <section id="coach-panel" class="panel" aria-labelledby="lesson-heading">
-      <div class="panel-badges">
-        <span id="milestone-badge" class="badge">Mốc 1 · Cross 3×3</span>
-        <span id="local-badge" class="badge badge-local">Chạy cục bộ · 0 request</span>
-      </div>
       <details id="learning-hub" class="hub-drawer">
-        <summary id="hub-summary">Lộ trình học (Learning Hub)</summary>
+        <summary id="hub-summary">Lộ trình học</summary>
         <div id="hub-tracks" class="hub-tracks"></div>
-        <p id="scope-notice" class="muted-note"></p>
+        <button id="coach-clear-progress" type="button" class="btn-link">Xóa tiến độ</button>
       </details>
 
       <div class="panel-head">
-        <small id="lesson-eyebrow">CFOP &nbsp;/&nbsp; 3 × 3</small>
         <h1 id="lesson-heading">Cross trắng</h1>
       </div>
 
@@ -175,14 +170,17 @@
 
       <p id="self-practice-banner" class="solo-banner" hidden></p>
 
-      <p id="coach-status" class="status-box" role="status" aria-live="polite"></p>
+      <p id="coach-status" class="status-box" role="status" aria-live="polite" hidden></p>
 
       <div id="retry-wrap" class="retry-wrap" hidden>
         <button id="coach-retry" type="button" class="btn-secondary">Thử lại</button>
       </div>
 
       <div class="assist-section">
-        <span id="assist-label" class="section-label">Mức trợ giúp (chủ động mở)</span>
+        <div class="assist-head">
+          <span id="assist-label" class="section-label">Mức trợ giúp</span>
+          <kbd id="key-hint"></kbd>
+        </div>
         <div id="assist-levels" class="assist-grid" role="group" aria-label="Mức trợ giúp">
           <button id="level-0" type="button" aria-pressed="true">Tự thử</button>
           <button id="level-1" type="button" aria-pressed="false">1. Tìm viên</button>
@@ -196,16 +194,15 @@
         <span id="peek-label">Nhìn gần viên khuất</span>
       </button>
 
-      <div class="step">
+      <div class="step" hidden>
         <div class="step-main">
-          <span id="step-label">Nước gợi ý</span>
+          <span id="step-label">Vừa xoay</span>
           <b id="move"></b>
         </div>
-        <kbd id="key-hint"></kbd>
       </div>
 
-      <div class="intent-row">
-        <button id="coach-alt" type="button" class="btn-secondary">Cách khác</button>
+      <div class="intent-row" hidden>
+        <button id="coach-alt" type="button" class="btn-secondary" hidden>Cách khác</button>
       </div>
 
       <div id="completion-card" class="completion-card" hidden>
@@ -214,21 +211,20 @@
           <span id="cfop-summary-title" class="cfop-summary-title">Tóm tắt từng chặng</span>
           <ul id="cfop-summary-list" class="cfop-summary-list"></ul>
         </div>
-        <button id="coach-next-f2l" type="button" class="btn-primary" hidden>Học tiếp F2L · Giải 4 cặp</button>
-        <button id="coach-next-oll" type="button" class="btn-primary" hidden>Học tiếp OLL · Hai bước</button>
-        <button id="coach-next-pll" type="button" class="btn-primary" hidden>Học tiếp PLL · Hai bước & AUF</button>
-        <button id="coach-next-cfop" type="button" class="btn-primary" hidden>Thử tự giải trọn khối 3×3 (CFOP)</button>
-        <button id="coach-blind-next" type="button" class="btn-primary">Thử tự làm scramble mới (ẩn gợi ý)</button>
+        <button id="coach-next-f2l" type="button" class="btn-primary" hidden>Học tiếp F2L · 4 cặp</button>
+        <button id="coach-next-oll" type="button" class="btn-primary" hidden>Học tiếp OLL · 2 bước</button>
+        <button id="coach-next-pll" type="button" class="btn-primary" hidden>Học tiếp PLL · 2 bước</button>
+        <button id="coach-next-cfop" type="button" class="btn-primary" hidden>Tự giải trọn khối 3×3</button>
+        <button id="coach-blind-next" type="button" class="btn-primary">Đề mới</button>
       </div>
 
       <div class="controls">
         <button id="undo" type="button" class="btn-outline" hidden>Hoàn tác</button>
-        <button id="restart" type="button" class="btn-outline">Làm lại từ đầu</button>
+        <button id="restart" type="button" class="btn-outline">Làm lại</button>
       </div>
 
-      <footer class="panel-footer">
-        <p id="coach-storage-notice" class="muted-note" role="status"></p>
-        <button id="coach-clear-progress" type="button" class="btn-link">Xóa tiến độ Coach</button>
+      <footer class="panel-footer" hidden>
+        <p id="coach-storage-notice" class="muted-note" role="status" hidden></p>
       </footer>
     </section>
   </main>
