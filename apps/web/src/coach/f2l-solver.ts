@@ -128,8 +128,13 @@ export function verifyF2LStep(start:Cube, color:number, goal:string, groups:stri
 export function solveF2L(request:F2LRequest, budgetMs=1500):F2LReply {
   const ticket = {...ticketOf(request), stage:'f2l' as const};
   if (!isF2LRequest(request)) return {...ticket, status:'invalid'};
-  const deadline = performance.now() + budgetMs;
   const cube = new Cube(3).applyMoves([...request.scrambleMoves, ...request.userMoves]);
+  return planF2L(cube, request, budgetMs);
+}
+
+export function planF2L(cube:Cube, request:Omit<F2LRequest, 'scrambleMoves' | 'userMoves'>, budgetMs=1500):F2LReply {
+  const ticket = {...ticketOf(request), stage:'f2l' as const};
+  const deadline = performance.now() + budgetMs;
   const position = recognizeF2L(cube.state, request.targetCenter);
   const chosen = position.slots.find(s => s.id === request.preferredGoal);
   if (request.preferredGoal !== undefined && !chosen) return {...ticket, status:'invalid'};

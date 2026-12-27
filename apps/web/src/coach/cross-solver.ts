@@ -1,4 +1,4 @@
-import { buildPredicateTables, compileMove, crossSolved, Cube, FACE_NAMES } from '@rubik/engine';
+import { buildPredicateTables, compileMove, crossSolved, Cube, FACE_NAMES, invert } from '@rubik/engine';
 import { isCoachRequest, ticketOf } from './protocol';
 import type { CoachReply, CoachRequest, Evidence, ReasonId, VerifiedStep } from './protocol';
 
@@ -272,4 +272,44 @@ export function solveCross(request:CoachRequest,budgetMs=1500):CoachReply {
   return altList.length
     ? {...ticket,status:'ready',step,alternative:altList[0]!,alternatives:altList}
     : {...ticket,status:'ready',step};
+}
+
+// A node is the ordered location of the four white edge stickers. Search four
+// turns out from the goal once, then meet that frontier from the live state.
+// Each face turn (including a half-turn) costs one. No user history is needed.
+const edgeKey = (positions:number[]) => positions.reduce((n,i)=>n*54+i,0);
+let reverse: {goal:number; paths:Map<number,string[]>} | undefined;
+
+function expand(start:number[], stop?:Map<number,string[]>) {
+  const paths = new Map<number,string[]>([[edgeKey(start), []]]);
+  const queue = [start];
+  for (const current of queue) {
+    const key = edgeKey(current);
+    const path = paths.get(key)!;
+    const tail = stop?.get(key);
+    if (tail) return {paths, moves:[...path, ...invert(tail)]};
+    if (!stop && path.length === 4) continue;
+    for (const turn of turns) {
+      if (turn.move[0] === path.at(-1)?.[0]) continue;
+      const next = current.map(i=>turn.permutation[i]!);
+      const id = edgeKey(next);
+      if (paths.has(id)) continue;
+      paths.set(id,[...path,turn.move]);
+      queue.push(next);
+    }
+  }
+  return {paths};
+}
+
+export function shortestCross(cube:Cube) {
+  const edges = crossEdges(cube,faceFor(cube,0));
+  if (edges.every(e=>e.from===e.to)) return [];
+  const single = turns.find(t=>edges.every(e=>t.permutation[e.from]===e.to));
+  if (single) return [single.move];
+  const target = edges.map(e=>e.to);
+  const goal = edgeKey(target);
+  if (reverse?.goal !== goal) reverse = {goal, paths:expand(target).paths};
+  const result = expand(edges.map(e=>e.from),reverse.paths);
+  if (!result.moves) throw new Error('No Cross path');
+  return result.moves;
 }

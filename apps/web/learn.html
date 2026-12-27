@@ -12,20 +12,26 @@
   <header></header>
 
   <main class="learn-main">
-    <section class="stage" aria-label="Thực hành trên khối 3D">
-      <div id="viewport"></div>
-      <div class="legend">
-        <span id="legend-piece">Viên cần tìm</span>
-        <span id="legend-slot">Vị trí đích</span>
-      </div>
-      <div id="view-turn" role="status"></div>
-      <p id="context-message" class="context-banner" role="status" hidden></p>
-      <div class="orbit">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-2 8M20 4v6h-6"/></svg>
-        <span id="orbit-desktop">Kéo chuột trái để xoay lớp · Chuột phải để đổi góc nhìn</span>
-        <span id="orbit-mobile">Vuốt trên khối để xoay lớp · Vuốt nền để đổi góc</span>
-      </div>
-    </section>
+    <div class="stage-column">
+      <section class="stage" aria-label="Thực hành trên khối 3D">
+        <div id="viewport"></div>
+        <div class="legend">
+          <span id="legend-piece">Viên cần tìm</span>
+          <span id="legend-slot">Vị trí đích</span>
+        </div>
+        <div id="view-turn" role="status"></div>
+        <p id="context-message" class="context-banner" role="status" hidden></p>
+        <div class="orbit">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-2 8M20 4v6h-6"/></svg>
+          <span id="orbit-desktop">Kéo chuột trái để xoay lớp · Chuột phải để đổi góc nhìn</span>
+          <span id="orbit-mobile">Vuốt trên khối để xoay lớp · Vuốt nền để đổi góc</span>
+        </div>
+      </section>
+
+      <section id="coach-plan" class="coach-plan" hidden>
+        <div id="plan-moves" class="plan-moves" role="list" aria-live="polite"></div>
+      </section>
+    </div>
 
     <section id="coach-panel" class="panel" aria-labelledby="lesson-heading">
       <div class="panel-badges">
@@ -108,8 +114,6 @@
         <div class="scramble-head">
           <span id="scramble-label">Đề luyện tập</span>
           <div id="examples" class="preset-row" role="group" aria-label="Chọn thế khối">
-            <button id="preset-rd" type="button">R D</button>
-            <button id="preset-fd" type="button">F D</button>
             <button id="new-scramble" type="button">Đề mới</button>
           </div>
         </div>
@@ -199,16 +203,9 @@
         </div>
         <kbd id="key-hint"></kbd>
       </div>
-      <p id="step-cluster" class="cluster-line" hidden></p>
 
       <div class="intent-row">
-        <button id="coach-why" type="button" class="btn-secondary" aria-expanded="false">Vì sao?</button>
         <button id="coach-alt" type="button" class="btn-secondary">Cách khác</button>
-      </div>
-
-      <div id="why-box" class="info-card" hidden>
-        <strong id="why-heading">Giải thích nước xoay</strong>
-        <ul id="why-list"></ul>
       </div>
 
       <div id="completion-card" class="completion-card" hidden>

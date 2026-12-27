@@ -1,3 +1,5 @@
+import { LiveGuide } from './coach/live-guide.js';
+import type { PlanRow } from './coach/live-route.js';
 import { CubeController } from '@rubik/controller';
 import { crossSolved, Cube, invert, scrambleAt } from '@rubik/engine';
 import { CubeRenderer, displayMove3x3, inverseViewMove, viewMove, viewRotation, WESTERN_COLORS } from '@rubik/renderer';
@@ -9,14 +11,14 @@ import {
 import type { CFOPStage, CFOPStep } from './coach/cfop-run.js';
 import { CoachClient } from './coach/client.js';
 import {
-  explainF2LStep, explainOLLStep, explainPLLStep, explainStep, f2lCaseLabel, formatKeyHint,
+  f2lCaseLabel, formatKeyHint,
   LEARNING_TRACKS, ollCaseName, pieceName, pllCaseName, pllCaseShortName, readCoachLang,
   saveCoachLang, slotIdToName, UI_COPY,
 } from './coach/copy.js';
 import type { CoachLang } from './coach/copy.js';
 import { recognizeF2L } from './coach/f2l-recognition.js';
 import {
-  activeEvidenceIndex, advanceF2LPlan, canProceedToOll, createF2LPlanState, extractF2LPairCheckpoints,
+  advanceF2LPlan, canProceedToOll, createF2LPlanState, extractF2LPairCheckpoints,
   F2L_FOUR_PRESETS, F2L_PRESETS, f2lCarryOverHistory, f2lMoveHighlights, f2lNeedsInitialZ2,
   f2lRestartMoves, generateF2LFourPairsMoves, generateF2LPracticeMoves, isF2LLesson, pickF2LSlot,
 } from './coach/f2l-ui.js';
@@ -28,7 +30,7 @@ import type { CoachHandoff } from './coach/handoff.js';
 import { LL_GROUPS } from './coach/ll-cases.js';
 import type { LLCase, LLKind } from './coach/ll-cases.js';
 import {
-  buildLLChoices, checkLLSolved, describeLLCase, llPreset, pickNextLLCase, recognizeLLCase,
+  buildLLChoices, checkLLSolved, describeLLCase, llPreset, pickNextLLCase,
   scoreLLRound, startLLRound,
 } from './coach/ll-trainer.js';
 import type { LLRound, LLStats } from './coach/ll-trainer.js';
@@ -39,7 +41,7 @@ import {
 import type { LLPracticeMode } from './coach/ll-ui.js';
 import { recognizeOLL } from './coach/oll.js';
 import {
-  advanceOLLPlan, buildOLLPracticeScramble, createOLLPlanState, formatAufTurn, formatEquivalentAufList,
+  advanceOLLPlan, buildOLLPracticeScramble, createOLLPlanState, formatEquivalentAufList,
   generateRandomOLLPractice, isOLLComplete, OLL_CASE_MINI_GRID, OLL_CORNER_CASES, OLL_EDGE_CASES,
   ollMoveHighlights, shouldCarryOverToOLL,
 } from './coach/oll-ui.js';
@@ -78,6 +80,8 @@ const renderer = new CubeRenderer(el('viewport'), { theme: WESTERN_COLORS, optim
 const pieceArrow = mountPieceArrow(renderer);
 const controller = new CubeController(renderer);
 const client = new CoachClient();
+const guide = new LiveGuide(renderState);
+let showPlan = true;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const initialPose = renderer.getCameraPose();
 
@@ -97,7 +101,6 @@ let llOffset = 0;
 let llSetupMoves: string[] = [];
 let llUserMoves: string[] = [];
 let llChoices: LLCase[] = [];
-let llSolution: ReturnType<typeof recognizeLLCase> | undefined;
 let llClusters: string[][] = [];
 let llChunksShown = 0;
 let llWeakEmpty = false;
@@ -149,7 +152,6 @@ let pllPrevPhase: 'blocked' | 'corners' | 'edges' | 'auf' | 'done' | undefined;
 let pllTransitionNote: 'corners' | 'edges' | undefined;
 let noAltNotice = false;
 let lastStatus: CoachReply['status'] | F2LReply['status'] | OLLReply['status'] | PLLReply['status'] | 'idle' | 'loading' | 'offline' = 'idle';
-let whyOpen = false;
 let isUndoing = false;
 let storageMode: 'indexeddb' | 'tab' | 'memory' = 'indexeddb';
 let customFooterNote = '';
@@ -207,6 +209,7 @@ function isLessonFinished(cube: Cube): boolean {
 }
 
 function activeCFOPPlanStage(): CFOPStep | undefined {
+  if (guide.following) return guide.rows[0]?.stage;
   if (f2lPlan?.remaining.length) return 'f2l';
   if (ollPlan?.remaining.length) return 'oll';
   if (pllPlan?.remaining.length) return pllPlan.step.phase === 'auf' ? 'auf' : 'pll';
@@ -251,7 +254,6 @@ function syncFullRunStage(resetAssistOnChange = false): CFOPStage {
     clearStagePlans();
     if (resetAssistOnChange) {
       assistance = 0;
-      whyOpen = false;
       noAltNotice = false;
     }
     if (isF2LLesson(lessonKind)) {
@@ -264,7 +266,6 @@ function syncFullRunStage(resetAssistOnChange = false): CFOPStage {
     renderStaticText();
   } else if (resetAssistOnChange && prevStage !== nextStage) {
     assistance = 0;
-    whyOpen = false;
     noAltNotice = false;
   }
   return nextStage;
@@ -479,20 +480,6 @@ function renderStaticText(): void {
   button('start-from-scramble').textContent = c.startFromScramble;
   button('start-from-current').textContent = c.startFromCurrent;
   el('scramble-label').textContent = c.scrambleLabel;
-  button('preset-rd').textContent = isPLL
-    ? c.pllPresetFull
-    : isOLL
-      ? c.ollPresetEdge
-      : isF2LFour
-        ? c.f2lFourPresetBalanced
-        : isF2L ? c.f2lPresetTop : c.presetRd;
-  button('preset-fd').textContent = isPLL
-    ? c.pllPresetAuf
-    : isOLL
-      ? c.ollPresetCorner
-      : isF2LFour
-        ? c.f2lFourPresetHard
-        : isF2L ? c.f2lPresetSlot : c.presetFd;
   button('new-scramble').textContent = fullRun
     ? c.cfopNewScramble
     : isPLL
@@ -527,7 +514,6 @@ function renderStaticText(): void {
   button('level-0').textContent = c.level0;
   button('level-1').textContent = c.level1;
   button('level-2').textContent = c.level2;
-  button('coach-why').textContent = c.whyBtn;
   button('coach-alt').textContent = c.altBtn;
   button('undo').textContent = c.undoBtn;
   button('restart').textContent = c.restartBtn;
@@ -558,7 +544,6 @@ function renderStaticText(): void {
   el('ll-guess-label').textContent = c.llGuessLabel;
   el('ll-answer-heading').textContent = c.llAnswerHeading;
   button('coach-clear-progress').textContent = c.clearProgressBtn;
-  el('why-heading').textContent = isPLL ? c.pllWhyHeading : isOLL ? c.ollWhyHeading : isF2L ? c.f2lWhyHeading : c.whyHeading;
   renderHubTracks();
   renderStorageNotice();
 }
@@ -587,12 +572,8 @@ function updateKeyHint(): void {
     el('key-hint').textContent = copy().keyHintDone;
     return;
   }
-  const nextMove = lessonKind === 'pll'
-    ? pllPlan?.remaining[0]
-    : lessonKind === 'oll'
-      ? ollPlan?.remaining[0]
-      : isF2LLesson(lessonKind) ? f2lPlan?.remaining[0] : currentStep?.moves[0];
-  if (assistance >= 2 && nextMove) {
+  const nextMove = guide.rows[0]?.moves[0];
+  if (showPlan && nextMove) {
     const viewKey = inverseViewMove(nextMove, faces);
     const label = formatKeyHint(viewKey, lang);
     if (el('key-hint').textContent !== label) el('key-hint').textContent = label;
@@ -615,7 +596,7 @@ function renderF2LSlots(busy: boolean): void {
   if (picked && (!selectedF2LSlotId || rec.slots.find(s => s.id === selectedF2LSlotId)?.solved)) {
     selectedF2LSlotId = picked.id;
   }
-  const activeId = f2lPlan?.step.goal ?? picked?.id;
+  const activeId = f2lPlan?.step.goal ?? (showPlan ? guide.rows[0]?.goal : undefined) ?? picked?.id;
 
   const grid = el('f2l-slots');
   grid.innerHTML = '';
@@ -651,6 +632,7 @@ function renderF2LSlots(busy: boolean): void {
     if (!slot.solved) {
       btn.onclick = () => {
         if (demo || renderer.isAnimating || !controller.inputEnabled) return;
+        guide.reset(false);
         selectedF2LSlotId = slot.id;
         justSolvedSlotId = undefined;
         f2lPlan = undefined;
@@ -661,7 +643,7 @@ function renderF2LSlots(busy: boolean): void {
         noAltNotice = false;
         peekReturnPose = undefined;
         if (assistance >= 1 && rec.crossSolved) {
-          void requestAnalysis(whyOpen ? 'why' : 'hint', slot.id);
+          void requestAnalysis('hint', slot.id);
         } else {
           renderState();
         }
@@ -715,7 +697,7 @@ function renderF2LDrillCheckpoints(busy: boolean): void {
         scramble: start.scramble,
         moves: start.moves,
         resetCamera: false,
-        selfPractice: true,
+        selfPractice: false,
         keepRevision: 0,
         maxAssist: 0,
         completed: [],
@@ -921,10 +903,8 @@ function renderCFOPSummary(visible: boolean): void {
   }
 }
 
-function renderExplanation(): void {
+function renderAlternativeLabel(): void {
   const c = copy();
-  const whyBox = el('why-box');
-  button('coach-why').setAttribute('aria-expanded', String(whyOpen));
   const isF2L = isF2LLesson(lessonKind);
   const isOLL = lessonKind === 'oll';
   const isPLL = lessonKind === 'pll';
@@ -934,64 +914,11 @@ function renderExplanation(): void {
     ? c.altBtnCount(ringPos + 1, ringLen)
     : c.altBtn;
 
-  if (whyOpen && isPLL && pllPlan) {
-    whyBox.hidden = false;
-    const list = el('why-list');
-    list.innerHTML = '';
-    const rec = recognizePLL(pllPlan.expectedFromCube.state, targetCenter, frontCenter);
-    const aufLabel = formatAufTurn(rec.topFace, pllPlan.step.auf, lang);
-    const equivLabel = formatEquivalentAufList(pllPlan.step.equivalentAufs, rec.topFace, lang);
-    for (const line of explainPLLStep(pllPlan.step, aufLabel, equivLabel, lang)) {
-      const li = document.createElement('li');
-      li.textContent = line;
-      list.append(li);
-    }
-  } else if (whyOpen && isOLL && ollPlan) {
-    whyBox.hidden = false;
-    const list = el('why-list');
-    list.innerHTML = '';
-    const rec = recognizeOLL(ollPlan.expectedFromCube.state, targetCenter, frontCenter);
-    const aufLabel = formatAufTurn(rec.topFace, ollPlan.step.auf, lang);
-    const equivLabel = formatEquivalentAufList(ollPlan.step.equivalentAufs, rec.topFace, lang);
-    for (const line of explainOLLStep(ollPlan.step, aufLabel, equivLabel, lang)) {
-      const li = document.createElement('li');
-      li.textContent = line;
-      list.append(li);
-    }
-  } else if (whyOpen && isF2L && f2lPlan) {
-    whyBox.hidden = false;
-    const list = el('why-list');
-    list.innerHTML = '';
-    const activeIdx = activeEvidenceIndex(f2lPlan);
-    const lines = explainF2LStep(f2lPlan.step, lang);
-    lines.forEach((line, idx) => {
-      const li = document.createElement('li');
-      li.textContent = line;
-      if (idx === activeIdx && idx < f2lPlan!.step.evidence.length) li.dataset.active = 'true';
-      list.append(li);
-    });
-  } else if (whyOpen && lessonKind === 'cross' && currentStep) {
-    whyBox.hidden = false;
-    const list = el('why-list');
-    list.innerHTML = '';
-    for (const line of explainStep(currentStep, lang)) {
-      const li = document.createElement('li');
-      li.textContent = line;
-      list.append(li);
-    }
-  } else {
-    whyBox.hidden = true;
-  }
 }
 
 function applyVisualOverlays(): void {
   if (demo || renderer.isAnimating || !controller.inputEnabled) return;
   const cube = controller.cube;
-  if (llTrainer) {
-    const liveSolved = Boolean(llRound && checkLLSolved(cube, llRound.item.kind));
-    el('key-hint').textContent = liveSolved ? copy().keyHintDone : copy().keyHintWaiting;
-    return;
-  }
   const finished = isLessonFinished(cube);
   if (finished || assistance === 0) {
     pieceArrow.clear();
@@ -1142,8 +1069,6 @@ function setCfopElementsHidden(hidden: boolean): void {
       'self-practice-banner',
       'retry-wrap',
       'peek',
-      'step-cluster',
-      'why-box',
       'completion-card',
     ]) {
       el(id).hidden = true;
@@ -1208,6 +1133,10 @@ function renderLLTrainerState(busy: boolean): void {
   const choicesEl = el('ll-choices');
   choicesEl.innerHTML = '';
   const liveSolved = Boolean(llRound && checkLLSolved(controller.cube, llRound.item.kind));
+  if (llRound) updateGuide(controller.cube,liveSolved);
+  else guide.paint(lang,false,true,false);
+  llClusters = liveSolved ? [] : splitLLClusters(guide.queue.flatMap(row=>row.moves));
+  const fullClusters = llRound ? splitLLClusters(llRound.item.algorithm) : [];
   el('ll-guess-label').textContent = llMode === 'specific' ? c.llGuessDisabledSpecific : c.llGuessLabel;
   if (llRound) {
     guessBox.hidden = false;
@@ -1238,26 +1167,30 @@ function renderLLTrainerState(busy: boolean): void {
 
   const hintBtn = button('ll-hint-chunk');
   const totalChunks = llClusters.length;
-  hintBtn.textContent = c.llHintChunkBtn(llChunksShown, totalChunks);
-  hintBtn.disabled = locked || !llRound || totalChunks === 0 || llChunksShown >= totalChunks;
+  const shownActive = Math.min(llChunksShown, totalChunks);
+  hintBtn.textContent = liveSolved && fullClusters.length
+    ? c.llHintChunkBtn(fullClusters.length, fullClusters.length)
+    : totalChunks > 0
+      ? c.llHintChunkBtn(shownActive, totalChunks)
+      : c.statusAnalyzing;
+  hintBtn.disabled = locked || !llRound || liveSolved || totalChunks === 0 || shownActive >= totalChunks;
 
   const demoBtn = button('ll-demo');
   demoBtn.setAttribute('aria-pressed', String(Boolean(demo)));
   demoBtn.textContent = demo ? c.llStopDemoBtn : c.llDemoBtn;
-  demoBtn.disabled = !demo && (busy || !llRound || !llSolution?.moves.length);
+  demoBtn.disabled = !demo && (busy || !llRound || !guide.rows.length || liveSolved);
 
   const answerCard = el('ll-answer-card');
-  if (llRound && (llChunksShown > 0 || llRound.revealed || liveSolved)) {
+  if (llRound && (llChunksShown > 0 || liveSolved)) {
     answerCard.hidden = false;
     el('ll-answer-desc').textContent = describeLLCase(llRound.item, lang);
-    const shownCount = llChunksShown > 0
-      ? llChunksShown
-      : (liveSolved && !llRound.revealed ? totalChunks : 1);
-    const visibleMoves = llClusters
-      .slice(0, Math.min(totalChunks, shownCount))
+    const answerClusters = liveSolved ? fullClusters : llClusters;
+    const shownCount = liveSolved ? answerClusters.length : Math.min(llChunksShown, answerClusters.length);
+    const visibleMoves = answerClusters
+      .slice(0, shownCount)
       .map(chunk => chunk.map(displayMove3x3).join(' '))
       .join('  ·  ');
-    el('ll-answer-moves').textContent = visibleMoves || llRound.item.algorithm.map(displayMove3x3).join(' ');
+    el('ll-answer-moves').textContent = visibleMoves || (liveSolved ? c.statusSolved : c.statusAnalyzing);
     el('ll-answer-source').textContent = `${c.llSourceLabel}: ${llRound.item.source}`;
   } else {
     answerCard.hidden = true;
@@ -1303,6 +1236,25 @@ function renderLLTrainerState(busy: boolean): void {
   updateKeyHint();
 }
 
+function guidedPrefix(): PlanRow | undefined {
+  if (lessonKind === 'pll' && pllPlan) return {
+    stage:pllPlan.step.phase === 'auf' ? 'auf' : 'pll', pattern:pllPlan.step.caseId, moves:pllPlan.remaining,
+  };
+  if (lessonKind === 'oll' && ollPlan) return {stage:'oll',pattern:ollPlan.step.caseId,moves:ollPlan.remaining};
+  if (isF2LLesson(lessonKind) && f2lPlan) return {stage:'f2l',goal:f2lPlan.step.goal,moves:f2lPlan.remaining};
+  if (lessonKind === 'cross' && currentStep) return {stage:'cross',moves:currentStep.moves};
+}
+
+function updateGuide(cube:Cube, finished:boolean) {
+  const prefix = !llTrainer && assistance >= 1 ? guidedPrefix() : undefined;
+  const goal = llTrainer ? llKind : fullRun ? 'pll' : lessonKind === 'f2l-four' ? 'f2l' : lessonKind;
+  const slot = !llTrainer && isF2LLesson(lessonKind) ? selectedF2LSlotId : undefined;
+  guide.sync({state:cube.toString(), goal, trainer:llTrainer, full:fullRun,
+    ...(prefix ? {prefix} : {}), ...(slot ? {slot} : {})},finished);
+  const guessing = llTrainer && canGuessLLRound(llMode,llRound);
+  guide.paint(lang,llTrainer ? Boolean(llRound) : showPlan,llTrainer,finished,guessing);
+}
+
 function renderState(): void {
   if (disposed) return;
   const c = copy();
@@ -1330,39 +1282,34 @@ function renderState(): void {
   const canOpenCfop = !fullRun && isPLL && solved;
   const finished = fullRun ? solved : isPLL ? solved : isOLL ? (solved || ollDone) : isF2L ? (solved || f2lDone) : (solved || crossDone);
 
-  button('preset-rd').hidden = fullRun;
-  button('preset-fd').hidden = fullRun;
 
   renderCFOPRunBar();
   renderF2LSlots(busy);
+  if (lessonReady) updateGuide(cube,finished);
   renderF2LDrillCheckpoints(busy);
   renderOLLPanel(busy);
   renderPLLPanel(busy);
 
   el('scramble-display').textContent = scrambleMoves.join(' ') || '—';
-  el('self-practice-banner').hidden = (!selfPractice && !drillSlotId) || finished;
+  el('self-practice-banner').hidden = (!selfPractice && !drillSlotId) || finished || showPlan;
   el('handoff-bar').hidden = !pendingHandoff;
-  button('level-0').setAttribute('aria-pressed', String(assistance === 0 && !demo));
-  button('level-1').setAttribute('aria-pressed', String(assistance === 1 && !demo));
-  button('level-2').setAttribute('aria-pressed', String(assistance === 2 && !demo));
+  button('level-0').setAttribute('aria-pressed', String(!showPlan && assistance === 0 && !demo));
+  button('level-1').setAttribute('aria-pressed', String(!showPlan && assistance === 1 && !demo));
+  button('level-2').setAttribute('aria-pressed', String(showPlan && !demo));
   const demoBtn = button('coach-demo');
   demoBtn.setAttribute('aria-pressed', String(Boolean(demo)));
   demoBtn.dataset.running = String(Boolean(demo));
   demoBtn.textContent = demo ? c.stopDemo : c.level3;
 
-  for (const id of ['preset-rd', 'preset-fd', 'new-scramble',
-    'level-0', 'level-1', 'level-2', 'coach-why', 'coach-alt', 'undo', 'restart', 'peek', 'coach-next-f2l', 'coach-next-oll', 'coach-next-pll', 'coach-next-cfop', 'coach-blind-next']) {
+  for (const id of ['new-scramble',
+    'level-0', 'level-1', 'level-2', 'coach-alt', 'undo', 'restart', 'peek', 'coach-next-f2l', 'coach-next-oll', 'coach-next-pll', 'coach-next-cfop', 'coach-blind-next']) {
     button(id).disabled = busy || Boolean(demo);
   }
-  const f2lBlockedByCross = isF2L && !crossDone && !f2lPlan;
-  const ollBlockedByF2L = isOLL && !f2lDone && !ollPlan;
-  const pllBlockedByLower = isPLL && !pllReady && !pllPlan;
-  demoBtn.disabled = !demo && (busy || finished || f2lBlockedByCross || ollBlockedByF2L || pllBlockedByLower);
+  demoBtn.disabled = !demo && (busy || finished || !guide.rows.length);
 
   if (finished) {
     button('level-1').disabled = true;
     button('level-2').disabled = true;
-    button('coach-why').disabled = true;
     button('coach-alt').disabled = true;
   } else if ((isF2L && !crossDone) || (isOLL && !f2lDone) || (isPLL && !pllReady)) {
     button('coach-alt').disabled = true;
@@ -1382,22 +1329,13 @@ function renderState(): void {
   el('peek-label').textContent = peekReturnPose ? c.peekBack : c.peekOpen;
 
   // Step readout
-  const activeMoves = isPLL ? pllPlan?.remaining : isOLL ? ollPlan?.remaining : isF2L ? f2lPlan?.remaining : currentStep?.moves;
-  if (!finished && assistance >= 2 && activeMoves?.[0]) {
+  const activeMoves = showPlan ? guide.rows[0]?.moves : undefined;
+  if (!finished && activeMoves?.[0]) {
     el('step-label').textContent = c.stepSuggested;
     el('move').textContent = displayMove3x3(activeMoves[0]);
-    const cluster = el('step-cluster');
-    if (activeMoves.length > 1) {
-      cluster.hidden = false;
-      const clusterLabel = isPLL ? c.pllStepCluster : isOLL ? c.ollStepCluster : isF2L ? c.f2lStepCluster : c.stepCluster;
-      cluster.textContent = `${clusterLabel}: ${activeMoves.map(displayMove3x3).join(' ')}`;
-    } else {
-      cluster.hidden = true;
-    }
   } else {
     el('step-label').textContent = lastMove ? c.stepLastMove : c.stepSuggested;
     el('move').textContent = lastMove ? displayMove3x3(lastMove) : '—';
-    el('step-cluster').hidden = true;
   }
 
   // Status box
@@ -1418,6 +1356,16 @@ function renderState(): void {
   } else if (!fullRun && !isF2L && !isOLL && !isPLL && crossDone) {
     statusBox.textContent = c.statusGoalReached;
     statusBox.dataset.tone = 'success';
+  } else if (showPlan && !guide.rows.length) {
+    statusBox.textContent = guide.failed ? c.statusOfflineWorker : c.statusAnalyzing;
+    retryWrap.hidden = !guide.failed;
+  } else if (showPlan && guide.rows[0] && (guide.rows[0].recovery || assistance === 0 || !guidedPrefix())) {
+    const row = guide.rows[0];
+    const stage = row.stage === 'cross' ? 'Cross' : row.stage.toUpperCase();
+    const next = displayMove3x3(row.moves[0]!);
+    statusBox.textContent = row.recovery
+      ? (lang === 'vi' ? `Khôi phục ${stage} · Đi ${next} rồi tiếp tục theo kế hoạch dưới khối.` : `Recover ${stage} · Play ${next}, then follow the plan below the cube.`)
+      : (lang === 'vi' ? `${stage} · Nước tiếp theo là ${next}.` : `${stage} · Next move is ${next}.`);
   } else if (lastStatus === 'loading') {
     statusBox.textContent = c.statusAnalyzing;
   } else if (lastStatus === 'timeout') {
@@ -1567,7 +1515,6 @@ function renderState(): void {
             ? (maxAssistanceUsed === 0 ? c.f2lStatusIndependentTag : c.f2lStatusAssistedTag)
             : (maxAssistanceUsed === 0 ? c.statusIndependentTag : c.statusAssistedTag);
     }
-    whyOpen = false;
   } else {
     compCard.hidden = true;
     nextF2LBtn.hidden = true;
@@ -1577,12 +1524,12 @@ function renderState(): void {
     renderCFOPSummary(false);
   }
 
-  renderExplanation();
+  renderAlternativeLabel();
   applyVisualOverlays();
   updateKeyHint();
 }
 
-async function requestF2LAnalysis(intent: 'hint' | 'why' | 'alternative', preferredGoal?: string): Promise<F2LStep | undefined> {
+async function requestF2LAnalysis(intent: 'hint' | 'alternative', preferredGoal?: string): Promise<F2LStep | undefined> {
   if (disposed || demo) return undefined;
   const cube = controller.cube;
   if (cube.isSolved()) {
@@ -1680,7 +1627,7 @@ async function requestF2LAnalysis(intent: 'hint' | 'why' | 'alternative', prefer
   }
 }
 
-async function requestOLLAnalysis(intent: 'hint' | 'why' | 'alternative'): Promise<OLLStep | undefined> {
+async function requestOLLAnalysis(intent: 'hint' | 'alternative'): Promise<OLLStep | undefined> {
   if (disposed || demo) return undefined;
   const cube = controller.cube;
   if (cube.isSolved()) {
@@ -1767,7 +1714,7 @@ async function requestOLLAnalysis(intent: 'hint' | 'why' | 'alternative'): Promi
   }
 }
 
-async function requestPLLAnalysis(intent: 'hint' | 'why' | 'alternative'): Promise<PLLStep | undefined> {
+async function requestPLLAnalysis(intent: 'hint' | 'alternative'): Promise<PLLStep | undefined> {
   if (disposed || demo) return undefined;
   const cube = controller.cube;
   if (cube.isSolved()) {
@@ -1847,7 +1794,7 @@ async function requestPLLAnalysis(intent: 'hint' | 'why' | 'alternative'): Promi
   }
 }
 
-async function requestAnalysis(intent: 'hint' | 'why' | 'alternative', preferredGoal?: string): Promise<VerifiedStep | F2LStep | OLLStep | PLLStep | undefined> {
+async function requestAnalysis(intent: 'hint' | 'alternative', preferredGoal?: string): Promise<VerifiedStep | F2LStep | OLLStep | PLLStep | undefined> {
   if (lessonKind === 'pll') return requestPLLAnalysis(intent);
   if (lessonKind === 'oll') return requestOLLAnalysis(intent);
   if (isF2LLesson(lessonKind)) return requestF2LAnalysis(intent, preferredGoal);
@@ -1968,6 +1915,7 @@ function applySessionState(next: {
 }): boolean {
   stopDemo();
   client.cancel();
+  guide.reset();
   llTrainer = false;
   llRound = undefined;
   llWeakEmpty = false;
@@ -1988,6 +1936,7 @@ function applySessionState(next: {
   userMoves = next.moves.slice();
   lessonReady = true;
   selfPractice = Boolean(next.selfPractice);
+  showPlan = !selfPractice;
   revision = next.keepRevision ?? revision + 1;
   assistance = 0;
   maxAssistanceUsed = next.maxAssist ?? 0;
@@ -2029,7 +1978,6 @@ function applySessionState(next: {
     : undefined;
   noAltNotice = false;
   lastStatus = 'idle';
-  whyOpen = false;
   peekReturnPose = undefined;
   customFooterNote = '';
   progressCleared = false;
@@ -2206,14 +2154,14 @@ function enterPLLLesson(keepSolvedOLL = true, keepSolvedCube = false): void {
   startFreshPLLLesson(defaultFullPLLScramble(), false);
 }
 
-function startFreshCFOPRun(scramble?: string[]): void {
+function startFreshCFOPRun(scramble?: string[], solo = false): void {
   pendingHandoff = undefined;
   applySessionState({
     fullRun: true,
     sessionId: newId(),
     scramble: scramble ?? generateCFOPRunScramble(newId()),
     moves: ['z2'],
-    selfPractice: true,
+    selfPractice: solo,
     keepRevision: 0,
     maxAssist: 0,
     completed: [],
@@ -2232,21 +2180,20 @@ function enterCrossLesson(): void {
 function loadLLCase(item: LLCase, rotation: number, offset: number, keepRound = false): void {
   stopDemo();
   client.cancel();
+  guide.reset();
   const setup = llPreset(item, rotation, offset);
   if (!controller.loadHistory({ version: 1, scrambleMoves: setup, userMoves: [] })) return;
   llSetupMoves = setup.slice();
   llUserMoves = [];
   llRotation = ((rotation % 4) + 4) % 4;
   llOffset = ((offset % 4) + 4) % 4;
-  llSolution = recognizeLLCase(controller.cube);
-  const algMoves = llSolution?.moves ?? item.algorithm;
-  llClusters = splitLLClusters(algMoves);
+  llClusters = [];
   if (!keepRound || !llRound || llRound.item.id !== item.id) {
     llRound = startLLRound(item);
     llChoices = buildLLChoices(item);
     llChunksShown = 0;
   } else {
-    llChunksShown = llRound.revealed ? Math.max(1, Math.min(llChunksShown, llClusters.length)) : 0;
+    llChunksShown = llRound.revealed ? Math.max(1, llChunksShown) : 0;
   }
   llWeakEmpty = false;
   renderer.setCameraPose(initialPose);
@@ -2273,9 +2220,9 @@ function startNextLLRound(kind: LLKind, mode: LLPracticeMode, specificId?: strin
   if (!picked) {
     stopDemo();
     client.cancel();
+    guide.reset();
     llRound = undefined;
     llChoices = [];
-    llSolution = undefined;
     llClusters = [];
     llChunksShown = 0;
     llSetupMoves = [];
@@ -2306,28 +2253,15 @@ function enterLLTrainerLesson(kind: LLKind = llKind): void {
 function startLLDemo(): void {
   if (demo) { stopDemo(); return; }
   if (!llRound || renderer.isAnimating || !controller.inputEnabled) return;
+  const demoMoves = guide.rows.flatMap(row=>row.moves);
+  if (!demoMoves.length) return;
   if (!llRound.revealed && !llRound.solved) {
     scoreLLRound(llRound, llStats, 'reveal');
     llStatsPersisted = writeLLStats(llStats);
   }
-  llChunksShown = Math.min(llClusters.length, Math.max(1, llChunksShown));
+  llChunksShown = llClusters.length ? Math.min(llClusters.length, Math.max(1, llChunksShown)) : Math.max(1, llChunksShown);
 
-  const liveMatch = llUserMoves.length > 0 ? recognizeLLCase(controller.cube) : undefined;
-  let copyCube: Cube;
-  let demoMoves: string[];
-  if (llUserMoves.length === 0 && llSolution?.moves.length) {
-    copyCube = controller.cube;
-    demoMoves = llSolution.moves.slice();
-  } else if (liveMatch?.moves.length) {
-    copyCube = controller.cube;
-    demoMoves = liveMatch.moves.slice();
-  } else if (llSolution?.moves.length) {
-    copyCube = new Cube(3).applyMoves(llSetupMoves);
-    demoMoves = llSolution.moves.slice();
-  } else {
-    renderState();
-    return;
-  }
+  const copyCube = controller.cube;
 
   const currentSnapshot = controller.cube.state.slice();
   demo = { camera: renderer.getCameraPose(), state: currentSnapshot };
@@ -2410,32 +2344,7 @@ async function startDemo(): Promise<void> {
   if (demo) { stopDemo(); return; }
   if (renderer.isAnimating || !controller.inputEnabled) return;
   bumpAssistance(3);
-  let demoMoves: string[] | undefined;
-  if (lessonKind === 'pll') {
-    if (pllPlan?.remaining.length) {
-      demoMoves = pllPlan.remaining.slice();
-    } else {
-      const step = await requestPLLAnalysis('hint');
-      demoMoves = step?.moves.slice();
-    }
-  } else if (lessonKind === 'oll') {
-    if (ollPlan?.remaining.length) {
-      demoMoves = ollPlan.remaining.slice();
-    } else {
-      const step = await requestOLLAnalysis('hint');
-      demoMoves = step?.moves.slice();
-    }
-  } else if (isF2LLesson(lessonKind)) {
-    if (f2lPlan?.remaining.length) {
-      demoMoves = f2lPlan.remaining.slice();
-    } else {
-      const step = await requestF2LAnalysis('hint');
-      demoMoves = step?.moves.slice();
-    }
-  } else {
-    const step = currentStep ?? await requestAnalysis('hint');
-    demoMoves = step?.moves.slice();
-  }
+  const demoMoves = guide.rows[0]?.moves;
   if (!demoMoves?.length || disposed || renderer.isAnimating || !controller.inputEnabled) return;
 
   const copyCube = controller.cube;
@@ -2460,9 +2369,9 @@ async function startDemo(): Promise<void> {
 
 async function setAssistanceLevel(level: 0 | 1 | 2): Promise<void> {
   if (demo || renderer.isAnimating || !controller.inputEnabled) return;
+  showPlan = level === 2;
   assistance = level;
   if (level === 0) {
-    whyOpen = false;
     noAltNotice = false;
     renderState();
     return;
@@ -2533,6 +2442,8 @@ renderer.onContextChange = available => {
 controller.onMoveApplied(({ move }) => {
   if (isUndoing) return;
   const nowCube = controller.cube;
+  const usedGuide = !demo && !llTrainer && showPlan && guide.rows.length > 0;
+  if (!demo) guide.advance(move,nowCube.toString());
 
   if (llTrainer) {
     if (demo) return;
@@ -2541,6 +2452,11 @@ controller.onMoveApplied(({ move }) => {
     if (statsChanged) llStatsPersisted = writeLLStats(llStats);
     renderState();
     return;
+  }
+
+  if (usedGuide) {
+    if (maxAssistanceUsed < 2) maxAssistanceUsed = 2;
+    if (fullRun) completed = recordCFOPStageAssist(completed,cfopStage,2);
   }
 
   if (lessonKind === 'pll') {
@@ -2584,7 +2500,7 @@ controller.onMoveApplied(({ move }) => {
       syncFullRunStage(true);
       persistProgress();
       if (assistance >= 1) {
-        void requestAnalysis(whyOpen ? 'why' : 'hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : undefined);
+        void requestAnalysis('hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : undefined);
       } else {
         lastStatus = 'idle';
         renderState();
@@ -2604,7 +2520,7 @@ controller.onMoveApplied(({ move }) => {
       return;
     }
     if (assistance >= 1) {
-      void requestPLLAnalysis(whyOpen ? 'why' : 'hint');
+      void requestPLLAnalysis('hint');
     } else {
       lastStatus = 'idle';
       renderState();
@@ -2657,7 +2573,7 @@ controller.onMoveApplied(({ move }) => {
       syncFullRunStage(true);
       persistProgress();
       if (assistance >= 1) {
-        void requestAnalysis(whyOpen ? 'why' : 'hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : undefined);
+        void requestAnalysis('hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : undefined);
       } else {
         lastStatus = 'idle';
         renderState();
@@ -2677,7 +2593,7 @@ controller.onMoveApplied(({ move }) => {
       return;
     }
     if (assistance >= 1) {
-      void requestOLLAnalysis(whyOpen ? 'why' : 'hint');
+      void requestOLLAnalysis('hint');
     } else {
       lastStatus = 'idle';
       renderState();
@@ -2740,7 +2656,7 @@ controller.onMoveApplied(({ move }) => {
       }
       persistProgress();
       if (assistance >= 1) {
-        void requestAnalysis(whyOpen ? 'why' : 'hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : undefined);
+        void requestAnalysis('hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : undefined);
       } else {
         lastStatus = 'idle';
         renderState();
@@ -2763,7 +2679,7 @@ controller.onMoveApplied(({ move }) => {
       return;
     }
     if (assistance >= 1) {
-      void requestF2LAnalysis(whyOpen ? 'why' : 'hint', selectedF2LSlotId);
+      void requestF2LAnalysis('hint', selectedF2LSlotId);
     } else {
       lastStatus = 'idle';
       renderState();
@@ -2807,7 +2723,7 @@ controller.onMoveApplied(({ move }) => {
     syncFullRunStage(true);
     persistProgress();
     if (assistance >= 1) {
-      void requestAnalysis(whyOpen ? 'why' : 'hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : followedGoal);
+      void requestAnalysis('hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : followedGoal);
     } else {
       lastStatus = 'idle';
       renderState();
@@ -2824,7 +2740,7 @@ controller.onMoveApplied(({ move }) => {
   }
   persistProgress();
   if (assistance >= 1) {
-    void requestAnalysis(whyOpen ? 'why' : 'hint', followedGoal);
+    void requestAnalysis('hint', followedGoal);
   } else {
     lastStatus = 'idle';
     renderState();
@@ -2848,32 +2764,6 @@ button('start-from-current').onclick = () => {
   renderState();
 };
 
-button('preset-rd').onclick = () => {
-  if (lessonKind === 'pll') {
-    lastPLLPracticeCase = undefined;
-    startFreshPLLLesson(defaultFullPLLScramble(), false);
-  } else if (lessonKind === 'oll') {
-    const picked = generateRandomOLLPractice('edges');
-    lastOLLPracticeCase = { caseId: picked.caseId, auf: picked.auf };
-    startFreshOLLLesson(picked.scramble, false);
-  } else if (lessonKind === 'f2l-four') startFreshF2LFourLesson(F2L_FOUR_PRESETS.balanced.moves, false);
-  else if (lessonKind === 'f2l') startFreshF2LLesson(F2L_PRESETS.top.moves, false, F2L_PRESETS.top.goal);
-  else startFreshLesson(['R', 'D'], false);
-};
-button('preset-fd').onclick = () => {
-  if (lessonKind === 'pll') {
-    const avoidRotation = lastPLLPracticeCase?.caseId === 'auf_only' ? lastPLLPracticeCase.rotation : undefined;
-    const picked = buildPLLPracticeScramble('auf_only', { avoidRotation });
-    lastPLLPracticeCase = { caseId: picked.caseId, rotation: picked.rotation };
-    startFreshPLLLesson(picked.scramble, false);
-  } else if (lessonKind === 'oll') {
-    const picked = generateRandomOLLPractice('corners');
-    lastOLLPracticeCase = { caseId: picked.caseId, auf: picked.auf };
-    startFreshOLLLesson(picked.scramble, false);
-  } else if (lessonKind === 'f2l-four') startFreshF2LFourLesson(F2L_FOUR_PRESETS.hard.moves, false);
-  else if (lessonKind === 'f2l') startFreshF2LLesson(F2L_PRESETS.slot.moves, false, F2L_PRESETS.slot.goal);
-  else startFreshLesson(['F', 'D'], false);
-};
 button('new-scramble').onclick = () => {
   if (fullRun) {
     startFreshCFOPRun();
@@ -2916,7 +2806,7 @@ button('coach-next-cfop').onclick = () => {
 };
 button('coach-blind-next').onclick = () => {
   if (fullRun) {
-    startFreshCFOPRun();
+    startFreshCFOPRun(undefined,true);
     return;
   }
   if (lessonKind === 'pll') {
@@ -2937,33 +2827,9 @@ button('level-1').onclick = () => { void setAssistanceLevel(1); };
 button('level-2').onclick = () => { void setAssistanceLevel(2); };
 button('coach-demo').onclick = () => { void startDemo(); };
 
-button('coach-why').onclick = async () => {
-  if (demo || renderer.isAnimating || !controller.inputEnabled) return;
-  whyOpen = !whyOpen;
-  if (whyOpen) {
-    if (assistance < 1) assistance = 1;
-    bumpAssistance(1);
-    if (lessonKind === 'pll') {
-      if (pllPlan) renderState();
-      else await requestPLLAnalysis('why');
-    } else if (lessonKind === 'oll') {
-      if (ollPlan) renderState();
-      else await requestOLLAnalysis('why');
-    } else if (isF2LLesson(lessonKind)) {
-      if (f2lPlan) renderState();
-      else await requestF2LAnalysis('why', selectedF2LSlotId);
-    } else if (!currentStep) {
-      await requestAnalysis('why');
-    } else {
-      renderState();
-    }
-  } else {
-    renderState();
-  }
-};
-
 button('coach-alt').onclick = async () => {
   if (demo || renderer.isAnimating || !controller.inputEnabled) return;
+  showPlan = true;
   if (assistance < 1) assistance = 1;
   bumpAssistance(1);
   if (lessonKind === 'pll') {
@@ -3020,7 +2886,8 @@ button('coach-alt').onclick = async () => {
 };
 
 button('coach-retry').onclick = () => {
-  void requestAnalysis(whyOpen ? 'why' : 'hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : undefined);
+  if (guide.failed) { guide.reset(false); renderState(); return; }
+  void requestAnalysis('hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : undefined);
 };
 
 button('peek').onclick = () => {
@@ -3056,6 +2923,7 @@ button('undo').onclick = () => {
       isUndoing = false;
     }
     if (!applied) return;
+    guide.undo(controller.cube.toString());
     llUserMoves.pop();
     renderState();
     return;
@@ -3071,6 +2939,7 @@ button('undo').onclick = () => {
     isUndoing = false;
   }
   if (!applied) return;
+  guide.undo(controller.cube.toString());
   userMoves.pop();
   revision += 1;
   currentStep = undefined;
@@ -3110,7 +2979,7 @@ button('undo').onclick = () => {
   noAltNotice = false;
   persistProgress();
   if (assistance >= 1 && !isLessonFinished(controller.cube)) {
-    void requestAnalysis(whyOpen ? 'why' : 'hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : undefined);
+    void requestAnalysis('hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : undefined);
   } else {
     lastStatus = 'idle';
     renderState();
@@ -3121,6 +2990,8 @@ button('restart').onclick = () => {
   if (llTrainer) {
     if (!llRound || !controller.inputEnabled || renderer.isAnimating || demo) return;
     if (!controller.loadHistory({ version: 1, scrambleMoves: llSetupMoves, userMoves: [] })) return;
+    guide.reset();
+    llClusters = [];
     llUserMoves = [];
     renderState();
     return;
@@ -3131,7 +3002,7 @@ button('restart').onclick = () => {
       sessionId,
       scramble: scrambleMoves,
       moves: f2lRestartMoves(scrambleMoves, userMoves, targetCenter),
-      selfPractice: true,
+      selfPractice,
       maxAssist: maxAssistanceUsed,
       completed,
     });
@@ -3205,8 +3076,8 @@ button('ll-next-case').onclick = () => {
   }
 };
 button('ll-hint-chunk').onclick = () => {
-  if (!llRound || demo || renderer.isAnimating || !controller.inputEnabled) return;
-  const next = advanceLLHintChunk(llRound, llStats, llChunksShown, llClusters.length);
+  if (!llRound || !llClusters.length || demo || renderer.isAnimating || !controller.inputEnabled) return;
+  const next = advanceLLHintChunk(llRound, llStats, Math.min(llChunksShown, llClusters.length), llClusters.length);
   llChunksShown = next.chunksShown;
   if (next.statsChanged) llStatsPersisted = writeLLStats(llStats);
   renderState();
@@ -3264,6 +3135,7 @@ window.addEventListener('pagehide', event => {
     unmountHeader?.();
     unmountHeader = undefined;
     pieceArrow.dispose();
+    guide.dispose();
     client.dispose();
     controller.dispose();
   }
@@ -3320,7 +3192,7 @@ async function bootstrap(): Promise<void> {
         sessionId: best.sessionId,
         scramble: best.scrambleMoves,
         moves: best.userMoves,
-        selfPractice: true,
+        selfPractice: false,
         keepRevision: best.revision,
         maxAssist: best.assistance,
         completed: best.completed,
@@ -3333,7 +3205,7 @@ async function bootstrap(): Promise<void> {
         sessionId: handoff.sessionId,
         scramble: handoff.scrambleMoves,
         moves: cfopMoves(handoff.scrambleMoves, handoff.userMoves),
-        selfPractice: true,
+        selfPractice: false,
         keepRevision: 0,
       });
       return;
@@ -3476,7 +3348,7 @@ async function bootstrap(): Promise<void> {
         sessionId: best.sessionId,
         scramble: best.scrambleMoves,
         moves: best.userMoves,
-        selfPractice: true,
+        selfPractice: false,
         keepRevision: best.revision,
         maxAssist: best.assistance,
         completed: best.completed,

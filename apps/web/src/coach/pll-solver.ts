@@ -18,6 +18,11 @@ export function solvePLL(request:PLLRequest):PLLReply {
   const ticket = {...ticketOf(request),stage:'pll' as const};
   if (!isPLLRequest(request)) return {...ticket,status:'invalid'};
   const cube = new Cube().applyMoves([...request.scrambleMoves,...request.userMoves]);
+  return planPLL(cube, request);
+}
+
+export function planPLL(cube:Cube, request:Omit<PLLRequest, 'scrambleMoves' | 'userMoves'>):PLLReply {
+  const ticket = {...ticketOf(request),stage:'pll' as const};
   const inspect = (c:Cube)=>recognizePLL(c.state,request.targetCenter,request.frontCenter);
   const rec = inspect(cube);
   if (cube.isSolved()) return {...ticket,status:'solved'};
