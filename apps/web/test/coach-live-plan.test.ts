@@ -1,16 +1,17 @@
-import { Cube } from '@rubik/engine';
+import { Cube, simplify } from '@rubik/engine';
 import { expect, it, vi } from 'vitest';
 import { detectCFOPStage, generateCFOPRunScramble } from '../src/coach/cfop-run';
 import { lastLayerName, pllDrillNames, slotCode } from '../src/coach/case-names';
 import { pllPreset } from '../src/coach/pll';
 import { LiveGuide } from '../src/coach/live-guide';
 import { buildLivePlan } from '../src/coach/live-plan';
-import { cheaperRoute, followRoute, moveCount } from '../src/coach/live-route';
+import { cheaperRoute, followRoute, joinFullRunTurns, moveCount } from '../src/coach/live-route';
 import type { LiveRequest } from '../src/coach/live-route';
 import { LL_CASES } from '../src/coach/ll-cases';
 import { checkLLSolved, llPreset } from '../src/coach/ll-trainer';
 import { f2lNumber } from '../src/coach/f2l-cases';
 import { recognizeF2L } from '../src/coach/f2l-recognition';
+import { F2L_FOUR_PRESETS } from '../src/coach/f2l-ui';
 
 function plan(cube:Cube, goal:LiveRequest['goal'], full=false) {
   return buildLivePlan({state:cube.toString(),goal,full,trainer:false});
@@ -49,6 +50,25 @@ it.each(['z2', 'x', "M E' S", "z2 Rw Fw'"])('replays a complete solution and hon
     }
     expect(cube.isSolved()).toBe(true);
   }
+});
+
+it('compares first pairs for CFOP and combines shared turns without changing the end state',()=>{
+  const cube = new Cube().applyMoves(generateCFOPRunScramble('audit-7')).applyMove('z2');
+  const request:LiveRequest = {state:cube.toString(), goal:'pll', trainer:false, full:true};
+  const raw = buildLivePlan(request);
+  const afterCross = cube.clone().applyMoves(raw[0]!.moves);
+  for (const s of recognizeF2L(afterCross.state).slots.filter(s=>!s.solved)) {
+    const manual = buildLivePlan({...request,slot:s.id,explicitSlot:true});
+    expect(manual[1]?.goal).toBe(s.id);
+    expect(moveCount(raw)).toBeLessThanOrEqual(moveCount(manual));
+  }
+  const before = raw.flatMap(row=>row.moves);
+  const joined = joinFullRunTurns(raw);
+  const moves = joined.flatMap(row=>row.moves);
+  expect(moves).toEqual(simplify(before));
+  expect(raw.flatMap(row=>row.moves)).toEqual(before);
+  expect(joined.every(r=>r.moves.length>0)).toBe(true);
+  expect(cube.applyMoves(moves).isSolved()).toBe(true);
 });
 
 it('uses the actual last layer for every trainer case, including AUF',()=>{
@@ -157,30 +177,220 @@ it('prioritizes broken completed F2L slots from restoreSlots before normal slots
   expect(fullRows[0]?.recovery).toBe(true);
 });
 
-it('labels cheaperRoute inverse recovery as the actual earlier broken stage and keeps it separate on regression',()=>{
-  // Breaking Cross while on F2L: even when inverse move merges with previous[0].moves[0], keep separate Cross recovery row above previous
+it('labels cheaperRoute inverse recovery on regression, merges same-face turns, and supports multi-move detours',()=>{
+  // Breaking Cross with an unrelated face (D) keeps separate Cross recovery row above previous F2L row
   const prevF2L = [
     {stage:'f2l' as const, goal:'0:24', moves:['R','U',"R'"]},
     {stage:'oll' as const, moves:['F','R','U',"R'","U'","F'"]},
   ];
   const freshCross = [
-    {stage:'cross' as const, recovery:true, moves:['R','D','F',"D'",'L']},
+    {stage:'cross' as const, recovery:true, moves:['D','R','F',"D'",'L']},
     {stage:'f2l' as const, goal:'0:24', moves:['U','R','U',"R'",'U','R',"U'","R'"]},
     {stage:'oll' as const, moves:['F','R','U',"R'","U'","F'"]},
   ];
-  const routeCross = cheaperRoute(freshCross, prevF2L, "R'");
-  expect(routeCross[0]).toEqual({stage:'cross', recovery:true, moves:['R']});
+  const routeCross = cheaperRoute(freshCross, prevF2L, 'D');
+  expect(routeCross[0]).toEqual({stage:'cross', recovery:true, moves:["D'"]});
   expect(routeCross.slice(1)).toEqual(prevF2L);
 
-  // Breaking F2L while on OLL: label recovery as f2l (preserving broken goal) and keep separate above previous OLL row
+  // When inverse shares a face with previous[0].moves[0] (R' -> R + R U R'), merge to R2 U R' (no back-and-forth)
+  const mergedCross = cheaperRoute(freshCross, prevF2L, "R'");
+  expect(mergedCross[0]).toEqual({stage:'f2l', goal:'0:24', recovery:true, moves:['R2','U',"R'"]});
+  expect(mergedCross.slice(1)).toEqual(prevF2L.slice(1));
+
+  // Breaking F2L while on OLL with an unrelated face (L) labels recovery as f2l (preserving goal) above OLL
   const prevOLL = [{stage:'oll' as const, pattern:'corner_sune', moves:['R','U',"R'",'U','R','U2',"R'"]}];
   const freshF2L = [
     {stage:'f2l' as const, goal:'0:24', recovery:true, moves:['U','R','U',"R'",'U2','R',"U'","R'"]},
     {stage:'oll' as const, pattern:'corner_sune', moves:['R','U',"R'",'U','R','U2',"R'"]},
   ];
-  const routeF2L = cheaperRoute(freshF2L, prevOLL, 'R');
-  expect(routeF2L[0]).toEqual({stage:'f2l', goal:'0:24', recovery:true, moves:["R'"]});
+  const routeF2L = cheaperRoute(freshF2L, prevOLL, 'L');
+  expect(routeF2L[0]).toEqual({stage:'f2l', goal:'0:24', recovery:true, moves:["L'"]});
   expect(routeF2L.slice(1)).toEqual(prevOLL);
+
+  // Multi-move detour and recovery-on-recovery simplify cleanly (e.g. D + D -> D2)
+  const routeDoubleD = cheaperRoute(freshCross, prevOLL, ['D', 'D']);
+  expect(routeDoubleD[0]).toEqual({stage:'cross', recovery:true, moves:['D2']});
+  expect(routeDoubleD.slice(1)).toEqual(prevOLL);
+});
+
+it('recovers F2L default L D\' L\' after R U F R in at most 3 moves (R\' F\' R\'), even on fast turns before worker replies',()=>{
+  vi.useFakeTimers();
+  let worker: { onmessage:(event:unknown)=>void; terminate:()=>void } | undefined;
+  const posted: {id:number; request:LiveRequest}[] = [];
+  vi.stubGlobal('window', globalThis);
+  vi.stubGlobal('Worker', class {
+    onmessage = () => {};
+    terminate() {}
+    constructor() { worker = this; }
+    postMessage(message: typeof posted[number]) { posted.push(message); }
+  });
+  const guide = new LiveGuide(() => {});
+  // Default F2L preset L D' L' followed by initial z2
+  const cube = new Cube().applyMoves(['L', "D'", "L'", 'z2']);
+  const baseReq = (c: Cube): LiveRequest => ({state: c.toString(), goal: 'f2l', full: false, trainer: false});
+  const flush = () => {
+    vi.advanceTimersByTime(40);
+    const job = posted.at(-1)!;
+    worker!.onmessage({data: {id: job.id, rows: buildLivePlan(job.request)}});
+  };
+  try {
+    guide.sync(baseReq(cube), false);
+    flush();
+    expect(guide.rows[0]?.moves).toEqual(['R', 'U', "R'"]);
+
+    // Play R U (following), then rapid double mistake F R BEFORE worker responds to F
+    for (const m of ['R', 'U', 'F', 'R']) {
+      cube.applyMove(m);
+      guide.advance(m, cube.toString());
+      guide.sync(baseReq(cube), false);
+    }
+    flush();
+
+    const flat = guide.rows.flatMap(r => r.moves);
+    expect(flat.length).toBeLessThanOrEqual(3);
+    expect(flat).toEqual(["R'", "F'", "R'"]);
+    expect(recognizeF2L(cube.clone().applyMoves(flat).state).f2lSolved).toBe(true);
+  } finally {
+    guide.dispose();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it('keeps lockedStage across 1-move recovery in CFOP T-perm, handles rapid mistakes, respects explicitSlot vs restoreSlots, and blocks stale scope retention',()=>{
+  vi.useFakeTimers();
+  let worker: { onmessage:(event:unknown)=>void; terminate:()=>void } | undefined;
+  const posted: {id:number; request:LiveRequest}[] = [];
+  vi.stubGlobal('window', globalThis);
+  vi.stubGlobal('Worker', class {
+    onmessage = () => {};
+    terminate() {}
+    constructor() { worker = this; }
+    postMessage(message: typeof posted[number]) { posted.push(message); }
+  });
+  const guide = new LiveGuide(() => {});
+  const flush = () => {
+    vi.advanceTimersByTime(40);
+    const job = posted.at(-1)!;
+    worker!.onmessage({data: {id: job.id, rows: buildLivePlan(job.request)}});
+  };
+  try {
+    // 1. CFOP T-perm: 10 moves in -> wrong D -> D' recovery keeps lockedStage === 'pll'
+    const cube = new Cube().applyMoves(pllPreset('corner_adjacent', 0, 0));
+    const reqFor = (c: Cube): LiveRequest => ({state: c.toString(), goal: 'pll', full: true, trainer: false});
+    guide.sync(reqFor(cube), false);
+    flush();
+    const tMoves = guide.rows[0]!.moves;
+    expect(tMoves.length).toBeGreaterThanOrEqual(14);
+    for (const m of tMoves.slice(0, 10)) {
+      cube.applyMove(m);
+      guide.advance(m, cube.toString());
+      guide.sync(reqFor(cube), false);
+    }
+    // The user can correct the error before the worker sees it.
+    for (const move of ['D', "D'"]) {
+      cube.applyMove(move);
+      guide.advance(move, cube.toString());
+      guide.sync(reqFor(cube), false);
+    }
+    expect(guide.lockedStage).toBe('pll');
+    expect(guide.rows.flatMap(row => row.moves)).toEqual(tMoves.slice(10));
+
+    // Wrong turn D
+    cube.applyMove('D');
+    guide.advance('D', cube.toString());
+    guide.sync(reqFor(cube), false);
+    flush();
+    expect(guide.rows[0]).toMatchObject({stage: 'cross', recovery: true, moves: ["D'"]});
+    expect(guide.rows[1]?.stage).toBe('pll');
+
+    // Wrong second turn D (forgot Shift) -> recovers via D2 + remaining 4 PLL moves instead of 40+ moves!
+    cube.applyMove('D');
+    guide.advance('D', cube.toString());
+    guide.sync(reqFor(cube), false);
+    flush();
+    expect(guide.rows[0]).toMatchObject({stage: 'cross', recovery: true, moves: ['D2']});
+    expect(moveCount(guide.rows)).toBe(1 + (tMoves.length - 10));
+
+    // Apply D2 recovery -> transitions to remaining PLL row with lockedStage === 'pll'
+    cube.applyMove('D2');
+    guide.advance('D2', cube.toString());
+    expect(guide.rows[0]?.stage).toBe('pll');
+    expect(guide.lockedStage).toBe('pll');
+    expect(cube.clone().applyMoves(guide.rows.flatMap(r => r.moves)).isSolved()).toBe(true);
+
+    // 2. Same state with explicitSlot change must NOT be retained as stale plan; explicitSlot overrides restoreSlots
+    guide.reset();
+    const f2lCube = new Cube().applyMoves("z2 R U R' U' L' U' L");
+    const unsolved = recognizeF2L(f2lCube.state).slots.filter(s => !s.solved);
+    const [slotA, slotB] = unsolved;
+    const normal:LiveRequest = {state: f2lCube.toString(), goal:'f2l', full:false, trainer:false};
+    guide.sync(normal, false);
+    flush();
+    // Reopening a different pair can return to the exact state before insertion.
+    const reopened = unsolved.find(s=>s.id !== guide.rows[0]?.goal)!;
+    guide.sync({...normal, restoreSlots:[reopened.id]}, false);
+    flush();
+    expect(guide.rows[0]).toMatchObject({goal:reopened.id, recovery:true});
+    guide.reset();
+    guide.sync({state: f2lCube.toString(), goal: 'f2l', full: false, trainer: false, restoreSlots: [slotA!.id]}, false);
+    flush();
+    expect(guide.rows[0]?.goal).toBe(slotA!.id);
+    expect(guide.rows[0]?.recovery).toBe(true);
+
+    // User explicitly picks slotB on the same cube state -> must replan for slotB (not retained!)
+    guide.sync({
+      state: f2lCube.toString(), goal: 'f2l', full: false, trainer: false,
+      slot: slotB!.id, explicitSlot: true, restoreSlots: [slotA!.id],
+    }, false);
+    flush();
+    expect(guide.rows[0]?.goal).toBe(slotB!.id);
+    expect(guide.rows[0]?.recovery).toBe(false);
+  } finally {
+    guide.dispose();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it('restores a manually solved BL pair even when breaking it returns to an earlier cached position',()=>{
+  vi.useFakeTimers();
+  vi.stubGlobal('window',globalThis);
+  vi.stubGlobal('Worker',class {
+    onmessage = (_event: unknown) => {};
+    terminate() {}
+    postMessage({id,request}:{id:number;request:LiveRequest}) {
+      this.onmessage({data:{id,rows:buildLivePlan(request)}});
+    }
+  });
+  const guide = new LiveGuide(()=>{});
+  const cube = new Cube().applyMoves(F2L_FOUR_PRESETS.balanced.moves).applyMove('z2');
+  const start = cube.toString();
+  const bl = recognizeF2L(cube.state).slots.find(s=>slotCode(s.sides)==='BL')!.id;
+  const sync = (restoreSlots:string[])=>{
+    guide.sync({state:cube.toString(),goal:'f2l',trainer:false,full:false,restoreSlots},false);
+    vi.advanceTimersByTime(40);
+  };
+  try {
+    sync([]);
+    expect(guide.rows[0]?.goal).not.toBe(bl);
+    for (const move of ['L',"U'","L'"]) {
+      guide.advance(move,cube.applyMove(move).toString());
+      sync([]);
+    }
+    expect(recognizeF2L(cube.state).slots.find(s=>s.id===bl)?.solved).toBe(true);
+    for (const move of ['L','U',"L'"]) {
+      guide.advance(move,cube.applyMove(move).toString());
+      sync([bl]);
+    }
+    expect(cube.toString()).toBe(start);
+    expect(guide.rows[0]).toMatchObject({stage:'f2l',goal:bl,recovery:true});
+    expect(recognizeF2L(cube.applyMoves(guide.rows[0]!.moves).state).slots.find(s=>s.id===bl)?.solved).toBe(true);
+  } finally {
+    guide.dispose();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });
 
 it('retains the whole active row in LiveGuide.queue, drops completed rows, restores on undo, and sends restoreSlots',()=>{

@@ -221,10 +221,11 @@ export function solveCross(request:CoachRequest,budgetMs=1500):CoachReply {
     return {...ticket,status:'timeout'};
   }
   const isPureUndo=(c:Candidate)=>Boolean(singleDisplaced && prev1 && cube.clone().applyMoves(c.moves).equals(prev1));
+  const avoidPureUndo=borrowCandidates.length>0 || candidates.some(c=>!isPureUndo(c) && c.moves.length===1);
   const isPendingRestore=(c:Candidate)=>restorePriorityIds.has(c.edge.id) && c.moves.length<=2 && !isPureUndo(c);
   const justMoved=(c:Candidate)=>Boolean(prev1 && !isPureUndo(c) && locate(prev1,c.edge.colors)!==c.edge.from);
   const rankRegular=(a:Candidate,b:Candidate)=>
-    Number(isPureUndo(a))-Number(isPureUndo(b)) ||
+    (avoidPureUndo ? Number(isPureUndo(a))-Number(isPureUndo(b)) : 0) ||
     Number(!isPendingRestore(a))-Number(!isPendingRestore(b)) ||
     compare(a,b) ||
     Number(!justMoved(a))-Number(!justMoved(b));

@@ -9,7 +9,7 @@ import { planF2L } from './f2l-solver';
 import { recognizeLLCase } from './ll-trainer';
 import { planOLL } from './oll-solver';
 import { planPLL } from './pll-solver';
-import type { LiveRequest, PlanRow } from './live-route';
+import { moveCount, type LiveRequest, type PlanRow } from './live-route';
 
 const rank = (stage:CFOPStage) => stage === 'solved' ? CFOP_STAGES.length : CFOP_STAGES.indexOf(stage);
 const ticket = {sessionId:'plan', revision:0, requestId:'plan', targetCenter:0, frontCenter:2,
@@ -19,8 +19,9 @@ function nextRow(cube:Cube, stage:CFOPStep, request:LiveRequest):PlanRow {
   if (stage === 'cross') return {stage, moves:shortestCross(cube)};
   if (stage === 'f2l') {
     const slots = recognizeF2L(cube.state).slots;
+    const explicit = request.explicitSlot ? slots.find(s => !s.solved && s.id === request.slot)?.id : undefined;
     const brokenRestore = request.restoreSlots?.find(id => slots.some(s => !s.solved && s.id === id));
-    const preferredGoal = brokenRestore ?? slots.find(s => !s.solved && s.id === request.slot)?.id;
+    const preferredGoal = explicit ?? brokenRestore ?? slots.find(s => !s.solved && s.id === request.slot)?.id;
     const reply = planF2L(cube,{...ticket, stage, ...(preferredGoal ? {preferredGoal} : {})});
     if (reply.status === 'ready') {
       const slot = slots.find(s => s.id === reply.step.goal)!;
@@ -31,7 +32,7 @@ function nextRow(cube:Cube, stage:CFOPStep, request:LiveRequest):PlanRow {
         f2lCase:f2lNumber(slot),
         pattern:slot.caseType,
         moves:simplify(reply.step.moves),
-        ...(brokenRestore && slot.id === brokenRestore ? {recovery:true} : {}),
+        ...(!explicit && brokenRestore && slot.id === brokenRestore ? {recovery:true} : {}),
       };
     }
   } else {
@@ -49,6 +50,25 @@ function nextRow(cube:Cube, stage:CFOPStep, request:LiveRequest):PlanRow {
 // skip OLL, or leave only AUF. Never stop at the first broken prerequisite.
 export function buildLivePlan(request:LiveRequest):PlanRow[] {
   const cube = Cube.fromString(request.state);
+  const route = planFrom(cube.clone(),request);
+  // In a full solve, the quickest first pair can leave a much longer last
+  // layer. Compare at most three other first slots, reusing the same Cross.
+  // Keep each row independently playable and respect manual choices.
+  if (!request.full || request.slot || request.prefix || request.restoreSlots?.length) return route;
+  const index = route.findIndex(row => row.stage === 'f2l');
+  if (index < 0 || route[index+1]?.stage !== 'f2l') return route;
+  const cross = route.slice(0,index);
+  for (const row of cross) cube.applyMoves(row.moves);
+  let best = route;
+  for (const slot of recognizeF2L(cube.state).slots) {
+    if (slot.solved || slot.id === route[index]!.goal) continue;
+    const candidate = [...cross,...planFrom(cube.clone(),{...request,slot:slot.id})];
+    if (moveCount(candidate) < moveCount(best)) best = candidate;
+  }
+  return best;
+}
+
+function planFrom(cube:Cube, request:LiveRequest):PlanRow[] {
   const rows:PlanRow[] = [];
   const limit = request.goal === 'pll' ? rank('auf') : rank(request.goal);
   for (let i=0; i<14; i++) {
