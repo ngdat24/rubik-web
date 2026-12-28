@@ -410,53 +410,69 @@ export function summarizeComparison(step: VerifiedStep, alt: VerifiedStep | unde
 
 export interface LessonTrack {
   id: string;
+  group: 'lesson' | 'practice';
   active: boolean;
   title: Record<CoachLang, string>;
+  meta: Record<CoachLang, string>;
   subtitle: Record<CoachLang, string>;
 }
 
 export const LEARNING_TRACKS: readonly LessonTrack[] = [
   {
     id: 'cfop-cross',
+    group: 'lesson',
     active: true,
-    title: { vi: 'CFOP · Cross trắng (đáy D)', en: 'CFOP · White Cross (bottom D)' },
-    subtitle: { vi: 'Giải dấu cộng trắng ở mặt đáy chuẩn tốc độ', en: 'Build the white cross on the bottom face' },
+    title: { vi: 'Cross trắng', en: 'White Cross' },
+    meta: { vi: 'đáy D', en: 'bottom D' },
+    subtitle: { vi: 'Cross trắng đáy D', en: 'White cross on bottom D' },
   },
   {
     id: 'cfop-f2l',
+    group: 'lesson',
     active: true,
-    title: { vi: 'F2L · Học một cặp', en: 'F2L · Solve a pair' },
-    subtitle: { vi: 'Chọn khe, ghép góc với cạnh ở tầng trên rồi chèn vào đúng khe', en: 'Pick a slot, pair corner and edge on top, then insert into the slot' },
+    title: { vi: 'F2L', en: 'F2L' },
+    meta: { vi: '1 cặp', en: '1 pair' },
+    subtitle: { vi: 'F2L 1 cặp', en: 'F2L single pair' },
   },
   {
     id: 'cfop-f2l-four',
+    group: 'lesson',
     active: true,
-    title: { vi: 'F2L · Bốn cặp (sau Cross)', en: 'F2L · All four pairs' },
-    subtitle: { vi: 'Giải đủ 4 khe theo thứ tự tùy chọn, sửa khi lệch và luyện lại ca khó', en: 'Solve all 4 slots in any order, recover from deviations, and drill tough pairs' },
+    title: { vi: 'F2L', en: 'F2L' },
+    meta: { vi: '4 cặp', en: '4 pairs' },
+    subtitle: { vi: 'F2L 4 cặp', en: 'F2L four pairs' },
   },
   {
     id: 'cfop-oll',
+    group: 'lesson',
     active: true,
-    title: { vi: 'OLL · Định hướng tầng cuối (2 bước)', en: 'OLL · Orient the last layer (2-look)' },
-    subtitle: { vi: '3 ca cạnh → 7 ca góc, đưa màu vàng lên mặt trên và giữ nguyên F2L', en: '3 edge cases → 7 corner cases, turning the top face solid while keeping F2L' },
+    title: { vi: 'OLL', en: 'OLL' },
+    meta: { vi: '2 bước', en: '2-look' },
+    subtitle: { vi: 'OLL 2 bước', en: '2-look OLL' },
   },
   {
     id: 'cfop-pll',
+    group: 'lesson',
     active: true,
-    title: { vi: 'PLL · Hoán vị tầng cuối & AUF (2 bước)', en: 'PLL · Permute the last layer & AUF (2-look)' },
-    subtitle: { vi: '2 ca góc → 4 ca cạnh (Ua/Ub/H/Z) → chỉnh U cuối để hoàn tất khối', en: '2 corner cases → 4 edge cases (Ua/Ub/H/Z) → final AUF to solve the cube' },
+    title: { vi: 'PLL', en: 'PLL' },
+    meta: { vi: '2 bước · AUF', en: '2-look · AUF' },
+    subtitle: { vi: 'PLL 2 bước & AUF', en: '2-look PLL & AUF' },
   },
   {
     id: 'cfop-run',
+    group: 'practice',
     active: true,
-    title: { vi: 'CFOP · Tự giải trọn khối (Cross → PLL)', en: 'CFOP · Full Solo Solve (Cross → PLL)' },
-    subtitle: { vi: 'Một đề xuyên suốt Cross, 4 cặp F2L, OLL, PLL và AUF; tự thử mặc định', en: 'One scramble through Cross, 4 F2L pairs, OLL, PLL, and AUF; solo by default' },
+    title: { vi: 'Tự giải trọn khối', en: 'Full Solo Solve' },
+    meta: { vi: 'CFOP', en: 'CFOP' },
+    subtitle: { vi: 'Tự giải trọn khối CFOP', en: 'Full CFOP solo solve' },
   },
   {
     id: 'cfop-ll-trainer',
+    group: 'practice',
     active: true,
-    title: { vi: 'Luyện tầng cuối · 57 OLL & 21 PLL', en: 'Last Layer Trainer · 57 OLL & 21 PLL' },
-    subtitle: { vi: 'Đoán mẫu trước khi mở công thức, ôn mẫu hay nhầm và tự xoay ở mọi góc U', en: 'Guess before revealing, drill weak cases, and practice from any U angle' },
+    title: { vi: 'Luyện tầng cuối', en: 'Last Layer Trainer' },
+    meta: { vi: '57 OLL · 21 PLL', en: '57 OLL · 21 PLL' },
+    subtitle: { vi: '57 OLL · 21 PLL', en: '57 OLL · 21 PLL' },
   },
 ];
 
@@ -475,6 +491,8 @@ export const UI_COPY = {
     orbitMobile: 'Vuốt trên khối để xoay lớp · Vuốt nền để đổi góc',
     viewTurnPrefix: 'Đổi góc nhìn',
     hubSummary: 'Lộ trình học',
+    hubGroupLessons: 'Bài học CFOP',
+    hubGroupPractice: 'Luyện tập',
     activeTag: 'Mở',
     soonTag: 'Sắp mở',
     startSourcePrompt: 'Đã nhận scramble từ trang chủ:',
@@ -703,6 +721,8 @@ export const UI_COPY = {
     orbitMobile: 'Swipe cube to turn a layer · Swipe background to orbit',
     viewTurnPrefix: 'View rotation',
     hubSummary: 'Learning Hub',
+    hubGroupLessons: 'CFOP Lessons',
+    hubGroupPractice: 'Practice',
     activeTag: 'Open',
     soonTag: 'Soon',
     startSourcePrompt: 'Imported scramble from Home:',

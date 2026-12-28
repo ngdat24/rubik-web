@@ -356,46 +356,133 @@ function renderStorageNotice(): void {
   if (footer) footer.hidden = node.hidden;
 }
 
+function hubStageIcon(trackId: string): string {
+  const dim = 'rgba(148,163,184,0.28)';
+  const white = '#f8fafc';
+  const teal = '#2dd4bf';
+  const yellow = '#facc15';
+  const cell = (x: number, y: number, fill: string) =>
+    `<rect x="${x}" y="${y}" width="4.5" height="4.5" rx="1" fill="${fill}"/>`;
+  const grid = (fills: readonly string[]) => {
+    const pos = [2, 7.75, 13.5];
+    let out = '';
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) out += cell(pos[c]!, pos[r]!, fills[r * 3 + c]!);
+    }
+    return out;
+  };
+  switch (trackId) {
+    case 'cfop-cross':
+      return `<svg class="hub-icon" viewBox="0 0 20 20" aria-hidden="true">${grid([dim, white, dim, white, white, white, dim, white, dim])}</svg>`;
+    case 'cfop-f2l':
+      return `<svg class="hub-icon" viewBox="0 0 20 20" aria-hidden="true">${grid([dim, dim, dim, dim, dim, teal, white, white, teal])}</svg>`;
+    case 'cfop-f2l-four':
+      return `<svg class="hub-icon" viewBox="0 0 20 20" aria-hidden="true">${grid([dim, dim, dim, teal, teal, teal, teal, teal, teal])}</svg>`;
+    case 'cfop-oll':
+      return `<svg class="hub-icon" viewBox="0 0 20 20" aria-hidden="true">${grid([yellow, yellow, yellow, yellow, yellow, yellow, yellow, yellow, yellow])}</svg>`;
+    case 'cfop-pll':
+      return `<svg class="hub-icon" viewBox="0 0 20 20" aria-hidden="true">`
+        + `<rect x="3" y="3" width="14" height="14" rx="2.5" fill="rgba(250,204,21,0.18)" stroke="${yellow}" stroke-width="1.4"/>`
+        + `<path d="M6.5 8h7m0 0-2-2m2 2-2 2M13.5 12h-7m0 0 2-2m-2 2 2 2" fill="none" stroke="${teal}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`
+        + `</svg>`;
+    case 'cfop-run':
+      return `<svg class="hub-icon" viewBox="0 0 20 20" aria-hidden="true">`
+        + `<polygon points="10,2 17,6 10,10 3,6" fill="${yellow}" opacity="0.9"/>`
+        + `<polygon points="3,6 10,10 10,18 3,14" fill="${teal}" opacity="0.85"/>`
+        + `<polygon points="17,6 10,10 10,18 17,14" fill="${white}" opacity="0.8"/>`
+        + `</svg>`;
+    default:
+      return `<svg class="hub-icon" viewBox="0 0 20 20" aria-hidden="true">`
+        + `<rect x="4" y="4" width="12" height="12" rx="2" fill="${yellow}" opacity="0.88"/>`
+        + `<rect x="4" y="1.5" width="12" height="1.6" rx="0.8" fill="#ef4444"/>`
+        + `<rect x="4" y="16.9" width="12" height="1.6" rx="0.8" fill="#3b82f6"/>`
+        + `<rect x="1.5" y="4" width="1.6" height="12" rx="0.8" fill="#22c55e"/>`
+        + `<rect x="16.9" y="4" width="1.6" height="12" rx="0.8" fill="#f97316"/>`
+        + `</svg>`;
+  }
+}
+
 function renderHubTracks(): void {
   const c = copy();
   const host = el('hub-tracks');
   host.innerHTML = '';
-  for (const track of LEARNING_TRACKS) {
-    const item = document.createElement('button');
-    item.type = 'button';
-    item.className = 'hub-item';
-    item.disabled = !track.active;
-    item.dataset.active = String(track.active);
-    const isCurrent = (track.id === 'cfop-ll-trainer' && llTrainer)
-      || (!llTrainer && track.id === 'cfop-run' && fullRun)
-      || (!llTrainer && !fullRun && track.id === 'cfop-cross' && lessonKind === 'cross')
-      || (!llTrainer && !fullRun && track.id === 'cfop-f2l' && lessonKind === 'f2l')
-      || (!llTrainer && !fullRun && track.id === 'cfop-f2l-four' && lessonKind === 'f2l-four')
-      || (!llTrainer && !fullRun && track.id === 'cfop-oll' && lessonKind === 'oll')
-      || (!llTrainer && !fullRun && track.id === 'cfop-pll' && lessonKind === 'pll');
-    item.dataset.current = String(isCurrent);
-    item.innerHTML = `<span><span class="hub-item-title">${track.title[lang]}</span><span class="hub-item-sub">${track.subtitle[lang]}</span></span><span class="hub-tag ${track.active ? 'hub-tag-open' : ''}">${track.active ? c.activeTag : c.soonTag}</span>`;
-    if (track.active) {
-      item.onclick = () => {
-        (el('learning-hub') as HTMLDetailsElement).open = false;
-        if (track.id === 'cfop-ll-trainer' && !llTrainer) {
-          enterLLTrainerLesson();
-        } else if (track.id === 'cfop-run' && (llTrainer || !fullRun)) {
-          enterCFOPRunLesson();
-        } else if (track.id === 'cfop-pll' && (llTrainer || fullRun || lessonKind !== 'pll')) {
-          enterPLLLesson(true, false);
-        } else if (track.id === 'cfop-oll' && (llTrainer || fullRun || lessonKind !== 'oll')) {
-          enterOLLLesson(true, false);
-        } else if (track.id === 'cfop-f2l-four' && (llTrainer || fullRun || lessonKind !== 'f2l-four')) {
-          enterF2LFourLesson(true);
-        } else if (track.id === 'cfop-f2l' && (llTrainer || fullRun || lessonKind !== 'f2l')) {
-          enterF2LLesson(true);
-        } else if (track.id === 'cfop-cross' && (llTrainer || fullRun || lessonKind !== 'cross')) {
-          enterCrossLesson();
-        }
-      };
+  const groups: readonly { key: 'lesson' | 'practice'; label: string }[] = [
+    { key: 'lesson', label: c.hubGroupLessons },
+    { key: 'practice', label: c.hubGroupPractice },
+  ];
+  for (const grp of groups) {
+    const items = LEARNING_TRACKS.filter(track => track.group === grp.key);
+    if (!items.length) continue;
+    const section = document.createElement('div');
+    section.className = 'hub-group';
+    section.setAttribute('role', 'group');
+    section.setAttribute('aria-label', grp.label);
+
+    const heading = document.createElement('span');
+    heading.className = 'hub-group-title';
+    heading.textContent = grp.label;
+    section.append(heading);
+
+    const list = document.createElement('div');
+    list.className = 'hub-list';
+    for (const track of items) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'hub-item';
+      item.disabled = !track.active;
+      item.dataset.active = String(track.active);
+      const isCurrent = (track.id === 'cfop-ll-trainer' && llTrainer)
+        || (!llTrainer && track.id === 'cfop-run' && fullRun)
+        || (!llTrainer && !fullRun && track.id === 'cfop-cross' && lessonKind === 'cross')
+        || (!llTrainer && !fullRun && track.id === 'cfop-f2l' && lessonKind === 'f2l')
+        || (!llTrainer && !fullRun && track.id === 'cfop-f2l-four' && lessonKind === 'f2l-four')
+        || (!llTrainer && !fullRun && track.id === 'cfop-oll' && lessonKind === 'oll')
+        || (!llTrainer && !fullRun && track.id === 'cfop-pll' && lessonKind === 'pll');
+      item.dataset.current = String(isCurrent);
+      if (isCurrent) item.setAttribute('aria-current', 'page');
+
+      const main = document.createElement('span');
+      main.className = 'hub-item-main';
+      const title = document.createElement('span');
+      title.className = 'hub-item-title';
+      title.textContent = track.title[lang];
+      const meta = document.createElement('span');
+      meta.className = 'hub-item-meta';
+      meta.textContent = track.meta[lang];
+      main.append(title, meta);
+
+      const chevron = document.createElement('span');
+      chevron.className = 'hub-chevron';
+      chevron.setAttribute('aria-hidden', 'true');
+      chevron.textContent = '›';
+
+      item.innerHTML = hubStageIcon(track.id);
+      item.append(main, chevron);
+
+      if (track.active) {
+        item.onclick = () => {
+          (el('learning-hub') as HTMLDetailsElement).open = false;
+          if (track.id === 'cfop-ll-trainer' && !llTrainer) {
+            enterLLTrainerLesson();
+          } else if (track.id === 'cfop-run' && (llTrainer || !fullRun)) {
+            enterCFOPRunLesson();
+          } else if (track.id === 'cfop-pll' && (llTrainer || fullRun || lessonKind !== 'pll')) {
+            enterPLLLesson(true, false);
+          } else if (track.id === 'cfop-oll' && (llTrainer || fullRun || lessonKind !== 'oll')) {
+            enterOLLLesson(true, false);
+          } else if (track.id === 'cfop-f2l-four' && (llTrainer || fullRun || lessonKind !== 'f2l-four')) {
+            enterF2LFourLesson(true);
+          } else if (track.id === 'cfop-f2l' && (llTrainer || fullRun || lessonKind !== 'f2l')) {
+            enterF2LLesson(true);
+          } else if (track.id === 'cfop-cross' && (llTrainer || fullRun || lessonKind !== 'cross')) {
+            enterCrossLesson();
+          }
+        };
+      }
+      list.append(item);
     }
-    host.append(item);
+    section.append(list);
+    host.append(section);
   }
 }
 
