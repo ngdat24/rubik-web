@@ -1,5 +1,4 @@
 import { Cube, simplify } from '@rubik/engine';
-import { displayMove3x3 } from '@rubik/renderer';
 import { lastLayerName } from './case-names';
 import { recognizeF2L } from './f2l-recognition';
 import type { CFOPStep } from './cfop-run';
@@ -8,6 +7,8 @@ import type { CoachLang } from './copy';
 import type { OLLCase, PLLCase } from './protocol';
 import { cheaperRoute, followRoute, joinFullRunTurns, moveCount } from './live-route';
 import type { LiveRequest, PlanRow } from './live-route';
+import { formatViewMove, viewFacesKey } from './view-notation';
+import type { ViewFaces } from './view-notation';
 
 interface Anchor {
   state: string;
@@ -284,7 +285,15 @@ export class LiveGuide {
     },35);
   }
 
-  paint(lang:CoachLang, visible:boolean, trainer:boolean, finished:boolean, guessing=false, maxMoves?:number) {
+  paint(
+    lang:CoachLang,
+    visible:boolean,
+    trainer:boolean,
+    finished:boolean,
+    guessing=false,
+    maxMoves?:number,
+    faces?:ViewFaces,
+  ) {
     const panel = document.getElementById('coach-plan')!;
     const list = document.getElementById('plan-moves')!;
     const limited = maxMoves !== undefined ? Math.max(0, maxMoves) : Infinity;
@@ -294,7 +303,8 @@ export class LiveGuide {
       this.painted = '';
       return;
     }
-    const key = JSON.stringify([lang,trainer,guessing,limited,this.played,this.rows]);
+    const viewKey = viewFacesKey(faces);
+    const key = JSON.stringify([lang,trainer,guessing,limited,viewKey,this.played,this.rows]);
     if (this.painted === key) return;
     this.painted = key;
     panel.setAttribute('aria-label',lang === 'vi' ? 'Thứ tự nước đi' : 'Move sequence');
@@ -318,7 +328,7 @@ export class LiveGuide {
         shown++;
         const chip = document.createElement('span');
         chip.className = 'plan-turn';
-        chip.textContent = displayMove3x3(move);
+        chip.textContent = formatViewMove(move, faces);
         if (index < this.played.length) chip.classList.add('is-done');
         if (index++ === this.played.length) {
           active = chip;
