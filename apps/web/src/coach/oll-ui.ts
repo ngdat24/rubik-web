@@ -2,6 +2,8 @@ import { compileMove, Cube, FACE_NAMES, parseMove } from '@rubik/engine';
 import { ollPreset, recognizeOLL } from './oll.js';
 import { OLL_CASES } from './protocol.js';
 import type { OLLCase, OLLStep } from './protocol.js';
+import { formatViewMove } from './view-notation.js';
+import type { ViewFaces } from './view-notation.js';
 
 export type OLLPosition = ReturnType<typeof recognizeOLL>;
 
@@ -182,19 +184,20 @@ export function ollMoveHighlights(
   return { highlight: allFrom, target: allTo, arrowFrom: allFrom, arrowTo: allTo };
 }
 
-/** Format a clockwise setup turn count (0..3) about `topFace` for display. */
-export function formatAufTurn(topFace: number, turns: number, lang: 'vi' | 'en'): string {
+/** Format a clockwise setup turn count (0..3) about `topFace` for display in the active view. */
+export function formatAufTurn(topFace: number, turns: number, lang: 'vi' | 'en', faces?: ViewFaces): string {
   if (turns === 0) return lang === 'vi' ? 'Giữ nguyên' : 'No turn';
   const face = FACE_NAMES[topFace] ?? 'U';
   const suffix = ['', '', '2', "'"][turns] ?? '';
-  return face + suffix;
+  return formatViewMove(face + suffix, faces);
 }
 
-/** Format all equivalent U-setup orientations (e.g. "Giữ nguyên, U2"). */
+/** Format all equivalent U-setup orientations (e.g. "Giữ nguyên · U2") in the active view. */
 export function formatEquivalentAufList(
   equivalentAufs: readonly number[],
   topFace: number,
   lang: 'vi' | 'en',
+  faces?: ViewFaces,
 ): string {
-  return equivalentAufs.map(t => formatAufTurn(topFace, t, lang)).join(' · ');
+  return equivalentAufs.map(t => formatAufTurn(topFace, t, lang, faces)).join(' · ');
 }

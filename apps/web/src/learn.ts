@@ -2,9 +2,13 @@ import { f2lNumber } from './coach/f2l-cases.js';
 import { lastLayerName, pllDrillNames, slotCode } from './coach/case-names.js';
 import { LiveGuide } from './coach/live-guide.js';
 import type { PlanRow } from './coach/live-route.js';
+import {
+  formatLLVisibleMoves, formatRecoveryStatus, formatViewMove, viewFacesKey,
+} from './coach/view-notation.js';
+import type { ViewFaces } from './coach/view-notation.js';
 import { CubeController } from '@rubik/controller';
 import { crossSolved, Cube, invert, scrambleAt } from '@rubik/engine';
-import { CubeRenderer, displayMove3x3, inverseViewMove, viewMove, viewRotation, WESTERN_COLORS } from '@rubik/renderer';
+import { CubeRenderer, displayMove3x3, viewMove, viewRotation, WESTERN_COLORS } from '@rubik/renderer';
 import type { CameraPose } from '@rubik/renderer';
 import {
   CFOP_RUN_LESSON_ID, cfopLessonFor, detectCFOPStage, generateCFOPRunScramble,
@@ -171,6 +175,7 @@ let disposed = false;
 
 let previousView = renderer.getViewFaces();
 let pendingView = previousView;
+let renderedViewKey = viewFacesKey(previousView);
 let hideTurn: number | undefined;
 let unmountHeader: (() => void) | undefined;
 
@@ -642,9 +647,88 @@ function renderStaticText(): void {
   renderStorageNotice();
 }
 
+function syncViewNotation(faces: ViewFaces): void {
+  if (disposed) return;
+  const c = copy();
+  const cube = controller.cube;
+  if (llTrainer) {
+    const liveSolved = Boolean(llRound && checkLLSolved(cube, llRound.item.kind));
+    if (llRound) {
+      const guessing = canGuessLLRound(llMode, llRound);
+      const vis = llPlanVisibility(llRound, llChunksShown, liveSolved, llClusters);
+      guide.paint(lang, vis.visible, true, liveSolved, guessing, vis.maxMoves, faces);
+      if (llChunksShown > 0 && !guide.failed && !liveSolved) {
+        const shownCount = Math.min(llChunksShown, llClusters.length);
+        const visibleMoves = formatLLVisibleMoves(llClusters, shownCount, faces);
+        el('ll-answer-moves').textContent = visibleMoves || c.statusAnalyzing;
+      }
+    } else {
+      guide.paint(lang, false, true, false, false, undefined, faces);
+    }
+    return;
+  }
+  const finished = isLessonFinished(cube);
+  if (lessonReady) guide.paint(lang, showPlan, false, finished, false, undefined, faces);
+  if (finished) return;
+  const statusBox = el('coach-status');
+  if (showPlan && guide.rows[0]?.recovery) {
+    const row = guide.rows[0];
+    statusBox.textContent = formatRecoveryStatus(row.stage, row.moves[0]!, lang, faces);
+    return;
+  }
+  const canUpdateLevel1Status = !showPlan && assistance === 1 && lastStatus !== 'loading' && !noAltNotice && statusBox.dataset.tone !== 'warn';
+  if (assistance >= 1 && lessonKind === 'oll') {
+    const rec = recognizeOLL(cube.state, targetCenter, frontCenter);
+    const equivList = rec.f2lSolved && !rec.ollSolved && rec.equivalentAufs.length > 0
+      ? formatEquivalentAufList(rec.equivalentAufs, rec.topFace, lang, faces)
+      : '';
+    if (!fullRun) {
+      const equivNote = el('oll-equiv-note');
+      if (equivList) {
+        equivNote.textContent = c.ollEquivHint(equivList);
+        equivNote.hidden = false;
+      } else {
+        equivNote.hidden = true;
+      }
+    }
+    if (canUpdateLevel1Status && rec.f2lSolved && !rec.ollSolved) {
+      const activeCase = ollPlan?.step.caseId ?? rec.caseId;
+      const activeName = activeCase ? ollCaseName(activeCase, lang) : '';
+      const equiv = rec.equivalentAufs.length > 1 ? equivList : '';
+      statusBox.textContent = c.ollStatusReadyLevel1(activeName, equiv);
+    }
+  } else if (assistance >= 1 && lessonKind === 'pll') {
+    const rec = recognizePLL(cube.state, targetCenter, frontCenter);
+    const ready = rec.f2lSolved && rec.ollSolved && rec.phase !== 'done';
+    const equivList = ready && rec.equivalentAufs.length > 0
+      ? formatEquivalentAufList(rec.equivalentAufs, rec.topFace, lang, faces)
+      : '';
+    if (!fullRun) {
+      const equivNote = el('pll-equiv-note');
+      if (equivList) {
+        equivNote.textContent = c.ollEquivHint(equivList);
+        equivNote.hidden = false;
+      } else {
+        equivNote.hidden = true;
+      }
+    }
+    if (canUpdateLevel1Status && ready) {
+      const activeCase = pllPlan?.step.caseId ?? rec.caseId;
+      const activeName = activeCase ? pllCaseName(activeCase, lang) : '';
+      const equiv = rec.equivalentAufs.length > 1 ? equivList : '';
+      statusBox.textContent = c.pllStatusReadyLevel1(activeName, equiv);
+    }
+  }
+}
+
 function updateKeyHint(): void {
   if (demo || renderer.isAnimating) return;
   const faces = renderer.getViewFaces();
+  const nextViewKey = viewFacesKey(faces);
+  if (nextViewKey !== renderedViewKey) {
+    renderedViewKey = nextViewKey;
+    syncViewNotation(faces);
+  }
   if (faces.U === pendingView.U && faces.F === pendingView.F) {
     const rotation = viewRotation(previousView, faces);
     if (rotation) {
@@ -668,7 +752,7 @@ function updateKeyHint(): void {
   }
   const nextMove = guide.rows[0]?.moves[0];
   if (showPlan && nextMove) {
-    const viewKey = inverseViewMove(nextMove, faces);
+    const viewKey = formatViewMove(nextMove, faces);
     const label = formatKeyHint(viewKey, lang);
     if (el('key-hint').textContent !== label) el('key-hint').textContent = label;
   } else {
@@ -872,7 +956,7 @@ function renderOLLPanel(busy: boolean): void {
 
   const equivNote = el('oll-equiv-note');
   if (assistance >= 1 && rec.f2lSolved && !rec.ollSolved && rec.equivalentAufs.length > 0) {
-    const equivList = formatEquivalentAufList(rec.equivalentAufs, rec.topFace, lang);
+    const equivList = formatEquivalentAufList(rec.equivalentAufs, rec.topFace, lang, renderer.getViewFaces());
     equivNote.textContent = c.ollEquivHint(equivList);
     equivNote.hidden = false;
   } else {
@@ -937,7 +1021,7 @@ function renderPLLPanel(busy: boolean): void {
 
   const equivNote = el('pll-equiv-note');
   if (assistance >= 1 && rec.f2lSolved && rec.ollSolved && rec.phase !== 'done' && rec.equivalentAufs.length > 0) {
-    const equivList = formatEquivalentAufList(rec.equivalentAufs, rec.topFace, lang);
+    const equivList = formatEquivalentAufList(rec.equivalentAufs, rec.topFace, lang, renderer.getViewFaces());
     equivNote.textContent = c.ollEquivHint(equivList);
     equivNote.hidden = false;
   } else {
@@ -1249,16 +1333,18 @@ function renderLLTrainerState(busy: boolean): void {
   const guessBox = el('ll-guess-box');
   const choicesEl = el('ll-choices');
   choicesEl.innerHTML = '';
+  const faces = renderer.getViewFaces();
+  renderedViewKey = viewFacesKey(faces);
   const liveSolved = Boolean(llRound && checkLLSolved(controller.cube, llRound.item.kind));
   if (llRound) {
     guide.sync({state: controller.cube.toString(), goal: llKind, trainer: true, full: false}, liveSolved);
     llClusters = liveSolved ? [] : splitLLClusters(guide.queue.flatMap(row => row.moves));
     const guessing = canGuessLLRound(llMode, llRound);
     const vis = llPlanVisibility(llRound, llChunksShown, liveSolved, llClusters);
-    guide.paint(lang, vis.visible, true, liveSolved, guessing, vis.maxMoves);
+    guide.paint(lang, vis.visible, true, liveSolved, guessing, vis.maxMoves, faces);
   } else {
     llClusters = [];
-    guide.paint(lang, false, true, false);
+    guide.paint(lang, false, true, false, false, undefined, faces);
   }
   const fullClusters = llRound ? splitLLClusters(llRound.item.algorithm) : [];
   el('ll-guess-label').textContent = c.llGuessLabel;
@@ -1318,10 +1404,9 @@ function renderLLTrainerState(busy: boolean): void {
     el('ll-answer-desc').textContent = answerView.desc;
     const answerClusters = liveSolved ? fullClusters : llClusters;
     const shownCount = liveSolved ? answerClusters.length : Math.min(llChunksShown, answerClusters.length);
-    const visibleMoves = answerClusters
-      .slice(0, shownCount)
-      .map(chunk => chunk.map(displayMove3x3).join(' '))
-      .join('  ·  ');
+    const visibleMoves = liveSolved
+      ? formatLLVisibleMoves(answerClusters, shownCount)
+      : formatLLVisibleMoves(answerClusters, shownCount, faces);
     el('ll-answer-moves').textContent = visibleMoves || (liveSolved ? c.statusSolved : c.statusAnalyzing);
     el('ll-answer-source').textContent = answerView.source.startsWith('http')
       ? `${c.llSourceLabel}: ${answerView.source}`
@@ -1394,7 +1479,7 @@ function guidedPrefix(): PlanRow | undefined {
   if (lessonKind === 'cross' && currentStep && explicitAltActive) return {stage:'cross',moves:currentStep.moves};
 }
 
-function updateGuide(cube:Cube, finished:boolean) {
+function updateGuide(cube:Cube, finished:boolean, faces:ViewFaces = renderer.getViewFaces()) {
   const prefix = !llTrainer && assistance >= 1 ? guidedPrefix() : undefined;
   const goal = llTrainer ? llKind : fullRun ? 'pll' : lessonKind === 'f2l-four' ? 'f2l' : lessonKind;
   const inF2L = !llTrainer && (isF2LLesson(lessonKind) || (fullRun && cfopStage === 'f2l'));
@@ -1424,7 +1509,7 @@ function updateGuide(cube:Cube, finished:boolean) {
     ...(restoreSlots.length ? {restoreSlots} : {}),
   }, finished);
   const guessing = llTrainer && canGuessLLRound(llMode,llRound);
-  guide.paint(lang,llTrainer ? Boolean(llRound) : showPlan,llTrainer,finished,guessing);
+  guide.paint(lang,llTrainer ? Boolean(llRound) : showPlan,llTrainer,finished,guessing,undefined,faces);
 }
 
 function renderState(): void {
@@ -1437,6 +1522,8 @@ function renderState(): void {
   }
   el('ll-trainer-section').hidden = true;
   setCfopElementsHidden(false);
+  const faces = renderer.getViewFaces();
+  renderedViewKey = viewFacesKey(faces);
   const cube = controller.cube;
   const solved = cube.isSolved();
   const isF2L = isF2LLesson(lessonKind);
@@ -1457,7 +1544,7 @@ function renderState(): void {
 
   renderCFOPRunBar(finished);
   renderF2LSlots(busy, finished);
-  if (lessonReady) updateGuide(cube,finished);
+  if (lessonReady) updateGuide(cube,finished,faces);
   renderF2LDrillCheckpoints(busy);
   renderOLLPanel(busy);
   renderPLLPanel(busy);
@@ -1543,11 +1630,7 @@ function renderState(): void {
     retryWrap.hidden = !guide.failed;
   } else if (showPlan && guide.rows[0]?.recovery) {
     const row = guide.rows[0];
-    const stage = row.stage === 'cross' ? 'Cross' : row.stage.toUpperCase();
-    const next = displayMove3x3(row.moves[0]!);
-    statusText = lang === 'vi'
-      ? `Khôi phục ${stage} · Đi ${next} rồi theo kế hoạch dưới khối.`
-      : `Recover ${stage} · Play ${next}, then follow the plan below.`;
+    statusText = formatRecoveryStatus(row.stage, row.moves[0]!, lang, faces);
     statusBox.dataset.tone = 'warn';
   } else if (lastStatus === 'timeout') {
     statusText = c.statusTimeout;
@@ -1591,7 +1674,7 @@ function renderState(): void {
       statusBox.dataset.tone = 'success';
     } else if (assistance === 1) {
       const equiv = pllRec && pllRec.equivalentAufs.length > 1
-        ? formatEquivalentAufList(pllRec.equivalentAufs, pllRec.topFace, lang)
+        ? formatEquivalentAufList(pllRec.equivalentAufs, pllRec.topFace, lang, faces)
         : '';
       statusText = c.pllStatusReadyLevel1(activeName, equiv);
     }
@@ -1610,7 +1693,7 @@ function renderState(): void {
       statusBox.dataset.tone = 'success';
     } else if (assistance === 1) {
       const equiv = ollRec && ollRec.equivalentAufs.length > 1
-        ? formatEquivalentAufList(ollRec.equivalentAufs, ollRec.topFace, lang)
+        ? formatEquivalentAufList(ollRec.equivalentAufs, ollRec.topFace, lang, faces)
         : '';
       statusText = c.ollStatusReadyLevel1(activeName, equiv);
     }
@@ -3312,6 +3395,10 @@ const detachDrag = attachDrag(renderer, controller, renderState, undefined, {
   resume: () => {},
 });
 
+// Orbit consumes pointerup on the canvas. Refresh before the next keydown,
+// keeping the timer for camera damping and programmatic view changes.
+const viewport = el('viewport');
+viewport.addEventListener('pointerup', updateKeyHint, true);
 const keyPoll = window.setInterval(updateKeyHint, 150);
 
 window.addEventListener('pagehide', event => {
@@ -3324,6 +3411,7 @@ window.addEventListener('pagehide', event => {
   }
   if (!event.persisted) {
     disposed = true;
+    viewport.removeEventListener('pointerup', updateKeyHint, true);
     clearInterval(keyPoll);
     clearTimeout(hideTurn);
     clearTimeout(saveTimer);

@@ -57,10 +57,11 @@ export function stickerFaceName(index: number, lang: CoachLang): string {
 export function formatKeyHint(viewMoveStr: string, lang: CoachLang): string {
   const match = viewMoveStr.match(/^(\d+)?([URFDLBMESxyz])(w)?(['2])?$/);
   if (!match) return viewMoveStr;
-  const [, , symbol, , suffix = ''] = match;
-  if (suffix === "'") return `Shift + ${symbol}`;
-  if (suffix === '2') return `Alt + ${symbol}`;
-  return lang === 'vi' ? `Phím ${symbol}` : `Key ${symbol}`;
+  const [, , symbol, wide, suffix = ''] = match;
+  const keys = wide ? `W + ${symbol}` : symbol;
+  if (suffix === "'") return `Shift + ${keys}`;
+  if (suffix === '2') return `Alt + ${keys}`;
+  return lang === 'vi' ? `Phím ${keys}` : `Key ${keys}`;
 }
 
 export function stepHtm(moves: readonly string[]): number {
