@@ -165,3 +165,16 @@ it('continues inserting the target edge instead of ping-ponging when a solved ed
   expect(sticky.step.goal).toBe('UL');
   expect(sticky.step.moves).toEqual(['L2']);
 });
+
+it('restores a displaced bottom Cross edge when every other insertion takes more moves',()=>{
+  const scrambleMoves=['z2','R2','U2'];
+  const before=new Cube().applyMoves(scrambleMoves);
+  const after=before.clone().applyMove('F');
+  const solvedEdges=(cube:Cube)=>buildPredicateTables().faces.D!.crossEdges.filter(e=>
+    e.stickers.every(i=>cube.state[i]===cube.state[Math.floor(i/9)*9+4])).length;
+  expect(solvedEdges(before)).toBe(3);
+  expect(solvedEdges(after)).toBe(2);
+  const {step}=ready({...base,method:'cfop',scrambleMoves,userMoves:['F']});
+  expect(step.moves).toEqual(["F'"]);
+  expect(after.applyMoves(step.moves).equals(before)).toBe(true);
+});

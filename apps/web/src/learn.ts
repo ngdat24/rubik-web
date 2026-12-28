@@ -32,13 +32,14 @@ import type { CoachHandoff } from './coach/handoff.js';
 import { LL_GROUPS } from './coach/ll-cases.js';
 import type { LLCase, LLKind } from './coach/ll-cases.js';
 import {
-  buildLLChoices, checkLLSolved, describeLLCase, llPreset, pickNextLLCase,
+  buildLLChoices, checkLLSolved, llPreset, pickNextLLCase,
   scoreLLRound, startLLRound,
 } from './coach/ll-trainer.js';
 import type { LLRound, LLStats } from './coach/ll-trainer.js';
 import {
-  advanceLLHintChunk, applyLLGuess, canGuessLLRound, casesForLLKind, evaluateLLCubeStatus,
-  groupsForLLKind, nextLLRotation, readLLStats, splitLLClusters, summarizeLLStats, writeLLStats,
+  advanceLLHintChunk, applyLLGuess, canGuessLLRound, casesForLLKind, describeLLLiveAnswer,
+  evaluateLLCubeStatus, groupsForLLKind, llPlanVisibility, nextLLRotation, readLLStats,
+  splitLLClusters, summarizeLLStats, writeLLStats,
 } from './coach/ll-ui.js';
 import type { LLPracticeMode } from './coach/ll-ui.js';
 import { recognizeOLL } from './coach/oll.js';
@@ -133,9 +134,12 @@ let f2lAltIndex = 0;
 let f2lAltBaseCube: Cube | undefined;
 let f2lAltLoadedForRev = -1;
 let selectedF2LSlotId: string | undefined;
+let explicitF2LSlotId: string | undefined;
 let justSolvedSlotId: string | undefined;
 let drillSlotId: string | undefined;
 let f2lSolvedIds = new Set<string>();
+let f2lKnownSolvedOrder: string[] = [];
+let explicitAltActive = false;
 let ollPlan: OLLPlanState | undefined;
 let ollAltRing: OLLStep[] = [];
 let ollAltIndex = 0;
@@ -211,14 +215,35 @@ function isLessonFinished(cube: Cube): boolean {
 }
 
 function activeCFOPPlanStage(): CFOPStep | undefined {
-  if (guide.following) return guide.rows[0]?.stage;
+  if (guide.lockedStage) return guide.lockedStage;
   if (f2lPlan?.remaining.length) return 'f2l';
   if (ollPlan?.remaining.length) return 'oll';
   if (pllPlan?.remaining.length) return pllPlan.step.phase === 'auf' ? 'auf' : 'pll';
   return undefined;
 }
 
+function syncF2LKnownSolved(state: Uint8Array, reset = false): void {
+  const rec = recognizeF2L(state, targetCenter);
+  if (!rec.crossSolved) {
+    if (reset) {
+      f2lSolvedIds = new Set();
+      f2lKnownSolvedOrder = [];
+    }
+    return;
+  }
+  const solvedNow = rec.slots.filter(s => s.solved).map(s => s.id);
+  f2lSolvedIds = new Set(solvedNow);
+  if (reset) {
+    f2lKnownSolvedOrder = solvedNow.slice();
+  } else {
+    for (const id of solvedNow) {
+      if (!f2lKnownSolvedOrder.includes(id)) f2lKnownSolvedOrder.push(id);
+    }
+  }
+}
+
 function clearStagePlans(): void {
+  explicitAltActive = false;
   currentStep = undefined;
   stepBaseCube = undefined;
   pickedGoal = undefined;
@@ -231,6 +256,7 @@ function clearStagePlans(): void {
   f2lAltBaseCube = undefined;
   f2lAltLoadedForRev = -1;
   selectedF2LSlotId = undefined;
+  explicitF2LSlotId = undefined;
   ollPlan = undefined;
   ollAltRing = [];
   ollAltIndex = 0;
@@ -259,7 +285,7 @@ function syncFullRunStage(resetAssistOnChange = false): CFOPStage {
       noAltNotice = false;
     }
     if (isF2LLesson(lessonKind)) {
-      f2lSolvedIds = new Set(recognizeF2L(controller.cube.state, targetCenter).slots.filter(s => s.solved).map(s => s.id));
+      syncF2LKnownSolved(controller.cube.state, true);
     } else if (lessonKind === 'oll') {
       ollPrevPhase = recognizeOLL(controller.cube.state, targetCenter, frontCenter).phase;
     } else if (lessonKind === 'pll') {
@@ -658,10 +684,13 @@ function renderF2LSlots(busy: boolean, finished: boolean): void {
   }
   const c = copy();
   const rec = recognizeF2L(controller.cube.state, targetCenter);
-  const picked = pickF2LSlot(rec, selectedF2LSlotId);
-  if (picked && (!selectedF2LSlotId || rec.slots.find(s => s.id === selectedF2LSlotId)?.solved)) {
-    selectedF2LSlotId = picked.id;
+  if (explicitF2LSlotId && rec.slots.find(s => s.id === explicitF2LSlotId)?.solved) {
+    explicitF2LSlotId = undefined;
   }
+  if (selectedF2LSlotId && rec.slots.find(s => s.id === selectedF2LSlotId)?.solved) {
+    selectedF2LSlotId = undefined;
+  }
+  const picked = pickF2LSlot(rec, explicitF2LSlotId ?? selectedF2LSlotId);
   const unsolvedCount = rec.slots.filter(s => !s.solved).length;
   if (!fullRun && lessonKind === 'f2l' && showPlan && unsolvedCount <= 1) {
     section.hidden = true;
@@ -669,7 +698,8 @@ function renderF2LSlots(busy: boolean, finished: boolean): void {
   }
   section.hidden = false;
   el('f2l-progress').textContent = c.f2lProgressCount(rec.solvedCount);
-  const activeId = f2lPlan?.step.goal ?? (showPlan ? guide.rows[0]?.goal : undefined) ?? picked?.id;
+  const guideGoal = showPlan && guide.rows[0]?.stage === 'f2l' ? guide.rows[0].goal : undefined;
+  const activeId = explicitF2LSlotId ?? f2lPlan?.step.goal ?? guideGoal ?? selectedF2LSlotId ?? picked?.id;
 
   const grid = el('f2l-slots');
   grid.innerHTML = '';
@@ -707,7 +737,10 @@ function renderF2LSlots(busy: boolean, finished: boolean): void {
       btn.onclick = () => {
         if (demo || renderer.isAnimating || !controller.inputEnabled) return;
         guide.reset(false);
+        guide.clearAnchors();
+        explicitF2LSlotId = slot.id;
         selectedF2LSlotId = slot.id;
+        explicitAltActive = false;
         justSolvedSlotId = undefined;
         f2lPlan = undefined;
         f2lAltRing = [];
@@ -1217,9 +1250,16 @@ function renderLLTrainerState(busy: boolean): void {
   const choicesEl = el('ll-choices');
   choicesEl.innerHTML = '';
   const liveSolved = Boolean(llRound && checkLLSolved(controller.cube, llRound.item.kind));
-  if (llRound) updateGuide(controller.cube,liveSolved);
-  else guide.paint(lang,false,true,false);
-  llClusters = liveSolved ? [] : splitLLClusters(guide.queue.flatMap(row=>row.moves));
+  if (llRound) {
+    guide.sync({state: controller.cube.toString(), goal: llKind, trainer: true, full: false}, liveSolved);
+    llClusters = liveSolved ? [] : splitLLClusters(guide.queue.flatMap(row => row.moves));
+    const guessing = canGuessLLRound(llMode, llRound);
+    const vis = llPlanVisibility(llRound, llChunksShown, liveSolved, llClusters);
+    guide.paint(lang, vis.visible, true, liveSolved, guessing, vis.maxMoves);
+  } else {
+    llClusters = [];
+    guide.paint(lang, false, true, false);
+  }
   const fullClusters = llRound ? splitLLClusters(llRound.item.algorithm) : [];
   el('ll-guess-label').textContent = c.llGuessLabel;
   if (llRound && llMode !== 'specific' && (!liveSolved || Boolean(llRound.guess))) {
@@ -1250,7 +1290,7 @@ function renderLLTrainerState(busy: boolean): void {
   }
 
   const hintRow = el('ll-hint-row');
-  const showHintRow = Boolean(llRound) && (!liveSolved || Boolean(demo));
+  const showHintRow = Boolean(llRound) && ((!liveSolved && !guide.failed) || Boolean(demo));
   hintRow.hidden = !showHintRow;
   const hintBtn = button('ll-hint-chunk');
   const totalChunks = llClusters.length;
@@ -1272,9 +1312,10 @@ function renderLLTrainerState(busy: boolean): void {
   button('ll-next-case').className = liveSolved ? 'btn-primary' : 'btn-secondary';
 
   const answerCard = el('ll-answer-card');
-  if (llRound && (llChunksShown > 0 || liveSolved)) {
+  if (llRound && ((llChunksShown > 0 && !guide.failed) || liveSolved)) {
     answerCard.hidden = false;
-    el('ll-answer-desc').textContent = describeLLCase(llRound.item, lang);
+    const answerView = describeLLLiveAnswer(llRound, guide.rows, liveSolved, lang);
+    el('ll-answer-desc').textContent = answerView.desc;
     const answerClusters = liveSolved ? fullClusters : llClusters;
     const shownCount = liveSolved ? answerClusters.length : Math.min(llChunksShown, answerClusters.length);
     const visibleMoves = answerClusters
@@ -1282,7 +1323,9 @@ function renderLLTrainerState(busy: boolean): void {
       .map(chunk => chunk.map(displayMove3x3).join(' '))
       .join('  ·  ');
     el('ll-answer-moves').textContent = visibleMoves || (liveSolved ? c.statusSolved : c.statusAnalyzing);
-    el('ll-answer-source').textContent = `${c.llSourceLabel}: ${llRound.item.source}`;
+    el('ll-answer-source').textContent = answerView.source.startsWith('http')
+      ? `${c.llSourceLabel}: ${answerView.source}`
+      : answerView.source;
   } else {
     answerCard.hidden = true;
   }
@@ -1294,6 +1337,8 @@ function renderLLTrainerState(busy: boolean): void {
   el('ll-stat-weak').textContent = c.llStatsWeak(summary.weakCount);
 
   const statusBox = el('coach-status');
+  const retryWrap = el('retry-wrap');
+  retryWrap.hidden = true;
   delete statusBox.dataset.tone;
   let llStatusText = '';
   if (llWeakEmpty) {
@@ -1304,6 +1349,11 @@ function renderLLTrainerState(busy: boolean): void {
       ? c.llStatusSolvedHinted(lastLayerName(llRound.item.id))
       : c.llStatusSolvedSolo(lastLayerName(llRound.item.id));
     statusBox.dataset.tone = 'success';
+  } else if (llRound && guide.failed) {
+    llStatusText = c.statusPlanFailed;
+    statusBox.dataset.tone = 'warn';
+    retryWrap.hidden = false;
+    button('coach-retry').disabled = locked;
   } else if (llRound?.guess) {
     if (llRound.guess === llRound.item.id) {
       llStatusText = c.llGuessCorrectMsg(lastLayerName(llRound.item.id));
@@ -1332,20 +1382,47 @@ function renderLLTrainerState(busy: boolean): void {
 }
 
 function guidedPrefix(): PlanRow | undefined {
-  if (lessonKind === 'pll' && pllPlan) return {
+  if (lessonKind === 'pll' && pllPlan && (explicitAltActive || pllPlan.completedCount > 0)) return {
     stage:pllPlan.step.phase === 'auf' ? 'auf' : 'pll', pattern:pllPlan.step.caseId, moves:pllPlan.remaining,
   };
-  if (lessonKind === 'oll' && ollPlan) return {stage:'oll',pattern:ollPlan.step.caseId,moves:ollPlan.remaining};
-  if (isF2LLesson(lessonKind) && f2lPlan) return {stage:'f2l',goal:f2lPlan.step.goal,moves:f2lPlan.remaining};
-  if (lessonKind === 'cross' && currentStep) return {stage:'cross',moves:currentStep.moves};
+  if (lessonKind === 'oll' && ollPlan && (explicitAltActive || ollPlan.completedCount > 0)) {
+    return {stage:'oll',pattern:ollPlan.step.caseId,moves:ollPlan.remaining};
+  }
+  if (isF2LLesson(lessonKind) && f2lPlan && (explicitAltActive || f2lPlan.completedCount > 0)) {
+    return {stage:'f2l',goal:f2lPlan.step.goal,moves:f2lPlan.remaining};
+  }
+  if (lessonKind === 'cross' && currentStep && explicitAltActive) return {stage:'cross',moves:currentStep.moves};
 }
 
 function updateGuide(cube:Cube, finished:boolean) {
   const prefix = !llTrainer && assistance >= 1 ? guidedPrefix() : undefined;
   const goal = llTrainer ? llKind : fullRun ? 'pll' : lessonKind === 'f2l-four' ? 'f2l' : lessonKind;
-  const slot = !llTrainer && isF2LLesson(lessonKind) ? selectedF2LSlotId : undefined;
-  guide.sync({state:cube.toString(), goal, trainer:llTrainer, full:fullRun,
-    ...(prefix ? {prefix} : {}), ...(slot ? {slot} : {})},finished);
+  const inF2L = !llTrainer && (isF2LLesson(lessonKind) || (fullRun && cfopStage === 'f2l'));
+  let slot: string | undefined;
+  let explicitSlot = false;
+  let restoreSlots: string[] = [];
+  if (inF2L) {
+    const rec = recognizeF2L(cube.state, targetCenter);
+    restoreSlots = [...f2lKnownSolvedOrder].reverse().filter(id => rec.slots.some(s => !s.solved && s.id === id));
+    if (explicitF2LSlotId && rec.slots.some(s => !s.solved && s.id === explicitF2LSlotId)) {
+      slot = explicitF2LSlotId;
+      explicitSlot = true;
+    } else if (drillSlotId && rec.slots.some(s => !s.solved && s.id === drillSlotId)) {
+      slot = drillSlotId;
+    } else if (selectedF2LSlotId && !fullRun && lessonKind === 'f2l' && rec.slots.some(s => !s.solved && s.id === selectedF2LSlotId)) {
+      slot = selectedF2LSlotId;
+    }
+  }
+  guide.sync({
+    state: cube.toString(),
+    goal,
+    trainer: llTrainer,
+    full: fullRun,
+    ...(prefix ? {prefix} : {}),
+    ...(slot ? {slot} : {}),
+    ...(explicitSlot ? {explicitSlot: true} : {}),
+    ...(restoreSlots.length ? {restoreSlots} : {}),
+  }, finished);
   const guessing = llTrainer && canGuessLLRound(llMode,llRound);
   guide.paint(lang,llTrainer ? Boolean(llRound) : showPlan,llTrainer,finished,guessing);
 }
@@ -1461,7 +1538,7 @@ function renderState(): void {
   if (finished) {
     statusText = '';
   } else if (showPlan && !guide.rows.length) {
-    statusText = guide.failed ? c.statusOfflineWorker : c.statusAnalyzing;
+    statusText = guide.failed ? c.statusPlanFailed : c.statusAnalyzing;
     if (guide.failed) statusBox.dataset.tone = 'warn';
     retryWrap.hidden = !guide.failed;
   } else if (showPlan && guide.rows[0]?.recovery) {
@@ -1623,21 +1700,27 @@ async function requestF2LAnalysis(intent: 'hint' | 'alternative', preferredGoal?
     return undefined;
   }
   if (!rec.crossSolved) {
-    lastStatus = 'unsupported';
+    lastStatus = 'idle';
     f2lPlan = undefined;
     f2lAltRing = [];
     renderState();
     return undefined;
   }
 
-  const slot = pickF2LSlot(rec, preferredGoal ?? selectedF2LSlotId);
-  if (!slot || slot.solved) {
+  const guideGoal = guide.rows[0]?.stage === 'f2l' && rec.slots.some(s => !s.solved && s.id === guide.rows[0]!.goal)
+    ? guide.rows[0]!.goal
+    : undefined;
+  const brokenGoal = [...f2lKnownSolvedOrder].reverse().find(id => rec.slots.some(s => !s.solved && s.id === id));
+  const desiredGoal = preferredGoal ?? explicitF2LSlotId ?? brokenGoal ?? guideGoal ?? drillSlotId ??
+    (!fullRun && lessonKind === 'f2l' ? selectedF2LSlotId : undefined);
+  const slot = desiredGoal ? rec.slots.find(s => !s.solved && s.id === desiredGoal) : undefined;
+  if (desiredGoal && !slot) {
     lastStatus = 'goalReached';
     f2lPlan = undefined;
     renderState();
     return undefined;
   }
-  selectedF2LSlotId = slot.id;
+  if (slot) selectedF2LSlotId = slot.id;
 
   const reqRev = revision;
   const reqSession = sessionId;
@@ -1658,7 +1741,7 @@ async function requestF2LAnalysis(intent: 'hint' | 'alternative', preferredGoal?
       targetCenter,
       frontCenter,
       intent,
-      preferredGoal: slot.id,
+      ...(slot ? { preferredGoal: slot.id } : {}),
     });
     if (disposed || reqSession !== sessionId || reqRev !== revision) return undefined;
     lastStatus = reply.status;
@@ -1671,9 +1754,11 @@ async function requestF2LAnalysis(intent: 'hint' | 'alternative', preferredGoal?
         if (f2lAltRing.length > 1) {
           f2lAltIndex = 1;
           f2lPlan = createF2LPlanState(f2lAltRing[1]!, base);
+          explicitAltActive = true;
         } else {
           f2lAltIndex = 0;
           f2lPlan = createF2LPlanState(reply.step, base);
+          explicitAltActive = false;
           noAltNotice = true;
         }
       } else {
@@ -1721,7 +1806,7 @@ async function requestOLLAnalysis(intent: 'hint' | 'alternative'): Promise<OLLSt
     return undefined;
   }
   if (!rec.f2lSolved) {
-    lastStatus = 'unsupported';
+    lastStatus = 'idle';
     ollPlan = undefined;
     ollAltRing = [];
     renderState();
@@ -1759,9 +1844,11 @@ async function requestOLLAnalysis(intent: 'hint' | 'alternative'): Promise<OLLSt
         if (ollAltRing.length > 1) {
           ollAltIndex = 1;
           ollPlan = createOLLPlanState(ollAltRing[1]!, base);
+          explicitAltActive = true;
         } else {
           ollAltIndex = 0;
           ollPlan = createOLLPlanState(reply.step, base);
+          explicitAltActive = false;
           noAltNotice = true;
         }
       } else {
@@ -1801,7 +1888,7 @@ async function requestPLLAnalysis(intent: 'hint' | 'alternative'): Promise<PLLSt
   }
   const rec = recognizePLL(cube.state, targetCenter, frontCenter);
   if (!rec.f2lSolved || !rec.ollSolved) {
-    lastStatus = 'unsupported';
+    lastStatus = 'idle';
     pllPlan = undefined;
     pllAltRing = [];
     renderState();
@@ -1839,9 +1926,11 @@ async function requestPLLAnalysis(intent: 'hint' | 'alternative'): Promise<PLLSt
         if (pllAltRing.length > 1) {
           pllAltIndex = 1;
           pllPlan = createPLLPlanState(pllAltRing[1]!, base);
+          explicitAltActive = true;
         } else {
           pllAltIndex = 0;
           pllPlan = createPLLPlanState(reply.step, base);
+          explicitAltActive = false;
           noAltNotice = true;
         }
       } else {
@@ -1929,9 +2018,11 @@ async function requestAnalysis(intent: 'hint' | 'alternative', preferredGoal?: s
           ringIndex = 1;
           currentStep = stepRing[1];
           pickedGoal = currentStep?.goal;
+          explicitAltActive = true;
         } else {
           ringIndex = 0;
           currentStep = reply.step;
+          explicitAltActive = false;
           noAltNotice = true;
         }
       } else {
@@ -2028,11 +2119,16 @@ function applySessionState(next: {
   f2lAltBaseCube = undefined;
   f2lAltLoadedForRev = -1;
   selectedF2LSlotId = next.preferredSlotId;
+  explicitF2LSlotId = undefined;
+  explicitAltActive = false;
   justSolvedSlotId = undefined;
   drillSlotId = next.drillSlotId;
-  f2lSolvedIds = isF2LLesson(lessonKind)
-    ? new Set(recognizeF2L(controller.cube.state, targetCenter).slots.filter(s => s.solved).map(s => s.id))
-    : new Set();
+  if (isF2LLesson(lessonKind)) {
+    syncF2LKnownSolved(controller.cube.state, true);
+  } else {
+    f2lSolvedIds = new Set();
+    f2lKnownSolvedOrder = [];
+  }
   ollPlan = undefined;
   ollAltRing = [];
   ollAltIndex = 0;
@@ -2130,7 +2226,7 @@ function enterF2LFourLesson(keepSolvedCross = true): void {
   const cube = controller.cube;
   if (keepSolvedCross && !cube.isSolved()) {
     const rec = recognizeF2L(cube.state, targetCenter);
-    if (rec.crossSolved) {
+    if (rec.crossSolved && !rec.f2lSolved) {
       const start = f2lCarryOverHistory(scrambleMoves, userMoves);
       applySessionState({
         fullRun: false,
@@ -2447,6 +2543,8 @@ async function setAssistanceLevel(level: 0 | 1 | 2): Promise<void> {
   showPlan = level === 2;
   assistance = level;
   if (level === 0) {
+    client.cancel();
+    explicitAltActive = false;
     noAltNotice = false;
     renderState();
     return;
@@ -2489,7 +2587,7 @@ async function setAssistanceLevel(level: 0 | 1 | 2): Promise<void> {
       renderState();
       return;
     }
-    await requestF2LAnalysis('hint', selectedF2LSlotId);
+    await requestF2LAnalysis('hint', explicitF2LSlotId);
     return;
   }
   if (!currentStep) await requestAnalysis('hint');
@@ -2518,6 +2616,7 @@ controller.onMoveApplied(({ move }) => {
   if (isUndoing) return;
   const nowCube = controller.cube;
   const usedGuide = !demo && !llTrainer && showPlan && guide.rows.length > 0;
+  const guideAssistStage = guide.rows[0]?.recovery && guide.rows[1] ? guide.rows[1].stage : cfopStage;
   if (!demo) guide.advance(move,nowCube.toString());
 
   if (llTrainer) {
@@ -2531,7 +2630,7 @@ controller.onMoveApplied(({ move }) => {
 
   if (usedGuide) {
     if (maxAssistanceUsed < 2) maxAssistanceUsed = 2;
-    if (fullRun) completed = recordCFOPStageAssist(completed,cfopStage,2);
+    if (fullRun) completed = recordCFOPStageAssist(completed,guideAssistStage,2);
   }
 
   if (lessonKind === 'pll') {
@@ -2558,6 +2657,7 @@ controller.onMoveApplied(({ move }) => {
     }
 
     pllPlan = undefined;
+    explicitAltActive = false;
     pllAltRing = [];
     pllAltIndex = 0;
     pllAltBaseCube = undefined;
@@ -2575,7 +2675,7 @@ controller.onMoveApplied(({ move }) => {
       syncFullRunStage(true);
       persistProgress();
       if (assistance >= 1) {
-        void requestAnalysis('hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : undefined);
+        void requestAnalysis('hint', isF2LLesson(lessonKind) ? explicitF2LSlotId : undefined);
       } else {
         lastStatus = 'idle';
         renderState();
@@ -2590,7 +2690,7 @@ controller.onMoveApplied(({ move }) => {
 
     persistProgress();
     if (!rec.f2lSolved || !rec.ollSolved) {
-      lastStatus = 'unsupported';
+      lastStatus = 'idle';
       renderState();
       return;
     }
@@ -2627,6 +2727,7 @@ controller.onMoveApplied(({ move }) => {
     }
 
     ollPlan = undefined;
+    explicitAltActive = false;
     ollAltRing = [];
     ollAltIndex = 0;
     ollAltBaseCube = undefined;
@@ -2648,7 +2749,7 @@ controller.onMoveApplied(({ move }) => {
       syncFullRunStage(true);
       persistProgress();
       if (assistance >= 1) {
-        void requestAnalysis('hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : undefined);
+        void requestAnalysis('hint', isF2LLesson(lessonKind) ? explicitF2LSlotId : undefined);
       } else {
         lastStatus = 'idle';
         renderState();
@@ -2663,7 +2764,7 @@ controller.onMoveApplied(({ move }) => {
     }
     persistProgress();
     if (!rec.f2lSolved) {
-      lastStatus = 'unsupported';
+      lastStatus = 'idle';
       renderState();
       return;
     }
@@ -2699,17 +2800,28 @@ controller.onMoveApplied(({ move }) => {
     }
 
     f2lPlan = undefined;
+    explicitAltActive = false;
     f2lAltRing = [];
     f2lAltIndex = 0;
     f2lAltBaseCube = undefined;
     f2lAltLoadedForRev = -1;
 
     const rec = recognizeF2L(nowCube.state, targetCenter);
+    const prevSolvedSet = new Set(f2lSolvedIds);
     const newlySolved = rec.crossSolved
-      ? rec.slots.find(s => s.solved && !f2lSolvedIds.has(s.id))
+      ? rec.slots.find(s => s.solved && !prevSolvedSet.has(s.id))
+      : undefined;
+    const newlyBroken = rec.crossSolved
+      ? rec.slots.find(s => !s.solved && prevSolvedSet.has(s.id))
       : undefined;
     if (rec.crossSolved) {
-      f2lSolvedIds = new Set(rec.slots.filter(s => s.solved).map(s => s.id));
+      syncF2LKnownSolved(nowCube.state, false);
+      if (newlyBroken && explicitF2LSlotId && explicitF2LSlotId !== newlyBroken.id) {
+        explicitF2LSlotId = undefined;
+      }
+      if (explicitF2LSlotId && rec.slots.find(s => s.id === explicitF2LSlotId)?.solved) {
+        explicitF2LSlotId = undefined;
+      }
     }
     justSolvedSlotId = newlySolved && !rec.f2lSolved ? newlySolved.id : undefined;
     if (drillSlotId && rec.crossSolved && rec.slots.find(s => s.id === drillSlotId)?.solved) {
@@ -2726,12 +2838,11 @@ controller.onMoveApplied(({ move }) => {
       }
       syncFullRunStage(true);
       if (isF2LLesson(lessonKind)) {
-        const nextSlot = pickF2LSlot(recognizeF2L(nowCube.state, targetCenter), selectedF2LSlotId);
-        selectedF2LSlotId = nextSlot?.id;
+        selectedF2LSlotId = explicitF2LSlotId;
       }
       persistProgress();
       if (assistance >= 1) {
-        void requestAnalysis('hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : undefined);
+        void requestAnalysis('hint', isF2LLesson(lessonKind) ? explicitF2LSlotId : undefined);
       } else {
         lastStatus = 'idle';
         renderState();
@@ -2741,20 +2852,20 @@ controller.onMoveApplied(({ move }) => {
 
     if (nowCube.isSolved() || rec.f2lSolved) {
       selectedF2LSlotId = undefined;
+      explicitF2LSlotId = undefined;
       recordCompletionIfFinished();
       renderState();
       return;
     }
-    const nextSlot = pickF2LSlot(rec, selectedF2LSlotId);
-    selectedF2LSlotId = nextSlot?.id;
+    selectedF2LSlotId = explicitF2LSlotId ?? drillSlotId ?? (!fullRun && lessonKind === 'f2l' && selectedF2LSlotId && !rec.slots.find(s => s.id === selectedF2LSlotId)?.solved ? selectedF2LSlotId : undefined);
     persistProgress();
     if (!rec.crossSolved) {
-      lastStatus = 'unsupported';
+      lastStatus = 'idle';
       renderState();
       return;
     }
     if (assistance >= 1) {
-      void requestF2LAnalysis('hint', selectedF2LSlotId);
+      void requestF2LAnalysis('hint', explicitF2LSlotId);
     } else {
       lastStatus = 'idle';
       renderState();
@@ -2779,6 +2890,7 @@ controller.onMoveApplied(({ move }) => {
   userMoves.push(move);
   revision += 1;
   currentStep = undefined;
+  explicitAltActive = false;
   stepBaseCube = undefined;
   stepRing = [];
   ringIndex = 0;
@@ -2798,7 +2910,7 @@ controller.onMoveApplied(({ move }) => {
     syncFullRunStage(true);
     persistProgress();
     if (assistance >= 1) {
-      void requestAnalysis('hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : followedGoal);
+      void requestAnalysis('hint', isF2LLesson(lessonKind) ? explicitF2LSlotId : followedGoal);
     } else {
       lastStatus = 'idle';
       renderState();
@@ -2911,6 +3023,7 @@ button('coach-alt').onclick = async () => {
     if (pllAltLoadedForRev === revision && pllAltRing.length > 1 && pllAltBaseCube) {
       pllAltIndex = (pllAltIndex + 1) % pllAltRing.length;
       pllPlan = createPLLPlanState(pllAltRing[pllAltIndex]!, pllAltBaseCube);
+      explicitAltActive = true;
       noAltNotice = false;
       peekReturnPose = undefined;
       renderState();
@@ -2924,6 +3037,7 @@ button('coach-alt').onclick = async () => {
     if (ollAltLoadedForRev === revision && ollAltRing.length > 1 && ollAltBaseCube) {
       ollAltIndex = (ollAltIndex + 1) % ollAltRing.length;
       ollPlan = createOLLPlanState(ollAltRing[ollAltIndex]!, ollAltBaseCube);
+      explicitAltActive = true;
       noAltNotice = false;
       peekReturnPose = undefined;
       renderState();
@@ -2937,13 +3051,15 @@ button('coach-alt').onclick = async () => {
     if (f2lAltLoadedForRev === revision && f2lAltRing.length > 1 && f2lAltBaseCube) {
       f2lAltIndex = (f2lAltIndex + 1) % f2lAltRing.length;
       f2lPlan = createF2LPlanState(f2lAltRing[f2lAltIndex]!, f2lAltBaseCube);
+      explicitAltActive = true;
       noAltNotice = false;
       peekReturnPose = undefined;
       renderState();
       return;
     }
     peekReturnPose = undefined;
-    await requestF2LAnalysis('alternative', selectedF2LSlotId);
+    const altSlot = explicitF2LSlotId ?? (guide.rows[0]?.stage === 'f2l' ? guide.rows[0].goal : selectedF2LSlotId);
+    await requestF2LAnalysis('alternative', altSlot);
     return;
   }
   // If ring is already loaded for this revision, cycle immediately like a circular queue.
@@ -2951,6 +3067,7 @@ button('coach-alt').onclick = async () => {
     ringIndex = (ringIndex + 1) % stepRing.length;
     currentStep = stepRing[ringIndex];
     pickedGoal = currentStep?.goal;
+    explicitAltActive = true;
     noAltNotice = false;
     peekReturnPose = undefined;
     renderState();
@@ -3014,9 +3131,12 @@ button('undo').onclick = () => {
     isUndoing = false;
   }
   if (!applied) return;
+  client.cancel();
   guide.undo(controller.cube.toString());
   userMoves.pop();
   revision += 1;
+  explicitAltActive = false;
+  pickedGoal = undefined;
   currentStep = undefined;
   stepBaseCube = undefined;
   stepRing = [];
@@ -3048,13 +3168,16 @@ button('undo').onclick = () => {
     ollPrevPhase = recognizeOLL(controller.cube.state, targetCenter, frontCenter).phase;
   } else if (isF2LLesson(lessonKind)) {
     const rec = recognizeF2L(controller.cube.state, targetCenter);
-    f2lSolvedIds = new Set(rec.slots.filter(s => s.solved).map(s => s.id));
-    selectedF2LSlotId = pickF2LSlot(rec, selectedF2LSlotId)?.id;
+    syncF2LKnownSolved(controller.cube.state, true);
+    if (explicitF2LSlotId && rec.slots.find(s => s.id === explicitF2LSlotId)?.solved) {
+      explicitF2LSlotId = undefined;
+    }
+    selectedF2LSlotId = explicitF2LSlotId ?? drillSlotId;
   }
   noAltNotice = false;
   persistProgress();
   if (assistance >= 1 && !isLessonFinished(controller.cube)) {
-    void requestAnalysis('hint', isF2LLesson(lessonKind) ? selectedF2LSlotId : undefined);
+    void requestAnalysis('hint', isF2LLesson(lessonKind) ? explicitF2LSlotId : undefined);
   } else {
     lastStatus = 'idle';
     renderState();

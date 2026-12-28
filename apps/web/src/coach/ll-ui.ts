@@ -1,7 +1,9 @@
 import type { Cube } from '@rubik/engine';
+import { lastLayerName } from './case-names.js';
 import { LL_CASES } from './ll-cases.js';
 import type { LLCase, LLKind } from './ll-cases.js';
-import { checkLLSolved, LL_STATS_KEY, parseLLStats, scoreLLRound } from './ll-trainer.js';
+import type { PlanRow } from './live-route.js';
+import { checkLLSolved, describeLLCase, LL_STATS_KEY, parseLLStats, scoreLLRound } from './ll-trainer.js';
 import type { LLRound, LLStats } from './ll-trainer.js';
 
 export type LLPracticeMode = 'mix' | 'group' | 'weak' | 'specific';
@@ -142,4 +144,77 @@ export function evaluateLLCubeStatus(
     return { liveSolved: true, statsChanged: true };
   }
   return { liveSolved, statsChanged: false };
+}
+
+/** Hide the live move plan in LL Trainer until the learner explicitly requests hints,
+ * and cap visible moves to the revealed clusters so later chunks never leak early. */
+export function llPlanVisibility(
+  round: LLRound | undefined,
+  chunksShown: number,
+  liveSolved: boolean,
+  clusters: readonly (readonly string[])[],
+): { visible: boolean; maxMoves: number } {
+  if (!round || liveSolved || chunksShown <= 0) return { visible: false, maxMoves: 0 };
+  const count = Math.min(chunksShown, clusters.length);
+  const maxMoves = clusters.slice(0, count).reduce((sum, chunk) => sum + chunk.length, 0);
+  return { visible: maxMoves > 0, maxMoves };
+}
+
+export interface LLLiveAnswerView {
+  mode: 'solved' | 'match' | 'shifted' | 'recovery';
+  desc: string;
+  source: string;
+}
+
+/** Match the answer card description and source to the actual cube state so recovery
+ * steps or shifted LL cases never display the original prompt's description alongside
+ * an unrelated algorithm. */
+export function describeLLLiveAnswer(
+  round: LLRound,
+  liveRows: readonly PlanRow[],
+  liveSolved: boolean,
+  lang: 'vi' | 'en',
+): LLLiveAnswerView {
+  const promptName = lastLayerName(round.item.id);
+  if (liveSolved) {
+    return { mode: 'solved', desc: describeLLCase(round.item, lang), source: round.item.source };
+  }
+  const head = liveRows[0];
+  const isRecovery = Boolean(
+    head && (head.recovery || (head.stage !== round.item.kind && head.stage !== 'auf')),
+  );
+  if (isRecovery) {
+    const stageName = head!.stage === 'cross' ? 'Cross' : head!.stage.toUpperCase();
+    return {
+      mode: 'recovery',
+      desc: lang === 'vi'
+        ? `Đang khôi phục ${stageName} từ thế hiện tại (mẫu gốc: ${promptName}) · Đi theo chuỗi sửa bên dưới.`
+        : `Recovering ${stageName} from the current cube state (prompt: ${promptName}) · Follow the recovery moves below.`,
+      source: lang === 'vi' ? 'Kế hoạch tự phục hồi theo thế thật' : 'Live recovery plan from current state',
+    };
+  }
+  if (head?.stage === 'auf') {
+    return {
+      mode: 'recovery',
+      desc: lang === 'vi'
+        ? `Chỉ còn chỉnh mặt U (AUF) để hoàn tất (mẫu gốc: ${promptName}).`
+        : `Only final U alignment (AUF) remains (prompt: ${promptName}).`,
+      source: lang === 'vi' ? 'Kế hoạch tự phục hồi theo thế thật' : 'Live recovery plan from current state',
+    };
+  }
+  const liveId = head?.llCaseId;
+  if (liveId && liveId !== round.item.id) {
+    const liveCase = LL_CASES.find(c => c.id === liveId);
+    if (liveCase) {
+      const liveName = lastLayerName(liveCase.id);
+      return {
+        mode: 'shifted',
+        desc: lang === 'vi'
+          ? `Thế hiện tại: ${liveName} (khác mẫu gốc ${promptName}) · ${describeLLCase(liveCase, lang)}`
+          : `Current state: ${liveName} (shifted from ${promptName}) · ${describeLLCase(liveCase, lang)}`,
+        source: liveCase.source,
+      };
+    }
+  }
+  return { mode: 'match', desc: describeLLCase(round.item, lang), source: round.item.source };
 }

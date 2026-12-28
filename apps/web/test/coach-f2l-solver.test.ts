@@ -41,7 +41,9 @@ function replay(req:F2LRequest, step:F2LStep) {
   expect(step.preserved).toEqual(['cross', ...keep.map(s => s.id)]);
   expect(step.focus.map(f => f.from)).toEqual([goal.corner.stickers, goal.edge.stickers]);
   for (const e of step.evidence) {
-    if (e.reason === 'insert') expect(recognizeF2L(cube.state, req.targetCenter).slots[goal.slot]!.caseType).toBe('top_paired');
+    if (e.reason === 'insert') {
+      expect(['top_paired', 'top_separate']).toContain(recognizeF2L(cube.state, req.targetCenter).slots[goal.slot]!.caseType);
+    }
     cube.applyMoves(step.moves.slice(...e.steps));
     expect(crossSolved(cube.state, initial.crossFace)).toBe(true);
     for (const s of keep) expect(pairSolved(cube.state, initial.crossFace, s.slot)).toBe(true);
@@ -60,6 +62,7 @@ it.each(cases)('inserts the requested pair from %s and verifies a different inse
   expect(recognizeF2L(start(req).state).slots.find(s => s.id === req.preferredGoal)?.caseType).toBe(kind);
   const {step, alternative} = ready(req);
   replay(req, step);
+  if (kind === 'top_separate') expect(step.moves).toEqual(['R', 'U', "R'"]);
   expect(alternative).toBeDefined();
   expect(alternative!.moves.at(-1)![0]).not.toBe(step.moves.at(-1)![0]);
   replay(req, alternative!);

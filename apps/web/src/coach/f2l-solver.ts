@@ -44,12 +44,13 @@ function triggers(position: Position, pair: Pair) {
   return all.filter(t => fixed.every(i => t.permutation[i] === i));
 }
 
-// Work backwards from the solved slot to admit only insertions of a
-// visibly paired corner and edge on the free layer.
+// Work backwards from the solved slot to admit standard 3-move insertions
+// (both paired and basic top-layer split triggers such as R U R' / F' U' F).
 function insertsPair(t: Trigger, pair: Pair, top: number) {
   const sourceFace = (i:number) => faceOf(t.permutation.indexOf(i));
+  const corner = pair.corner.targetStickers.map(sourceFace);
   const edge = pair.edge.targetStickers.map(sourceFace);
-  return edge.includes(top) && edge.every((f, k) => f === sourceFace(pair.corner.targetStickers[k+1]!));
+  return corner.includes(top) && edge.includes(top);
 }
 
 interface Path { corner:number; edge:number; groups:Trigger[] }
@@ -112,7 +113,7 @@ export function verifyF2LStep(start:Cube, color:number, goal:string, groups:stri
     const next = recognizeF2L(cube.state, color);
     const after = next.slots[target.slot]!;
     if (!next.crossSolved || keep.some(s => !next.slots[s.slot]!.solved)) return;
-    if (after.solved && before.caseType !== 'top_paired') return;
+    if (after.solved && before.caseType !== 'top_paired' && before.caseType !== 'top_separate') return;
     evidence.push({reason:reason(before, after), steps:[cursor, cursor + group.length],
       corner:after.corner.stickers, edge:after.edge.stickers});
     cursor += group.length;

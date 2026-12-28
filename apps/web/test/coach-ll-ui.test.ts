@@ -7,9 +7,11 @@ import {
   llPreset, pickNextLLCase, recognizeLLCase, scoreLLRound, startLLRound,
 } from '../src/coach/ll-trainer';
 import {
-  advanceLLHintChunk, applyLLGuess, canGuessLLRound, casesForLLKind, evaluateLLCubeStatus,
-  groupsForLLKind, nextLLRotation, readLLStats, splitLLClusters, summarizeLLStats, writeLLStats,
+  advanceLLHintChunk, applyLLGuess, canGuessLLRound, casesForLLKind, describeLLLiveAnswer,
+  evaluateLLCubeStatus, groupsForLLKind, llPlanVisibility, nextLLRotation, readLLStats,
+  splitLLClusters, summarizeLLStats, writeLLStats,
 } from '../src/coach/ll-ui';
+import { buildLivePlan } from '../src/coach/live-plan';
 
 it('unlocks Last Layer Trainer in Learning Hub alongside all CFOP tracks', () => {
   const byId = Object.fromEntries(LEARNING_TRACKS.map(t => [t.id, t.active]));
@@ -188,4 +190,59 @@ it('tracks live solved state separately from scored state across undo/restart, a
   restarted.applyMoves(sol.moves);
   expect(evaluateLLCubeStatus(restarted, round, stats, false)).toEqual({ liveSolved: true, statsChanged: false });
   expect(stats['OLL 27']).toEqual({ guesses: 0, correct: 0, solved: 1, solo: 1, hints: 0 });
+});
+
+it('hides LL Trainer move sequence until hint is requested, never scores solo after hint, and separates prompt description from recovery/shifted cases in VI and EN', () => {
+  const oll27 = casesForLLKind('oll').find(c => c.id === 'OLL 27')!;
+  const round = startLLRound(oll27);
+  const cube = new Cube(3).applyMoves(llPreset(oll27, 0, 0));
+  const initialRows = buildLivePlan({ state: cube.toString(), goal: 'oll', trainer: true, full: false });
+  const clusters = splitLLClusters(initialRows.flatMap(r => r.moves));
+
+  // Before requesting hints (chunksShown = 0): plan must be completely hidden
+  expect(llPlanVisibility(round, 0, false, clusters)).toEqual({ visible: false, maxMoves: 0 });
+
+  // Request chunk 1: marks revealed (no solo credit) and reveals ONLY chunk 1 moves
+  const stats: Record<string, { guesses: number; correct: number; solved: number; solo: number; hints: number }> = {};
+  const h1 = advanceLLHintChunk(round, stats, 0, clusters.length);
+  expect(h1.chunksShown).toBe(1);
+  expect(round.revealed).toBe(true);
+  expect(llPlanVisibility(round, h1.chunksShown, false, clusters)).toEqual({
+    visible: true,
+    maxMoves: clusters[0]!.length,
+  });
+
+  // Matching live state shows original prompt description and source
+  for (const lang of ['vi', 'en'] as const) {
+    const matchView = describeLLLiveAnswer(round, initialRows, false, lang);
+    expect(matchView.mode).toBe('match');
+    expect(matchView.source).toBe(oll27.source);
+  }
+
+  // Breaking F2L produces recovery plan: description & source must clearly indicate recovery (not original prompt's F R B L pattern)
+  const broken = cube.clone().applyMoves(['R', 'F']);
+  const recoveryRows = buildLivePlan({ state: broken.toString(), goal: 'oll', trainer: true, full: false });
+  for (const lang of ['vi', 'en'] as const) {
+    const recView = describeLLLiveAnswer(round, recoveryRows, false, lang);
+    expect(recView.mode).toBe('recovery');
+    expect(recView.source).not.toBe(oll27.source);
+    expect(recView.desc).toContain('OLL 27');
+  }
+
+  // Shifting to a different OLL case reports the shifted case's description & source
+  const shifted = cube.clone().applyMoves("F R U R' U' F'".split(' '));
+  const shiftedRows = buildLivePlan({ state: shifted.toString(), goal: 'oll', trainer: true, full: false });
+  expect(shiftedRows[0]?.llCaseId).toBeTruthy();
+  expect(shiftedRows[0]?.llCaseId).not.toBe('OLL 27');
+  for (const lang of ['vi', 'en'] as const) {
+    const shiftedView = describeLLLiveAnswer(round, shiftedRows, false, lang);
+    expect(shiftedView.mode).toBe('shifted');
+    expect(shiftedView.desc).toContain(shiftedRows[0]!.llCaseId!);
+  }
+
+  // Completing after hint never increments solo
+  const solved = cube.clone().applyMoves(initialRows.flatMap(r => r.moves));
+  evaluateLLCubeStatus(solved, round, stats, false);
+  expect(stats['OLL 27']).toEqual({ guesses: 0, correct: 0, solved: 1, solo: 0, hints: 1 });
+  expect(llPlanVisibility(round, h1.chunksShown, true, clusters)).toEqual({ visible: false, maxMoves: 0 });
 });
