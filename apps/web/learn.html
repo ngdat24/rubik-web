@@ -42,6 +42,7 @@
 
       <div class="panel-head">
         <h1 id="lesson-heading">Cross trắng</h1>
+        <button id="new-scramble" type="button" class="btn-compact">Đề mới</button>
       </div>
 
       <div id="handoff-bar" class="choice-bar" hidden>
@@ -53,65 +54,62 @@
       </div>
 
       <div id="ll-trainer-section" class="ll-trainer-section" hidden>
-        <div class="ll-kind-row" role="group" aria-label="Bộ thuật toán">
-          <button id="ll-kind-oll" type="button" aria-pressed="true">57 OLL</button>
-          <button id="ll-kind-pll" type="button" aria-pressed="false">21 PLL</button>
-        </div>
+        <div class="ll-filters">
+          <div class="ll-kind-row" role="group" aria-label="Bộ thuật toán">
+            <button id="ll-kind-oll" type="button" aria-pressed="true">57 OLL</button>
+            <button id="ll-kind-pll" type="button" aria-pressed="false">21 PLL</button>
+          </div>
 
-        <div class="ll-mode-row" role="group" aria-label="Chế độ luyện">
-          <button id="ll-mode-mix" type="button" aria-pressed="true">Trộn</button>
-          <button id="ll-mode-group" type="button" aria-pressed="false">Theo nhóm</button>
-          <button id="ll-mode-weak" type="button" aria-pressed="false">Hay nhầm</button>
-          <button id="ll-mode-specific" type="button" aria-pressed="false">Chọn mẫu</button>
-        </div>
+          <div class="ll-mode-row" role="group" aria-label="Chế độ luyện">
+            <button id="ll-mode-mix" type="button" aria-pressed="true">Trộn</button>
+            <button id="ll-mode-group" type="button" aria-pressed="false">Theo nhóm</button>
+            <button id="ll-mode-weak" type="button" aria-pressed="false">Hay nhầm</button>
+            <button id="ll-mode-specific" type="button" aria-pressed="false">Chọn mẫu</button>
+          </div>
 
-        <div id="ll-group-wrap" class="ll-select-wrap" hidden>
-          <label id="ll-group-label" for="ll-group-select" class="section-label">Nhóm hình</label>
-          <select id="ll-group-select" class="ll-select"></select>
-        </div>
+          <div id="ll-group-wrap" class="ll-select-wrap" hidden>
+            <label id="ll-group-label" for="ll-group-select" class="sr-only">Nhóm hình</label>
+            <select id="ll-group-select" class="ll-select"></select>
+          </div>
 
-        <div id="ll-case-wrap" class="ll-select-wrap" hidden>
-          <label id="ll-case-label" for="ll-case-select" class="section-label">Mẫu cụ thể</label>
-          <select id="ll-case-select" class="ll-select"></select>
-        </div>
-
-        <div class="ll-action-row">
-          <button id="ll-rotate-u" type="button" class="btn-secondary">Đổi góc U</button>
-          <button id="ll-next-case" type="button" class="btn-primary">Mẫu mới</button>
+          <div id="ll-case-wrap" class="ll-select-wrap" hidden>
+            <label id="ll-case-label" for="ll-case-select" class="sr-only">Mẫu cụ thể</label>
+            <select id="ll-case-select" class="ll-select"></select>
+          </div>
         </div>
 
         <div id="ll-guess-box" class="ll-guess-box">
-          <span id="ll-guess-label" class="section-label">Đoán tên mẫu trước khi mở đáp án</span>
+          <span id="ll-guess-label" class="section-label">Đoán tên mẫu</span>
           <div id="ll-choices" class="ll-choices" role="group" aria-label="Chọn tên mẫu"></div>
         </div>
 
-        <div class="ll-hint-row">
+        <div id="ll-hint-row" class="ll-hint-row">
           <button id="ll-hint-chunk" type="button" class="btn-secondary">Mở cụm 1</button>
           <button id="ll-demo" type="button" class="btn-secondary">Xem mẫu chậm</button>
         </div>
 
         <div id="ll-answer-card" class="info-card" hidden>
-          <strong id="ll-answer-heading">Đáp án & cụm gợi ý</strong>
+          <strong id="ll-answer-heading">Đáp án & gợi ý</strong>
           <p id="ll-answer-desc" class="ll-answer-desc"></p>
           <code id="ll-answer-moves" class="scramble-code"></code>
           <p id="ll-answer-source" class="muted-note"></p>
         </div>
 
+        <div id="ll-action-row" class="ll-action-row">
+          <button id="ll-rotate-u" type="button" class="btn-secondary">Đổi góc U</button>
+          <button id="ll-next-case" type="button" class="btn-secondary">Mẫu mới</button>
+        </div>
+
         <div id="ll-stats-bar" class="ll-stats-bar" aria-live="polite">
-          <span id="ll-stat-guess" class="badge">Đoán đúng: 0/0</span>
-          <span id="ll-stat-solo" class="badge">Tự xoay: 0/0</span>
-          <span id="ll-stat-hints" class="badge">Gợi ý: 0</span>
-          <span id="ll-stat-weak" class="badge">Hay nhầm: 0</span>
+          <span id="ll-stat-guess">Đoán: 0/0</span>
+          <span id="ll-stat-solo">Tự xoay: 0/0</span>
+          <span id="ll-stat-hints">Gợi ý: 0</span>
+          <span id="ll-stat-weak">Hay nhầm: 0</span>
         </div>
       </div>
 
       <div class="scramble-bar">
-        <div class="scramble-head">
-          <span id="scramble-label">Đề luyện tập</span>
-          <div id="examples" class="preset-row" role="group" aria-label="Chọn thế khối">
-            <button id="new-scramble" type="button">Đề mới</button>
-          </div>
-        </div>
+        <span id="scramble-label" class="sr-only">Scramble</span>
         <code id="scramble-display" class="scramble-code"></code>
       </div>
 
@@ -189,20 +187,19 @@
         </div>
       </div>
 
-      <button id="peek" type="button" class="btn-outline" hidden>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12-3 22 12 12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
-        <span id="peek-label">Nhìn gần viên khuất</span>
-      </button>
+      <div class="assist-tools" hidden>
+        <button id="peek" type="button" class="btn-outline" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12-3 22 12 12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span id="peek-label">Nhìn gần viên khuất</span>
+        </button>
+        <button id="coach-alt" type="button" class="btn-secondary" hidden>Cách khác</button>
+      </div>
 
       <div class="step" hidden>
         <div class="step-main">
           <span id="step-label">Vừa xoay</span>
           <b id="move"></b>
         </div>
-      </div>
-
-      <div class="intent-row" hidden>
-        <button id="coach-alt" type="button" class="btn-secondary" hidden>Cách khác</button>
       </div>
 
       <div id="completion-card" class="completion-card" hidden>
@@ -218,7 +215,7 @@
         <button id="coach-blind-next" type="button" class="btn-primary">Đề mới</button>
       </div>
 
-      <div class="controls">
+      <div class="controls" hidden>
         <button id="undo" type="button" class="btn-outline" hidden>Hoàn tác</button>
         <button id="restart" type="button" class="btn-outline">Làm lại</button>
       </div>

@@ -650,9 +650,9 @@ function updateKeyHint(): void {
   }
 }
 
-function renderF2LSlots(busy: boolean): void {
+function renderF2LSlots(busy: boolean, finished: boolean): void {
   const section = el('f2l-slot-section');
-  if (!isF2LLesson(lessonKind) || (fullRun && assistance === 0)) {
+  if (finished || !isF2LLesson(lessonKind) || (fullRun && assistance === 0)) {
     section.hidden = true;
     return;
   }
@@ -912,9 +912,9 @@ function renderPLLPanel(busy: boolean): void {
   }
 }
 
-function renderCFOPRunBar(): void {
+function renderCFOPRunBar(finished: boolean): void {
   const section = el('cfop-run-section');
-  if (!fullRun) {
+  if (!fullRun || finished) {
     section.hidden = true;
     return;
   }
@@ -1128,17 +1128,20 @@ function applyVisualOverlays(): void {
 }
 
 function setCfopElementsHidden(hidden: boolean): void {
-  const cfopSelectors = ['.scramble-bar', '.assist-section', '.legend'];
+  const cfopSelectors = ['.scramble-bar', '.legend'];
   for (const sel of cfopSelectors) {
     const node = document.querySelector<HTMLElement>(sel);
     if (node) node.hidden = hidden;
   }
+  button('new-scramble').hidden = hidden;
   button('coach-clear-progress').hidden = hidden;
   if (hidden) {
+    const assistEl = document.querySelector<HTMLElement>('.assist-section');
+    if (assistEl) assistEl.hidden = true;
     const stepEl = document.querySelector<HTMLElement>('.step');
     if (stepEl) stepEl.hidden = true;
-    const intentRow = document.querySelector<HTMLElement>('.intent-row');
-    if (intentRow) intentRow.hidden = true;
+    const toolsEl = document.querySelector<HTMLElement>('.assist-tools');
+    if (toolsEl) toolsEl.hidden = true;
     button('coach-alt').hidden = true;
     for (const id of [
       'handoff-bar',
@@ -1219,7 +1222,7 @@ function renderLLTrainerState(busy: boolean): void {
   llClusters = liveSolved ? [] : splitLLClusters(guide.queue.flatMap(row=>row.moves));
   const fullClusters = llRound ? splitLLClusters(llRound.item.algorithm) : [];
   el('ll-guess-label').textContent = c.llGuessLabel;
-  if (llRound && llMode !== 'specific') {
+  if (llRound && llMode !== 'specific' && (!liveSolved || Boolean(llRound.guess))) {
     guessBox.hidden = false;
     const guessLocked = locked || !canGuessLLRound(llMode, llRound);
     for (const choice of llChoices) {
@@ -1246,6 +1249,9 @@ function renderLLTrainerState(busy: boolean): void {
     guessBox.hidden = true;
   }
 
+  const hintRow = el('ll-hint-row');
+  const showHintRow = Boolean(llRound) && (!liveSolved || Boolean(demo));
+  hintRow.hidden = !showHintRow;
   const hintBtn = button('ll-hint-chunk');
   const totalChunks = llClusters.length;
   const shownActive = Math.min(llChunksShown, totalChunks);
@@ -1260,6 +1266,10 @@ function renderLLTrainerState(busy: boolean): void {
   demoBtn.setAttribute('aria-pressed', String(Boolean(demo)));
   demoBtn.textContent = demo ? c.llStopDemoBtn : c.llDemoBtn;
   demoBtn.disabled = !demo && (busy || !llRound || !guide.rows.length || liveSolved);
+
+  const actionRow = el('ll-action-row');
+  actionRow.hidden = llWeakEmpty && !llRound;
+  button('ll-next-case').className = liveSolved ? 'btn-primary' : 'btn-secondary';
 
   const answerCard = el('ll-answer-card');
   if (llRound && (llChunksShown > 0 || liveSolved)) {
@@ -1308,7 +1318,10 @@ function renderLLTrainerState(busy: boolean): void {
   statusBox.textContent = llStatusText;
   statusBox.hidden = !llStatusText;
 
-  button('undo').hidden = llUserMoves.length === 0 || Boolean(demo);
+  const hasMoves = llUserMoves.length > 0 && !demo;
+  const controlsEl = document.querySelector<HTMLElement>('.controls');
+  if (controlsEl) controlsEl.hidden = !hasMoves;
+  button('undo').hidden = !hasMoves;
   button('undo').disabled = locked;
   button('restart').disabled = locked || !llRound;
 
@@ -1365,16 +1378,19 @@ function renderState(): void {
   const finished = fullRun ? solved : isPLL ? solved : isOLL ? (solved || ollDone) : isF2L ? (solved || f2lDone) : (solved || crossDone);
 
 
-  renderCFOPRunBar();
-  renderF2LSlots(busy);
+  renderCFOPRunBar(finished);
+  renderF2LSlots(busy, finished);
   if (lessonReady) updateGuide(cube,finished);
   renderF2LDrillCheckpoints(busy);
   renderOLLPanel(busy);
   renderPLLPanel(busy);
 
+  button('new-scramble').hidden = finished;
   el('scramble-display').textContent = scrambleMoves.join(' ') || '—';
   el('self-practice-banner').hidden = !drillSlotId || finished;
   el('handoff-bar').hidden = !pendingHandoff;
+  const assistSection = document.querySelector<HTMLElement>('.assist-section');
+  if (assistSection) assistSection.hidden = finished;
   button('level-0').setAttribute('aria-pressed', String(!showPlan && assistance === 0 && !demo));
   button('level-1').setAttribute('aria-pressed', String(!showPlan && assistance === 1 && !demo));
   button('level-2').setAttribute('aria-pressed', String(showPlan && !demo));
@@ -1405,11 +1421,12 @@ function renderState(): void {
   const canShowAlt = !finished && (showPlan || assistance >= 1) && !prereqBlocked && !guide.rows[0]?.recovery && !altExhausted;
   const altBtn = button('coach-alt');
   altBtn.hidden = !canShowAlt;
-  const intentRow = document.querySelector<HTMLElement>('.intent-row');
-  if (intentRow) intentRow.hidden = altBtn.hidden;
 
   const lastMove = lastPlayerMove();
-  button('undo').hidden = !lastMove || Boolean(demo);
+  const hasPlayerMoves = Boolean(lastMove) && !demo;
+  const controlsEl = document.querySelector<HTMLElement>('.controls');
+  if (controlsEl) controlsEl.hidden = !hasPlayerMoves;
+  button('undo').hidden = !hasPlayerMoves;
   const peekStickerId = isPLL
     ? (pllPlan?.focus[0] ?? pllRec?.focus[0])
     : isOLL
@@ -1418,12 +1435,15 @@ function renderState(): void {
         ? (f2lPlan?.corner[0] ?? pickF2LSlot(f2lRec!, selectedF2LSlotId)?.corner.stickers[0])
         : currentStep?.focus[0]?.from[0];
   const canPeek = !finished && assistance >= 1 && peekStickerId !== undefined;
-  button('peek').hidden = !canPeek && !peekReturnPose;
+  const peekBtn = button('peek');
+  peekBtn.hidden = !canPeek && !peekReturnPose;
   el('peek-label').textContent = peekReturnPose ? c.peekBack : c.peekOpen;
+  const toolsEl = document.querySelector<HTMLElement>('.assist-tools');
+  if (toolsEl) toolsEl.hidden = peekBtn.hidden && altBtn.hidden;
 
-  // Step readout: hide duplicate suggested move row while playlist is shown.
+  // Step readout: hide duplicate suggested move row while playlist is shown or finished.
   const stepEl = document.querySelector<HTMLElement>('.step');
-  const showLastMove = !showPlan && Boolean(lastMove);
+  const showLastMove = !finished && !showPlan && Boolean(lastMove);
   if (stepEl) stepEl.hidden = !showLastMove;
   if (showLastMove && lastMove) {
     el('step-label').textContent = c.stepLastMove;
@@ -1431,24 +1451,15 @@ function renderState(): void {
   }
 
   // Status box: show only actionable feedback, warnings, errors, recovery, or level-1 cues.
+  // When finished, completion-card owns the completion banner so we avoid duplicating it here.
   const statusBox = el('coach-status');
   const retryWrap = el('retry-wrap');
   retryWrap.hidden = true;
   delete statusBox.dataset.tone;
   let statusText = '';
 
-  if (solved) {
-    statusText = c.statusSolved;
-    statusBox.dataset.tone = 'success';
-  } else if (!fullRun && isOLL && ollDone) {
-    statusText = c.ollStatusGoalReached;
-    statusBox.dataset.tone = 'success';
-  } else if (!fullRun && isF2L && f2lDone) {
-    statusText = c.f2lStatusAllSolved;
-    statusBox.dataset.tone = 'success';
-  } else if (!fullRun && !isF2L && !isOLL && !isPLL && crossDone) {
-    statusText = c.statusGoalReached;
-    statusBox.dataset.tone = 'success';
+  if (finished) {
+    statusText = '';
   } else if (showPlan && !guide.rows.length) {
     statusText = guide.failed ? c.statusOfflineWorker : c.statusAnalyzing;
     if (guide.failed) statusBox.dataset.tone = 'warn';

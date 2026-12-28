@@ -395,12 +395,39 @@ html[data-theme="christmas"] .panel {
   margin-left: 2px;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .panel-head h1 {
-  font-size: 20px;
+  font-size: 19px;
   margin: 0;
   line-height: 1.25;
   letter-spacing: -0.02em;
   color: var(--text);
+  min-width: 0;
+}
+.panel .btn-compact {
+  width: auto;
+  flex: none;
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 8px;
 }
 
 .panel button {
@@ -442,41 +469,52 @@ html[data-theme="christmas"] .panel {
 .ll-trainer-section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
+}
+.ll-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 .ll-kind-row,
+.ll-mode-row {
+  display: grid;
+  padding: 3px;
+  gap: 3px;
+  border-radius: var(--radius-btn);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.ll-kind-row { grid-template-columns: 1fr 1fr }
+.ll-mode-row { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+.panel .ll-kind-row button,
+.panel .ll-mode-row button {
+  padding: 0 6px;
+  min-height: 32px;
+  font-size: 12px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--text-soft);
+}
 .ll-action-row,
 .ll-hint-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
 }
-.ll-mode-row {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 5px;
-}
-.panel .ll-mode-row button {
-  padding: 0 6px;
+.panel .ll-action-row button,
+.panel .ll-hint-row button {
   min-height: 36px;
-  font-size: 12px;
-}
-.ll-kind-row [aria-pressed="true"],
-.ll-mode-row [aria-pressed="true"] {
-  background: linear-gradient(var(--panel-hover), var(--panel-hover)) padding-box, var(--aurora-gradient) border-box;
-  border: 1px solid transparent;
-  box-shadow: var(--aurora-glow);
 }
 .ll-select-wrap {
   display: flex;
   flex-direction: column;
-  gap: 4px;
 }
-.ll-select-wrap .section-label { margin-bottom: 0 }
 .ll-select {
   width: 100%;
-  min-height: 38px;
-  padding: 6px 10px;
+  min-height: 36px;
+  padding: 5px 10px;
   border-radius: var(--radius-btn);
   background: var(--surface);
   border: 1px solid var(--line);
@@ -485,16 +523,20 @@ html[data-theme="christmas"] .panel {
 }
 .ll-guess-box {
   border-top: 1px solid var(--line);
-  padding-top: 10px;
+  padding-top: 8px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
 }
 .ll-guess-box .section-label { margin-bottom: 0 }
 .ll-choices {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
+}
+.panel .ll-choice-btn {
+  min-height: 36px;
+  border-color: transparent;
 }
 .panel .ll-choice-btn[data-result="correct"] {
   border-color: var(--aurora-teal);
@@ -513,7 +555,12 @@ html[data-theme="christmas"] .panel {
 .ll-stats-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px 12px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
 }
 @media (max-width: 440px) {
   .ll-mode-row {
@@ -522,42 +569,26 @@ html[data-theme="christmas"] .panel {
 }
 
 .scramble-bar {
-  border-top: 1px solid var(--line);
-  padding-top: 8px;
+  margin-top: -4px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-}
-.scramble-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.preset-row { display: flex; gap: 4px }
-.preset-row button {
-  width: auto;
-  min-height: 28px;
-  padding: 0 9px;
-  font-size: 12px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 8px;
 }
 .scramble-code {
+  font: 500 12px/1.4 var(--font-mono);
+  color: var(--muted);
+  word-break: break-word;
+}
+.info-card .scramble-code {
   font: 600 13px/1.45 var(--font-mono);
   color: var(--text);
-  word-break: break-word;
 }
 
 .cfop-run-section {
   border-top: 1px solid var(--line);
-  padding-top: 10px;
+  padding-top: 8px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
 }
 .cfop-run-head {
   display: flex;
@@ -569,28 +600,30 @@ html[data-theme="christmas"] .panel {
 .cfop-run-steps {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--line);
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 5px;
+  gap: 3px;
 }
 .cfop-step {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  padding: 6px 4px;
-  border-radius: 8px;
-  background: var(--surface);
-  border: 1px solid var(--line);
+  gap: 1px;
+  padding: 5px 2px;
+  border-radius: 6px;
+  background: transparent;
+  border: 1px solid transparent;
   font-size: 11px;
   font-weight: 600;
   color: var(--muted);
   text-align: center;
 }
 .cfop-step[data-status="done"] {
-  border-color: var(--tier-blue-border);
   background: var(--tier-blue-bg);
   color: var(--aurora-teal);
 }
@@ -610,36 +643,33 @@ html[data-theme="christmas"] .panel {
 .cfop-step[data-assisted="true"] .cfop-step-meta { color: var(--tier-gold) }
 
 .cfop-summary {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-btn);
-  padding: 8px 10px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 .cfop-summary-title {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--muted);
 }
 .cfop-summary-list {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--panel);
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 4px;
+  gap: 3px;
 }
 .cfop-summary-item {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 5px 3px;
-  border-radius: 6px;
-  background: var(--panel);
-  border: 1px solid var(--line);
+  gap: 1px;
+  padding: 4px 2px;
+  border-radius: 5px;
+  background: var(--surface);
   font-size: 11px;
   font-weight: 600;
   color: var(--text);
@@ -677,11 +707,11 @@ html[data-theme="christmas"] .panel {
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
-  gap: 3px;
-  padding: 7px 10px;
-  min-height: 46px;
+  gap: 2px;
+  padding: 6px 8px;
+  min-height: 40px;
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 8px;
   text-align: left;
 }
@@ -763,10 +793,10 @@ html[data-theme="christmas"] .panel {
 
 .oll-section {
   border-top: 1px solid var(--line);
-  padding-top: 10px;
+  padding-top: 8px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
 }
 .oll-head {
   display: flex;
@@ -779,7 +809,7 @@ html[data-theme="christmas"] .panel {
 .oll-group {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 .oll-group-label {
   font-size: 11px;
@@ -788,7 +818,7 @@ html[data-theme="christmas"] .panel {
 }
 .oll-case-grid {
   display: grid;
-  gap: 5px;
+  gap: 4px;
 }
 .oll-edge-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -801,13 +831,13 @@ html[data-theme="christmas"] .panel {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 6px 4px;
-  min-height: 46px;
+  gap: 3px;
+  padding: 5px 4px;
+  min-height: 40px;
   font-size: 11.5px;
   line-height: 1.2;
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 8px;
   text-align: center;
 }
@@ -843,12 +873,6 @@ html[data-theme="christmas"] .panel {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 24px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 5px;
-  background: var(--surface);
-  border: 1px solid var(--line);
   font: 700 12px/1 var(--font-mono);
   color: var(--aurora-teal);
 }
@@ -897,18 +921,44 @@ html[data-theme="christmas"] .panel {
   margin-bottom: 6px;
 }
 .assist-head .section-label { margin-bottom: 0 }
-.assist-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px }
-.assist-grid button { min-height: 40px }
-.assist-grid [aria-pressed="true"] {
+.assist-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--radius-btn);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.panel .assist-grid button {
+  min-height: 36px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--text-soft);
+}
+.panel .ll-kind-row [aria-pressed="true"],
+.panel .ll-mode-row [aria-pressed="true"],
+.panel .assist-grid [aria-pressed="true"] {
   background: linear-gradient(var(--panel-hover), var(--panel-hover)) padding-box, var(--aurora-gradient) border-box;
   border: 1px solid transparent;
   color: var(--text);
   box-shadow: var(--aurora-glow);
 }
-.assist-grid #coach-demo[data-running="true"] {
+.panel .assist-grid #coach-demo[data-running="true"] {
   background: var(--tier-red-bg);
   border-color: var(--tier-red-border);
   color: var(--aurora-rose-soft);
+}
+.assist-tools {
+  display: flex;
+  gap: 6px;
+}
+.panel .assist-tools button {
+  min-height: 36px;
+  font-size: 12.5px;
 }
 
 .btn-outline { background: transparent }
@@ -953,23 +1003,20 @@ html[data-theme="christmas"] .panel {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  border-top: 1px solid var(--line);
-  padding-top: 12px;
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--muted);
 }
 .step-main { display: flex; align-items: baseline; gap: 8px }
-.step b { color: var(--text); font: 700 20px var(--font-mono) }
+.step b { color: var(--text); font: 700 16px var(--font-mono) }
 kbd {
   border-radius: 6px;
   background: var(--surface);
   border: 1px solid var(--line);
-  padding: 3px 9px;
-  font: 600 12px/1.4 var(--font-sans);
+  padding: 2px 8px;
+  font: 600 11.5px/1.35 var(--font-sans);
   color: var(--text);
 }
 
-.intent-row { display: flex; gap: 8px }
 .info-card {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -990,22 +1037,10 @@ kbd {
   gap: 8px;
 }
 .completion-tag { margin: 0; font-size: 13px; font-weight: 600; color: var(--aurora-teal) }
-.oll-intro-card {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-btn);
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--text-soft);
-}
-.oll-intro-card strong { color: var(--aurora-teal); font-size: 13px }
-.oll-intro-card p { margin: 0 }
 
-.controls { display: flex; gap: 8px }
-#undo[hidden], .panel button[hidden], [hidden] { display: none }
+.controls { display: flex; gap: 6px }
+.panel .controls button { min-height: 36px; font-size: 12.5px }
+#undo[hidden], .panel button[hidden], .panel [hidden], [hidden] { display: none }
 .panel-footer:not([hidden]) {
   border-top: 1px solid var(--line);
   padding-top: 10px;
@@ -1050,5 +1085,5 @@ kbd {
   .plan-row { padding: 6px 8px; gap: 5px }
   span.plan-turn { min-width: 26px; padding: 2px 7px; font-size: 12px }
   .panel .hub-item { padding: 6px 8px; gap: 8px }
-  .preset-row button { min-height: 30px; padding: 0 10px }
+  .panel-head h1 { font-size: 17px }
 }
