@@ -25,11 +25,14 @@ export function packTexture(bytes) {
   for (let i = 0; i < data.length; i += 4) {
     if (data[i + 3] !== 255) opaque = false;
     if (data[i] !== data[i + 1] || data[i] !== data[i + 2]) gray = false;
+    if (!opaque && !gray) break;
   }
   const packed = PNG.sync.write(image, {
     colorType: (gray ? 0 : 2) + (opaque ? 0 : 4),
     filterType: 4, // Paeth predictor for adjacent texels
-    deflateLevel: 6,
+    // The large RGB face maps account for most of the deployment. Avoid the
+    // much higher build cost of levels 8 and 9 or a second compression pass.
+    deflateLevel: opaque && !gray && image.width * image.height >= 768 * 768 ? 7 : 6,
     deflateStrategy: constants.Z_FILTERED,
   });
   if (packed.length >= bytes.length) return bytes;

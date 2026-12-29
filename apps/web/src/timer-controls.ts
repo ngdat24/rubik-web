@@ -14,7 +14,7 @@ export function attachTimer(controller: CubeController, newScramble: () => void|
   scopeHistory(account?.id);
   const history=new SolveHistory();
   let cloud:ReturnType<typeof attachCloudHistory>|undefined;
-  const historyUI=attachHistory(history,()=>controller.size,(entry,deleted)=>cloud?.mutated(entry,deleted));
+  const historyUI=attachHistory(history,()=>controller.size,(entry,deleted)=>{show();cloud?.mutated(entry,deleted);});
   const leaderboard=import.meta.env.VITE_SUPABASE_URL&&import.meta.env.VITE_SUPABASE_ANON_KEY?(cloud=attachCloudHistory(account,history,historyUI)):attachLeaderboard();
   const timer = new SolveTimer({newId: () => newId(), now: () => new Date()});
   const element = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -24,33 +24,52 @@ export function attachTimer(controller: CubeController, newScramble: () => void|
   let lastResult:Solve|undefined,preparingNext=false;
   let celebrating=false;
   let frame=0, wake=0, disposed=false;
+  let lastReadout:string|undefined, lastStartText:string|undefined, lastPhaseText:string|undefined;
   const listeners: (()=>void)[]=[];
   const on=(target:EventTarget,type:string,listener:EventListener,capture=false):void=>{
     target.addEventListener(type,listener,capture);listeners.push(()=>target.removeEventListener(type,listener,capture));
   };
   const running=()=>timer.phase==='inspecting'||timer.phase==='solving';
   const armedWaiting=()=>timer.phase==='idle'&&timer.armed;
+  const stopLoop=():void=>{if(frame){cancelAnimationFrame(frame);frame=0;}};
   const sync=():void=>{
     // Mở xoay tự do mọi lúc trừ khi đã bấm Space trộn (Sẵn sàng chờ inspection) hoặc đang chuẩn bị/ăn mừng.
     if(armedWaiting()||preparingNext||celebrating)controller.lockInput('timer');else controller.unlockInput('timer');
-    for(const node of document.querySelectorAll<HTMLButtonElement|HTMLSelectElement>('#cube-size,#reset,#key-settings-open,#coach-open')) node.disabled=running()||celebrating||preparingNext;
-    start.disabled=running()||celebrating||preparingNext;cancel.disabled=!running();
-    start.textContent=preparingNext?t('Đang chuẩn bị scramble…'):timer.phase==='finished'||!timer.armed?t("Chuẩn bị scramble"):t("Bắt đầu inspection");
-    phaseLabel.textContent={idle:timer.armed?t("Sẵn sàng · Space để inspection"):t("Chờ scramble"),inspecting:t("Inspection · nước xoay lớp đầu tiên bắt đầu giải"),solving:t("Đang giải"),finished:t("Đã kết thúc")}[timer.phase];
+    const busy=running()||celebrating||preparingNext;
+    for(const node of document.querySelectorAll<HTMLButtonElement|HTMLSelectElement>('#cube-size,#reset,#key-settings-open,#coach-open')) if(node.disabled!==busy)node.disabled=busy;
+    if(start.disabled!==busy)start.disabled=busy;
+    const cancelDisabled=!running();
+    if(cancel.disabled!==cancelDisabled)cancel.disabled=cancelDisabled;
+    const startText=preparingNext?t('Đang chuẩn bị scramble…'):timer.phase==='finished'||!timer.armed?t("Chuẩn bị scramble"):t("Bắt đầu inspection");
+    if(lastStartText!==startText){lastStartText=startText;if(start.textContent!==startText)start.textContent=startText;}
+    const phaseText={idle:timer.armed?t("Sẵn sàng · Space để inspection"):t("Chờ scramble"),inspecting:t("Inspection · nước xoay lớp đầu tiên bắt đầu giải"),solving:t("Đang giải"),finished:t("Đã kết thúc")}[timer.phase];
+    if(lastPhaseText!==phaseText){lastPhaseText=phaseText;if(phaseLabel.textContent!==phaseText)phaseLabel.textContent=phaseText;}
   };
   const show=():void=>{
     const elapsed=timer.elapsed(performance.now());
-    if(timer.phase==='inspecting')readout.textContent=elapsed<=15000?String(Math.max(0,Math.ceil((15000-elapsed)/1000))):'+2';
+    let next:string;
+    if(timer.phase==='inspecting')next=elapsed<=15000?String(Math.max(0,Math.ceil((15000-elapsed)/1000))):'+2';
     else if(timer.phase==='finished'||(timer.phase==='idle'&&lastResult)){
       const result=timer.result??lastResult!,penalty=history.penalty(result.id)??result.penalty;
-      readout.textContent=penalty==='DNF'?'DNF':formatTime(result.timeMs+(penalty==='+2'?2000:0))+(penalty==='+2'?' (+2)':'');
-    }else readout.textContent=formatTime(elapsed);
+      next=penalty==='DNF'?'DNF':formatTime(result.timeMs+(penalty==='+2'?2000:0))+(penalty==='+2'?' (+2)':'');
+    }else next=formatTime(elapsed);
+    if(lastReadout!==next){lastReadout=next;if(readout.textContent!==next)readout.textContent=next;}
   };
   const wakeUp=():void=>{
     timer.advance(performance.now());
     if(timer.phase==='inspecting')wake=window.setTimeout(wakeUp,Math.max(1,17001-timer.elapsed(performance.now())));
   };
-  const refresh=():void=>{if(disposed)return;timer.advance(performance.now());show();frame=requestAnimationFrame(refresh);};
+  const refresh=():void=>{
+    frame=0;
+    if(disposed||document.hidden||!running())return;
+    timer.advance(performance.now());
+    show();
+    if(!disposed&&!document.hidden&&running())frame=requestAnimationFrame(refresh);
+  };
+  const ensureLoop=():void=>{
+    if(!disposed&&!document.hidden&&running()){if(!frame)frame=requestAnimationFrame(refresh);}
+    else stopLoop();
+  };
   const prepareNext=(result?:Solve):void=>{
     if(preparingNext||disposed)return;
     lastResult=result;preparingNext=true;
@@ -64,6 +83,7 @@ export function attachTimer(controller: CubeController, newScramble: () => void|
   };
   const unchange=timer.onChange(()=>{
     clearTimeout(wake);
+    if(!running())stopLoop();
     if(timer.phase==='finished'){
       const result=timer.result!;
       let completion:void|Promise<void>=undefined;
@@ -86,7 +106,7 @@ export function attachTimer(controller: CubeController, newScramble: () => void|
         return;
       }
     }
-    sync();show();
+    sync();show();ensureLoop();
   });
   const unreplaced=controller.onStateReplaced(()=>{if(!preparingNext)lastResult=undefined;timer.disarm();sync();show();historyUI.render();});
   const unmove=controller.onMoveApplied(e=>{if(running())timer.recordMove(e.move,e.stateAfter,e.t);});
@@ -120,11 +140,11 @@ export function attachTimer(controller: CubeController, newScramble: () => void|
     if(running()){timer.cancel();prepareNext();}
     dialog.close();
   });
-  on(document,'visibilitychange',()=>{if(!document.hidden){timer.advance(performance.now());show();}});
-  sync();frame=requestAnimationFrame(refresh);
+  on(document,'visibilitychange',()=>{if(document.hidden)stopLoop();else{timer.advance(performance.now());show();ensureLoop();}});
+  sync();show();ensureLoop();
   return {
     isRunning:()=>running()||celebrating||preparingNext,
-    scrambled(seed:string):void {timer.arm({size:controller.size,seed,scrambleIndex:0});sync();show();},
-    dispose():void {leaderboard.dispose();historyUI.dispose();disposed=true;cancelAnimationFrame(frame);clearTimeout(wake);for(const off of listeners)off();unchange();unreplaced();unmove();controller.setMoveGate(undefined);controller.unlockInput('timer');dialog.close();}
+    scrambled(seed:string):void {timer.arm({size:controller.size,seed,scrambleIndex:0});sync();show();ensureLoop();},
+    dispose():void {leaderboard.dispose();historyUI.dispose();disposed=true;stopLoop();clearTimeout(wake);for(const off of listeners)off();unchange();unreplaced();unmove();controller.setMoveGate(undefined);controller.unlockInput('timer');dialog.close();}
   };
 }

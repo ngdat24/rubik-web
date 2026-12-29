@@ -1,5 +1,4 @@
 import {mountNavigation} from './navigation.js';
-import {english} from './translations.js';
 
 export type Language = 'vi' | 'en';
 const key = 'rubik.language';
@@ -9,8 +8,10 @@ function readLanguage(): Language {
   try { return localStorage.getItem(key) === 'en' ? 'en' : 'vi'; } catch { return 'vi'; }
 }
 export const language = readLanguage();
+// The HTML is Vietnamese. Resolve English before any dependent UI renders.
+const english = language === 'en' ? (await import('./translations.js')).english : undefined;
 export function t(text: string): string {
-  return language === 'en' ? english[text] ?? text : text;
+  return english?.[text] ?? text;
 }
 
 // Translate the static document once. Dynamic UI uses t() at its render sites;
@@ -18,16 +19,19 @@ export function t(text: string): string {
 function mountLanguage(): void {
   mountNavigation(language==='en');
   document.documentElement.lang = language;
-  const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
-  while (walker.nextNode()) {
-    const node = walker.currentNode;
-    if (node.parentElement?.closest('script, style')) continue;
-    node.textContent = t(node.textContent ?? '');
-  }
-  for (const element of document.querySelectorAll('*')) {
-    for (const attribute of ['aria-label', 'title', 'placeholder', 'content']) {
-      const value = element.getAttribute(attribute);
-      if (value) element.setAttribute(attribute, t(value));
+  if (english) {
+    const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (node.parentElement?.closest('script, style')) continue;
+      const value = node.textContent;
+      if (value && english[value]) node.textContent = english[value];
+    }
+    for (const element of document.querySelectorAll('[aria-label],[title],[placeholder],[content]')) {
+      for (const attribute of ['aria-label', 'title', 'placeholder', 'content']) {
+        const value = element.getAttribute(attribute);
+        if (value && english[value]) element.setAttribute(attribute, english[value]);
+      }
     }
   }
   for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href]')) {

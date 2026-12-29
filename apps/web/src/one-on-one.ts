@@ -5,17 +5,15 @@ import {accessUrl} from './auth-client.js';
 import {mountWallet} from './wallet.js';
 import {mountCommunityChat} from './community-chat.js';
 import {CubeController,loadSettings} from '@rubik/controller';
-import {CubeRenderer,viewMove} from '@rubik/renderer';
-import type {RendererOptions} from '@rubik/renderer';
+import type {CubeRenderer,RendererOptions} from '@rubik/renderer';
 import {formatTime,solvedState} from '@rubik/engine';
 import type {MoveEvent} from '@rubik/engine';
 import {attachKeyboard} from './keyboard.js';
 import {mountMobileXyzControls} from './mobile-xyz-controls.js';
-import {attachDrag} from './drag.js';
-import {bindSkinEffects,skinLayout,skinPalette,skinSurface} from './skin-effects.js';
+import {createViewFacesReader} from './view-faces-cache.js';
+import type {ViewFacesReader} from './view-faces-cache.js';
 import type {Appearance} from './skin-effects.js';
 import {loadEquippedChampion} from './champion-equipped.js';
-import {mountChampionIceTurn} from './champion-ice-turn.js';
 import {raceComplete} from '../../../shared/race-rules.mjs';
 
 const modes={twoByTwo:'2×2',fullSolve:'3×3',f2lRush:'F2L',oneFace:t('1 mặt')};
@@ -300,7 +298,9 @@ async function boot(){
   let waitingForRematch=false;
   let accessToken='';
   let renderer:CubeRenderer|undefined, opponent:CubeRenderer|undefined, controller:CubeController|undefined;
-  let effects:ReturnType<typeof bindSkinEffects>|undefined, disposed=false, frame=0, lastProgress='', opponentState='';
+  let viewFaces:ViewFacesReader|undefined;
+  let graphics:typeof import('./race-graphics.js');
+  let effects:ReturnType<typeof graphics.bindSkinEffects>|undefined, disposed=false, frame=0, lastProgress='', opponentState='';
   let disposeChampionIce:(()=>void)|undefined;
   let graphicsKey='', loading=false, pendingAction:()=>void=()=>{};
   const detachers:(()=>void)[]=[];
@@ -322,17 +322,20 @@ async function boot(){
   };
   const mountCubes=(size:2|3)=>{
     if(controller){
-      controller.setSize(size);opponent!.setSize(size);opponent!.setState(solvedState(size));return;
+      controller.setSize(size);viewFaces?.invalidate();opponent!.setSize(size);opponent!.setState(solvedState(size));return;
     }
-    renderer=new CubeRenderer(el('duel-cube'),{optimize:prefs.lowGraphics()});
+    const duelCube=el('duel-cube');
+    const {CubeRenderer,viewMove,attachDrag}=graphics;
+    renderer=new CubeRenderer(duelCube,{optimize:true});
     renderer.setSpeed(40);
-    opponent=new CubeRenderer(el('duel-opponent'),{optimize:prefs.lowGraphics()});
+    opponent=new CubeRenderer(el('duel-opponent'),{optimize:true});
     opponent.setSize(size);opponent.setState(solvedState(size));
     controller=new CubeController(renderer,size);controller.lockInput('race');
+    viewFaces=createViewFacesReader(renderer,()=>duelCube,()=>controller?.size??size);
     renderer.onMoveAnimated=()=>effects?.play();
     const bindings=loadSettings(()=>localStorage).settings;
-    detachers.push(attachKeyboard(controller,()=>{},()=>bindings.profiles[bindings.activeProfile]!.bindings,move=>viewMove(move,renderer!.getViewFaces())));
-    detachers.push(mountMobileXyzControls(el('duel-cube'),()=>controller,move=>viewMove(move,renderer!.getViewFaces())));
+    detachers.push(attachKeyboard(controller,()=>{},()=>bindings.profiles[bindings.activeProfile]!.bindings,move=>viewMove(move,viewFaces!.read())));
+    detachers.push(mountMobileXyzControls(duelCube,()=>controller,move=>viewMove(move,viewFaces!.read())));
     detachers.push(attachDrag(renderer,controller,()=>{}));
     controller.setMoveGate((move,stamp)=>{
       const time=elapsed(stamp);
@@ -349,6 +352,7 @@ async function boot(){
         if(raceComplete(event.stateAfter,room.mode)){
           draft.pending={k:0,endT:time,preEvents:draft.preEvents,events:draft.events};
           controller!.lockInput('race');
+          renderClock();
           void poll();
         }
       }
@@ -356,6 +360,7 @@ async function boot(){
     }));
   };
   const refreshGraphics=async(s:Snapshot)=>{
+    const {bindSkinEffects,skinLayout,skinPalette,skinSurface,mountChampionIceTurn}=graphics;
     const own=s.players.find(p=>p.id===account.id)?.skinId;
     const other=prefs.showOpponent()?s.players.find(p=>p.id!==account.id)?.skinId:undefined;
     const key=[s.size,own,other,prefs.lowGraphics()].join(':');
@@ -370,10 +375,11 @@ async function boot(){
         return {...skinLayout(appearance),theme:skinPalette(appearance),...(surface?{surface}:{})};
       };
       const ownChampion=champion.status==='fulfilled'?champion.value:undefined;
-      const quality=(options:RendererOptions)=>reduced?reduceGraphics(options):options;
+      const quality=(options:RendererOptions)=>reduced?reduceGraphics(options):{...options,optimize:true};
       if(ownChampion||mine.status==='fulfilled'){
         const appearance=mine.status==='fulfilled'?mine.value:undefined;
         renderer.setAppearance(quality(ownChampion?.options??look(appearance)),controller.cube.state);
+        viewFaces?.invalidate();
         effects?.dispose();
         effects=appearance&&!reduced&&!ownChampion?bindSkinEffects(renderer,appearance):undefined;
         disposeChampionIce?.();
@@ -451,6 +457,7 @@ async function boot(){
     else if(s.startMs===null)status.textContent=t(other?'Hai người bấm Sẵn sàng để bắt đầu.':'Gửi mã phòng cho đối thủ.');
     else status.textContent=t(s.ownOutcome==='solved'?'Đã giải xong. Đang chờ đối thủ.':s.ownOutcome==='forfeit'?'Bạn đã bỏ cuộc ở ván này.':'');
     save();
+    renderClock();ensureDraw();
   }
   async function call(action:string,extra:Record<string,unknown>={}){
     const started=performance.now();
@@ -469,6 +476,7 @@ async function boot(){
       el('duel-lobby').hidden=false;el('duel-room').hidden=true;el('duel-opponent-panel').hidden=true;
       history.replaceState(null,'',location.pathname);
       status.textContent=t(next.left?'Đã rời phòng.':'Phòng đã đóng.');
+      renderClock();ensureDraw();
       return;
     }
     if(next.round!==room?.round||origin===undefined)origin=next.startMs===null?undefined:started+(performance.now()-started)/2+next.startMs+18000-next.serverNow;
@@ -495,7 +503,7 @@ async function boot(){
     }catch(error){
       status.textContent=error instanceof Error?t(error.message):'Mất kết nối. Đồng hồ vẫn chạy.';
       if(action==='get'&&draft.pending&&room&&elapsed()>room.durationMs+3000){
-        delete draft.pending;save();
+        delete draft.pending;save();renderClock();
       }
     }finally{
       busy=false;
@@ -529,6 +537,9 @@ async function boot(){
     entering=true;
     try{
       await ensureName();
+      // Load before joining so a slow download never uses up inspection time.
+      graphics ??= await import('./race-graphics.js');
+      if(disposed)return;
       code=id;await poll(action,extra);
       if(room){
         const url=new URL(location.href);url.searchParams.set('match',id);history.replaceState(null,'',url);
@@ -562,21 +573,44 @@ async function boot(){
   exit.onclose=()=>{if(exit.returnValue==='leave')void poll('leave');};
   create.disabled=false;
   form('duel-join').querySelector('button')!.disabled=false;
-  function draw(){
+  const forfeitBtn=button('duel-forfeit');
+  const nextModeSelect=select('duel-next-mode');
+  const clockEl=el('duel-clock');
+  let lastClock='';
+  const needsDraw=()=>!disposed&&!document.hidden&&Boolean(room&&!room.final&&origin!==undefined);
+  const stopDraw=()=>{if(frame){cancelAnimationFrame(frame);frame=0;}};
+  function renderClock(){
     if(disposed)return;
     const time=elapsed(),s=room;
     if(s){
-      button('duel-forfeit').hidden=s.startMs===null||s.final||!!s.ownOutcome||!!draft.pending||time>=s.durationMs;
-      select('duel-next-mode').disabled=s.owner!==account.id||(s.startMs!==null&&!s.final&&time>=0);
+      const hideForfeit=s.startMs===null||s.final||!!s.ownOutcome||!!draft.pending||time>=s.durationMs;
+      if(forfeitBtn.hidden!==hideForfeit)forfeitBtn.hidden=hideForfeit;
+      const disableNextMode=s.owner!==account.id||(s.startMs!==null&&!s.final&&time>=0);
+      if(nextModeSelect.disabled!==disableNextMode)nextModeSelect.disabled=disableNextMode;
     }
-    if(s&&rendered===s.round&&canMove(s,time))controller?.unlockInput('race');
-    else controller?.lockInput('race');
-    el('duel-clock').textContent=!s||origin===undefined?'—':s.final?t('Kết thúc'):time< -15000?`${t('Bắt đầu sau')} ${Math.ceil((-15000-time)/1000)}`:time<0?`Inspection ${Math.ceil(-time/1000)}`:formatTime(Math.max(0,s.durationMs-time));
-    frame=requestAnimationFrame(draw);
+    if(controller){
+      const unlocked=Boolean(s&&rendered===s.round&&canMove(s,time));
+      if(unlocked)controller.unlockInput('race');else controller.lockInput('race');
+    }
+    const nextClock=!s||origin===undefined?'—':s.final?t('Kết thúc'):time< -15000?`${t('Bắt đầu sau')} ${Math.ceil((-15000-time)/1000)}`:time<0?`Inspection ${Math.ceil(-time/1000)}`:formatTime(Math.max(0,s.durationMs-time));
+    if(lastClock!==nextClock){lastClock=nextClock;if(clockEl.textContent!==nextClock)clockEl.textContent=nextClock;}
   }
+  function draw(){
+    frame=0;
+    if(!needsDraw())return;
+    renderClock();
+    if(needsDraw())frame=requestAnimationFrame(draw);
+  }
+  function ensureDraw(){
+    if(needsDraw()){if(!frame)frame=requestAnimationFrame(draw);}
+    else stopDraw();
+  }
+  const onVisibility=()=>{if(document.hidden)stopDraw();else{renderClock();ensureDraw();}};
+  document.addEventListener('visibilitychange',onVisibility);
+  detachers.push(()=>document.removeEventListener('visibilitychange',onVisibility));
   if(invite)void enter('join',invite.toUpperCase());
   const timer=setInterval(()=>{if(!entering)void poll();},1000);
-  draw();
+  renderClock();ensureDraw();
   window.addEventListener('pagehide',event=>{
     if(room?.owner===account.id&&code&&accessToken){
       void fetch('/api/race-match',{
@@ -585,7 +619,7 @@ async function boot(){
       }).catch(()=>{/* An unreachable server still expires inactive rooms. */});
     }
     if(event.persisted)return;
-    disposed=true;clearInterval(timer);cancelAnimationFrame(frame);
+    disposed=true;clearInterval(timer);stopDraw();
     for(const detach of detachers)detach();
     effects?.dispose();disposeChampionIce?.();controller?.dispose();opponent?.dispose();wallet.dispose();account.dispose();
   });

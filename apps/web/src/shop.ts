@@ -207,7 +207,7 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
       const championDesign=championSize?await import('./champion-design.js'):undefined;
       const design=championDesign?await championDesign.loadChampionDesign(championSize):undefined;
       if(revision!==previewRevision||abort.signal.aborted)return;
-      renderer = new CubeRenderer(previewCube,design&&championDesign?championDesign.championRendererOptions(design,'borderless',championSize):{size:3,...skinLayout(skin.appearance),theme:skinPalette(skin.appearance),...(surface ? {surface} : {})});
+      renderer = new CubeRenderer(previewCube,design&&championDesign?championDesign.championRendererOptions(design,'borderless',championSize):{size:3,optimize:true,...skinLayout(skin.appearance),theme:skinPalette(skin.appearance),...(surface ? {surface} : {})});
       controller = new CubeController(renderer,championSize??3);
       const motion=design?await import('./champion-motion.js'):undefined;
       if(revision!==previewRevision||abort.signal.aborted){controller.dispose();return;}
@@ -353,10 +353,13 @@ export function mountShop(account:CloudAccount|undefined, equip:(appearance?:App
     content.append(dealsBar);
 
     clearCountdown();
-    countdownTimer = window.setInterval(() => {
-      if (!countdown.isConnected) { clearCountdown(); return; }
-      countdown.textContent = countdownUtc7();
-    }, 1000);
+    if (dialog.open) {
+      countdownTimer = window.setInterval(() => {
+        if (!dialog.open || !countdown.isConnected) { clearCountdown(); return; }
+        const next = countdownUtc7();
+        if (countdown.textContent !== next) countdown.textContent = next;
+      }, 1000);
+    }
 
     const grid = node('div');
     grid.className = 'shop-grid shop-grid--deals';
