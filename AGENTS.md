@@ -3,10 +3,10 @@
 ## Phối hợp Antigravity, Codex CLI và Orchestra
 
 - Trước khi thao tác file: đọc AGENTS.md, BAN_GIAO_ANTIGRAVITY_CODEX.md và STATUS.md nếu có; sau đó đọc spec/API liên quan. Hiện không có STATUS.md: không tạo file trạng thái trùng lặp. Quy tắc kỹ thuật bên dưới vẫn áp dụng; bàn giao không tự mở rộng scope hay quyền phát hành.
-- **Phân công mặc định 70/30** theo công sức ước tính cho mỗi đầu việc. Tỷ lệ này giúp tiết kiệm quota Codex, không phải số đo quota thực tế.
-  - **Antigravity (AGY) ~70%** nhận việc ngay khi chốt phạm vi. AGY khảo sát mã nguồn, lập kế hoạch, triển khai logic/backend/UI/3D/Skin thông thường, viết test, sửa lỗi, kiểm tra theo phạm vi và chuẩn bị một bản Preview gộp nếu có thay đổi hiển thị.
-  - **Codex ~30%** chốt phạm vi và tiêu chí nghiệm thu, quyết định thiết kế quan trọng, chỉ trực tiếp viết phần rủi ro cao khi cần. Codex review tập trung vào rủi ro và hợp đồng, phụ trách Pre-Push Gate, Git, PR, CI và merge.
-  - Giao trọn phần việc cho AGY ngay từ đầu. Khi bàn giao, dùng diff và kết quả kiểm tra ngắn gọn. Tránh đọc lại, triển khai lại hoặc chạy trùng kiểm tra còn hiệu lực. Vẫn chạy đủ Pre-Push Gate trên đúng nội dung sẽ push.
+- **Phân vai mặc định** áp dụng cho mọi phiên làm việc kể cả chat mới.
+  - **Antigravity (AGY)** nhận trọn phần khảo sát mã nguồn, lập kế hoạch, triển khai, viết và chạy test, sửa lỗi và chuẩn bị một bản Preview gộp nếu có thay đổi hiển thị.
+  - **Codex** chốt phạm vi và tiêu chí nghiệm thu, review theo rủi ro và bằng chứng kiểm tra của AGY, chỉ trực tiếp xử lý vấn đề khó khi cần và phụ trách Pre-Push Gate cùng Git, PR, CI và merge.
+  - Giao trọn phần việc cho AGY ngay từ đầu. Khi bàn giao, dùng diff và kết quả kiểm tra ngắn gọn. Không lặp lại phần việc đã kiểm tra còn hiệu lực nhưng vẫn chạy đủ Pre-Push Gate trên đúng nội dung sẽ push.
 - Logic/Backend/Test (`LOGIC_TEST`) theo thứ tự Codex chốt phạm vi → AGY `PLAN` và `WRITE`, kiểm thử → Codex `REVIEW_READONLY` và Pre-Push Gate.
 - UI/3D & Skin (`UI_3D`) và việc có thay đổi hiển thị theo thứ tự Antigravity Neon `WRITE` và Preview → `PREVIEW_WAIT_USER` → người dùng `APPROVED` → Codex review và Pre-Push Gate.
 - Nếu AGY không khả dụng, Codex báo ngắn gọn và tiếp tục phần cần thiết khi đã xác nhận quyền ghi. Giữ nguyên giới hạn xử lý `BLOCKER` và điều kiện phát hành bên dưới.
@@ -17,7 +17,7 @@
 - Trước khi ghi, chạy `git branch --show-current` và `git status`, nhận bàn giao rõ ràng và xác nhận khóa đơn ghi. Ghi agent giữ quyền, chế độ, tuyến, nhánh/commit gốc và phạm vi file ở đầu file bàn giao. Khóa là quy ước phối hợp, không tự nhận lượt từ bản ghi cũ.
 - Khi sửa `packages/*`, bắt buộc chạy `npm run build` trước test tích hợp. Không chạy test Chrome/WebGL song song với dev server.
 - Review ở chế độ `REVIEW_READONLY`. `BLOCKER` gồm lỗi build, Gate/Playwright không đạt hoặc đụng vùng cấm. Dừng phát hành và trả lượt về `ANTIGRAVITY` tối đa một lần mỗi PR. Nếu còn BLOCKER sau lần sửa, dừng merge và báo người dùng.
-- `NITPICK` gồm chỉnh format/lint máy móc và tiểu tiết CSS/text. Sau khi nhận quyền ghi, Codex tự sửa trong scope và chạy lại Gate. Nếu sửa tác động tới hiển thị CSS hoặc bố cục DOM, chuyển `PREVIEW_WAIT_USER` và chờ `APPROVED` mới trước khi phát hành.
+- `NITPICK` gồm chỉnh format hoặc lint máy móc và tiểu tiết CSS hay text. Chuyển `ANTIGRAVITY` sửa trong scope, chỉ để Codex sửa trực tiếp khi AGY không khả dụng rồi chạy lại Gate. Nếu sửa tác động tới hiển thị CSS hoặc bố cục DOM, chuyển `PREVIEW_WAIT_USER` và chờ `APPROVED` mới trước khi phát hành.
 - Nhánh `ui/*` tuyệt đối không sửa `packages/`, `api/`, `server/`, `supabase/`, `apps/web/skin-preview.*` hay `apps/web/src/shop.ts`. Tách công việc cần các file này sang nhánh `feat/*` hoặc `chore/*`.
 - Antigravity chạy `npm run check:ui` trước bàn giao. Lệnh tự áp vùng cấm trên `ui/*`; dùng `npm run check:ui -- --ui-only` khi muốn kiểm tra phạm vi UI trên nhánh khác. Tra `FEATURE_MAP.md` để tìm entry point và selector chính.
 - Preview UI/UX tại `/` bằng `npm run dev`. Preview Skin dùng cổng chung `apps/web/skin-preview.html?skin=<slug>` (URL trên Vite là `/skin-preview.html?skin=<slug>`). Không tạo thêm HTML preview lẻ hay sửa file của trang chủ/shop khi chưa được duyệt.
