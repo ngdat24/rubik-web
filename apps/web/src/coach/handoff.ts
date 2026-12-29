@@ -1,7 +1,19 @@
+import { newId } from '../id.js';
 import { Cube, parseMove } from '@rubik/engine';
 import { viewMove } from '@rubik/renderer';
 import { isProgressRecord, validId } from './protocol';
 import type { ProgressRecord } from './protocol';
+
+// A real scramble can have the same moves as an old starter. Tag new
+// sessions so only pre-migration records need the move-based heuristic.
+const LIVE_SESSION_PREFIX = 'live:';
+export function newCoachSessionId(): string {
+  return LIVE_SESSION_PREFIX + newId();
+}
+
+export function isLiveSession(id: string): boolean {
+  return id.startsWith(LIVE_SESSION_PREFIX);
+}
 
 export const HANDOFF_KEY = 'rubik.coach.handoff.v1';
 export const ACTIVE_SESSION_KEY = 'rubik.coach.active.v1';
