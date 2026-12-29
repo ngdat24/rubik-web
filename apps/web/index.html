@@ -22,10 +22,10 @@
         <div id="quest-bar-2" class="quest-bar" role="progressbar" aria-label="Giải 8 lần 2×2" aria-valuemin="0" aria-valuemax="8" aria-valuenow="0"><span></span></div>
         <p><strong id="quest-count-3"></strong> Giải 4 lần 3×3</p>
         <div id="quest-bar-3" class="quest-bar" role="progressbar" aria-label="Giải 4 lần 3×3" aria-valuemin="0" aria-valuemax="4" aria-valuenow="0"><span></span></div>
-        <p><strong id="quest-count-other"></strong> Giải 1 lần các khối còn lại</p>
-        <div id="quest-bar-other" class="quest-bar" role="progressbar" aria-label="Giải 1 lần các khối còn lại" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0"><span></span></div>
+        <p><strong id="quest-count-other"></strong> Giải 1 khối khác</p>
+        <div id="quest-bar-other" class="quest-bar" role="progressbar" aria-label="Giải 1 khối khác" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0"><span></span></div>
       </div>
-      <p class="quest-row"><strong id="quest-time-limit"></strong> Hoàn thành một phiên Time Limit ở chế độ bất kỳ</p>
+      <p class="quest-row"><strong id="quest-time-limit"></strong> Hoàn thành 1 lượt Time Limit</p>
       <p class="quest-row"><strong id="quest-online-status"></strong> Online 10 phút · <span id="quest-online-time"></span></p>
     </div>
   </div>
@@ -38,17 +38,16 @@
   <button id="cloud-use-server" type="button" hidden>Dùng bản server, bỏ thay đổi đang xung đột</button>
 </section><button id="player-edit" type="button" hidden>Đặt / đổi tên</button><fieldset id="move-controls" disabled><legend>Điều khiển</legend>
 <p class="hint basic-keys">
-  <span>Phím cơ bản: U/R/L/F/D/B</span>
-  <span>Bấm Shift + R: R'</span>
-  <span>Bấm Alt + R: R2</span>
-  <span>Bấm x/y/z : thay đổi góc nhìn mặt</span>
-  <span>Bấm M/E/S: xoay giữa</span>
+  <span>Mặt: U/R/L/F/D/B</span>
+  <span>Shift: đảo (R') · Alt: đôi (R2)</span>
+  <span>x/y/z: góc nhìn · M/E/S: lớp giữa</span>
 </p>
 <button id="key-settings-open" type="button">⌘ &nbsp; Cài đặt phím</button><p id="key-storage-status" role="status"></p>
-<label class="view-toggle"><input id="view-keys" type="checkbox" /> Khóa xoay phím</label><p id="view-key-map" role="status">Phím theo hệ trục khối</p>
-<details id="workspace-tools"><summary>Điều khiển nâng cao</summary>
+<label class="view-toggle"><input id="view-keys" type="checkbox" /> Khóa xoay phím</label>
+<details id="workspace-tools"><summary>Nâng cao</summary>
+<p id="view-key-map" role="status"></p>
 <label class="view-toggle"><input id="skin-low-fx" type="checkbox" /> Giảm hiệu ứng &amp; âm thanh</label>
-        <div class="toolbar"><label for="speed">Thời gian/nước</label><input id="speed" type="range" min="30" max="100" value="40" step="10" /><output id="speed-value" for="speed">40 ms</output>
+        <div class="toolbar"><label for="speed">Tốc độ xoay</label><input id="speed" type="range" min="30" max="100" value="40" step="10" /><output id="speed-value" for="speed">40 ms</output>
         <label><input id="instant" type="checkbox" /> Tức thì</label></div>
 </details></fieldset></aside>
 <section class="solve-space" aria-label="Không gian giải Rubik">
@@ -56,23 +55,15 @@
         <option value="2">2×2</option><option value="3" selected>3×3</option><option value="4">4×4</option>
         <option value="5">5×5</option><option value="6">6×6</option><option value="7">7×7</option>
         <option value="8">8×8</option><option value="9">9×9</option><option value="10">10×10</option>
-      </select></div><p id="scramble-text" aria-live="polite"></p><div class="toolbar-actions"><button id="coach-open" type="button">Học với scramble này</button><button id="reset" type="button">Đặt lại</button></div></div>
-<section id="viewport" aria-label="Cảnh Rubik 3D"><p id="loading" role="status">Đang khởi tạo cảnh 3D…</p></section>
-<p class="gesture-hint">Chuột trái xoay Rubik <span>·</span> Chuột phải xoay góc nhìn <span>·</span> Cuộn để thu phóng</p><p id="context-message" role="status" hidden></p>
+      </select></div><p id="scramble-text" aria-live="polite"></p><div class="toolbar-actions"><button id="coach-open" type="button">Học scramble này</button><button id="reset" type="button">Đặt lại</button></div></div>
+<section id="viewport" aria-label="Cảnh Rubik 3D"><p id="loading" role="status">Đang tải 3D…</p></section>
+<p class="gesture-hint">Chuột trái: xoay <span>·</span> Chuột phải: góc nhìn <span>·</span> Cuộn: thu phóng</p><p id="context-message" role="status" hidden></p>
 <section class="timer-panel" aria-label="Đồng hồ giải"><div class="time-display"><span class="eyebrow">THỜI GIAN</span><output id="timer-readout" aria-label="Thời gian">0.00</output></div><div class="timer-actions"><p id="timer-phase" role="status" aria-live="polite">Chờ scramble</p><div><button id="timer-start" type="button">Chuẩn bị scramble</button><button id="timer-cancel" type="button" disabled>Hủy lượt</button></div><p id="timer-message" role="status"></p></div></section>
-<div class="shortcut-strip"><span><kbd>Space</kbd> chuẩn bị / bắt đầu</span><span><kbd>Esc</kbd> hủy lượt</span></div>
+<div class="shortcut-strip"><span><kbd>Space</kbd> trộn / bắt đầu</span><span><kbd>Esc</kbd> hủy</span></div>
 </section><div class="practice-community">
 <div class="shared-community-chat" data-community-chat></div>
-<aside class="leaderboard-panel" aria-label="Bảng xếp hạng"><h2>Bảng xếp hạng</h2><p id="player-label"></p><label for="leaderboard-size">Khối</label> <select id="leaderboard-size"><option value="2">2×2</option><option value="3" selected>3×3×3</option></select><table class="leaderboard-table"><thead><tr><th scope="col">Hạng</th><th scope="col">Tên</th><th scope="col">Thời gian</th></tr></thead><tbody id="leaderboard-rows"></tbody></table>
-<details id="weekly-board"><summary>Bảng xếp hạng tuần</summary>
-  <div class="toolbar">
-    <label for="weekly-size">Khối</label><select id="weekly-size"></select>
-    <label for="weekly-period">Tuần</label><select id="weekly-period"><option value="current">Tuần này</option><option value="previous">Tuần trước</option></select>
-  </div>
-  <table class="leaderboard-table"><thead><tr><th scope="col">Hạng</th><th scope="col">Tên</th><th scope="col">Thời gian</th><th scope="col">Thưởng</th></tr></thead><tbody id="weekly-rows"></tbody></table>
-  <p id="weekly-status" class="hint" role="status"></p>
-</details><p id="leaderboard-message" role="status">Đang kết nối phòng…</p></aside></div></div>
-<footer><span id="cube-description" aria-live="polite">Rubik 3×3 · Trạng thái đã giải</span><span id="engine-version"></span></footer>
+<aside class="leaderboard-panel" aria-label="Bảng xếp hạng"><h2>Bảng xếp hạng</h2><p id="player-label"></p><label for="leaderboard-size">Khối</label> <select id="leaderboard-size"><option value="2">2×2</option><option value="3" selected>3×3</option></select><table class="leaderboard-table"><thead><tr><th scope="col">Hạng</th><th scope="col">Tên</th><th scope="col">Thời gian</th></tr></thead><tbody id="leaderboard-rows"></tbody></table><p id="leaderboard-message" role="status">Đang kết nối phòng…</p></aside></div></div>
+<footer><span id="cube-description" aria-live="polite">Rubik 3×3 · Đã giải</span><span id="engine-version"></span></footer>
     </main>
     <dialog id="shop-dialog" aria-labelledby="shop-title">
       <div class="shop-heading">
@@ -96,7 +87,7 @@
     <dialog id="key-settings" aria-labelledby="key-settings-title">
       <h2 id="key-settings-title">Cài đặt bàn phím</h2>
       <div class="toolbar key-file-actions"><button id="key-reset" type="button">Khôi phục mặc định</button><button id="key-export" type="button">Xuất JSON</button><label>Nhập JSON <input id="key-import" type="file" accept=".json,application/json" /></label><button id="key-settings-close" type="button">Đóng</button></div>
-      <p>Shift đảo chiều, Alt quay đôi. W và hàng số dành cho wide/lớp. Hồ sơ mặc định luôn được giữ nguyên.</p>
+      <p>Shift: đảo chiều · Alt: quay đôi · W / số: wide &amp; lớp.</p>
       <div class="toolbar"><label for="key-profile">Hồ sơ</label><select id="key-profile"></select><button id="key-profile-delete" type="button">Xóa hồ sơ</button></div>
       <form id="key-profile-form" class="toolbar"><input id="key-profile-name" aria-label="Tên hồ sơ mới" maxlength="40" placeholder="Tên hồ sơ mới" required /><button>Tạo bản sao</button></form>
       <form id="key-add-move" class="toolbar"><input id="key-move" aria-label="Nước cần gán" placeholder="Nước cần gán, ví dụ Rw, 3R" required /><button>Thêm nước vào danh sách</button></form>
@@ -106,7 +97,7 @@
     </dialog>
     <dialog id="timer-cancel-dialog" aria-labelledby="timer-cancel-title">
       <h2 id="timer-cancel-title">Hủy lượt giải?</h2>
-      <p>Đồng hồ vẫn chạy khi hộp thoại mở. Hết inspection vẫn bị DNF. Xác nhận hủy sẽ bỏ lượt và tạo scramble mới; Space để bắt đầu inspection.</p>
+      <p>Đồng hồ vẫn chạy khi mở hộp này; hết inspection vẫn bị DNF. Xác nhận sẽ bỏ lượt và tạo scramble mới.</p>
       <button id="timer-keep" type="button">Tiếp tục lượt</button><button id="timer-confirm-cancel" type="button">Xác nhận hủy</button>
     </dialog>
     <dialog id="player-dialog" class="account-modal" aria-labelledby="player-title">
@@ -114,7 +105,7 @@
         <div class="account-modal-badge" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg></div>
         <div>
           <h2 id="player-title">Tên của bạn trong phòng</h2>
-          <p class="account-modal-sub">Tên và kết quả được lưu trên server. Mỗi trình duyệt nhớ một hồ sơ riêng; tên đã có người dùng thì cần chọn tên khác.</p>
+          <p class="account-modal-sub">Tên hiển thị trên bảng xếp hạng và phải là duy nhất.</p>
         </div>
       </div>
       <form id="player-form" class="account-modal-form">
@@ -131,10 +122,10 @@
         <div class="account-modal-badge" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><circle cx="12" cy="8.2" r="4"/><path d="M4.5 19.5c.8-3.6 3.7-5.5 7.5-5.5s6.7 1.9 7.5 5.5z"/></svg></div>
         <div>
           <h2 id="account-title">Hồ sơ của bạn</h2>
-          <p class="account-modal-sub">Quản lý tên hiển thị và bảo mật tài khoản</p>
+          <p class="account-modal-sub">Tên hiển thị và bảo mật</p>
         </div>
       </div>
-      <p id="account-legacy-note" class="account-info-note">Chỉ cần đặt tên duy nhất, không cần email hay mật khẩu. Trình duyệt này tự nhớ hồ sơ. Đổi thiết bị, dùng tab ẩn danh hoặc xóa dữ liệu web sẽ cần tên mới; tên cũ vẫn thuộc hồ sơ cũ.</p>
+      <p id="account-legacy-note" class="account-info-note">Trình duyệt tự nhớ hồ sơ bằng tên duy nhất. Đổi thiết bị, dùng tab ẩn danh hoặc xóa dữ liệu web sẽ cần tên mới; tên cũ vẫn thuộc hồ sơ cũ.</p>
       <div class="account-actions-list">
         <button id="account-rename" type="button" class="account-action-row"><span class="account-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg></span><span class="account-action-label">Đặt / đổi tên</span><span class="account-action-chevron" aria-hidden="true">›</span></button>
         <a id="account-credentials" class="account-action-row" href="/account-access.html?mode=link" hidden><span class="account-action-icon account-action-icon--shield" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg></span><span class="account-action-label">Bảo mật tài khoản</span><span class="account-action-chevron" aria-hidden="true">›</span></a>

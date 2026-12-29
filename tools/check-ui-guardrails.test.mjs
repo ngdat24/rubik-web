@@ -164,3 +164,82 @@ test('keyframes with non-static or cross-file usage get a warning', t => {
   assert.equal(result.status, 0, result.output);
   assert.match(result.output, /WARNING .*frames\.css:1: @keyframes pulse/);
 });
+
+test('intentional single-id removal with a new direct toHaveCount(0) in the same spec warns instead of failing', t => {
+  const { write, run } = fixture(t, {
+    'apps/web/index.html': '<section id="legacy-box"><span id="legacy-item"></span></section>',
+    'apps/web/e2e/feature.spec.ts': [
+      "async function run(page, expect) {",
+      "  await page.locator('#legacy-box summary').click();",
+      "  await expect(page.locator('#legacy-item')).toHaveText('ok');",
+      "  await expect(page.locator('#legacy-item b')).toHaveCount(0);",
+      "}",
+    ].join('\n'),
+  });
+  write('apps/web/index.html', '<main></main>');
+  write('apps/web/e2e/feature.spec.ts', [
+    "async function run(page, expect) {",
+    "  await expect(page.locator('#legacy-box')).toHaveCount(0);",
+    "  await expect(page.locator('#legacy-item')).toHaveCount(0);",
+    "}",
+  ].join('\n'));
+  const result = run();
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /WARNING .*feature\.spec\.ts:2: \[id="legacy-box"\].*Intentional removal asserted via toHaveCount\(0\) at apps\/web\/e2e\/feature\.spec\.ts:2; verify in Playwright\./);
+  assert.match(result.output, /WARNING .*feature\.spec\.ts:3: \[id="legacy-item"\].*Intentional removal asserted via toHaveCount\(0\) at apps\/web\/e2e\/feature\.spec\.ts:3; verify in Playwright\./);
+  assert.doesNotMatch(result.output, /ERROR /);
+});
+
+test('pre-existing negatives, compound or non-direct assertions, other-file negatives, and remaining positive refs still fail', t => {
+  const { write, run } = fixture(t, {
+    'apps/web/index.html': [
+      '<div id="preexisting"></div>',
+      '<div id="list-a"></div><div id="list-b"></div>',
+      '<div id="desc"><span></span></div>',
+      '<div id="tagid"></div>',
+      '<div id="filtered"></div>',
+      '<div id="scoped"></div>',
+      '<div id="unawaited"></div>',
+      '<div id="shared"></div>',
+      '<div id="moved-neg"></div>',
+    ].join(''),
+    'apps/web/e2e/a.spec.ts': [
+      "async function run(page, expect, panel) {",
+      "  await expect(page.locator('#preexisting')).toHaveCount(0);",
+      "  await page.locator('#preexisting').click();",
+      "  await page.locator('#list-a').click();",
+      "  await page.locator('#list-b').click();",
+      "  await page.locator('#desc').click();",
+      "  await page.locator('#tagid').click();",
+      "  await page.locator('#filtered').click();",
+      "  await page.locator('#scoped').click();",
+      "  await page.locator('#unawaited').click();",
+      "  await page.locator('#shared').click();",
+      "  await page.locator('#moved-neg').click();",
+      "}",
+    ].join('\n'),
+    'apps/web/e2e/b.spec.ts': "async function run(page) { await page.locator('#shared').click(); }",
+  });
+  write('apps/web/index.html', '<main></main>');
+  write('apps/web/e2e/a.spec.ts', [
+    "async function run(page, expect, panel) {",
+    "  await expect(page.locator('#preexisting')).toHaveCount(0);",
+    "  await expect(page.locator('#list-a, #list-b')).toHaveCount(0);",
+    "  await expect(page.locator('#desc span')).toHaveCount(0);",
+    "  await expect(page.locator('div#tagid')).toHaveCount(0);",
+    "  await expect(page.locator('#filtered', { hasText: 'x' })).toHaveCount(0);",
+    "  await expect(panel.locator('#scoped')).toHaveCount(0);",
+    "  expect(page.locator('#unawaited')).toHaveCount(0);",
+    "  await expect(page.locator('#shared')).toHaveCount(0);",
+    "}",
+  ].join('\n'));
+  write('apps/web/e2e/other.spec.ts', "async function run(page, expect) { await expect(page.locator('#moved-neg')).toHaveCount(0); }");
+  const result = run();
+  assert.equal(result.status, 1, result.output);
+  for (const id of [
+    'preexisting', 'list-a', 'list-b', 'desc', 'tagid',
+    'filtered', 'scoped', 'unawaited', 'shared', 'moved-neg',
+  ]) {
+    assert.match(result.output, new RegExp(`ERROR .*\\[id="${id}"\\]`));
+  }
+});

@@ -45,7 +45,7 @@ export function attachHistory(history: SolveHistory, getSize: ()=>number, onMuta
     const original=history.entries().find(entry=>entry.solve.id===id)!;
     if(action==='delete')history.delete(id);else history.edit(id,action==='original'?null:action as Penalty);
     onMutation(action==='delete'?original:history.entries().find(entry=>entry.solve.id===id)!,action==='delete');
-    render();persist();status.textContent=action==='delete'?t("Đã xóa lần giải."):t("Đã cập nhật phạt và thống kê; bản ghi gốc được giữ nguyên.");
+    render();persist();status.textContent=action==='delete'?t("Đã xóa lần giải."):t("Đã cập nhật phạt (giữ bản gốc).");
   };
   list.addEventListener('click',click);render();
   const loaded=loadHistory().then(value=>{

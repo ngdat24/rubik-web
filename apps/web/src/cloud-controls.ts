@@ -50,7 +50,7 @@ export function attachCloudHistory(account:CloudAccount|undefined,history:SolveH
       tbody.append(tr);
     }
     if(!rows.length){const td=tbody.insertRow().insertCell();td.colSpan=3;td.textContent=t("Chưa có kết quả.");}
-    message.textContent=t("Top 10 lượt giải · 2×2 / 3×3.");
+    message.textContent='';
   };
   const pull=async()=>{
     const downloaded=new Map<string,Row>();let nextCursor=cursor;
@@ -104,7 +104,7 @@ export function attachCloudHistory(account:CloudAccount|undefined,history:SolveH
       await pull();if(disposed||document.hidden)return;await board();
       const failed=[...pending.values()].find(item=>item.error);resolveButton.hidden=![...pending.values()].some(item=>item.conflict);
       status.textContent=failed?`${t("Một thay đổi chưa đồng bộ: ")}${t(failed.error ?? "")}`:storageError?t("Đã gửi; lưu hàng đợi trên thiết bị gặp lỗi."):t("Đã đồng bộ lịch sử tài khoản.");
-    }catch(error){if(!disposed)status.textContent=error instanceof Error?t(error.message):t("Chưa kết nối được server; kết quả vẫn ở thiết bị.");}
+    }catch(error){if(!disposed){status.textContent=error instanceof Error?t(error.message):t("Chưa kết nối được server; kết quả vẫn ở thiết bị.");if(message.textContent===t("Đang kết nối phòng…"))message.textContent=t("Chưa tải được bảng xếp hạng.");}}
     finally{busy=false;if(!disposed){if(syncAgain){syncAgain=false;queueMicrotask(()=>{void sync();});}}}
   };
   const queue=(entry:HistoryEntry,deleted:boolean,ranked=false)=>{

@@ -146,7 +146,7 @@ test('demo renders, runs moves, changes N/camera and frees old geometries', asyn
   await page.locator('#workspace-tools').evaluate((node:HTMLDetailsElement)=>{node.open=true;});await page.locator('#timer-start').click();
   await expect(page.locator('#scramble-text')).not.toContainText('Chưa có');
   await page.locator('#reset').click();
-  await expect(page.locator('#cube-description')).toContainText('đã giải');
+  await expect(page.locator('#cube-description')).toContainText('Đã giải');
   expect(errors).toEqual([]);
 });
 
@@ -178,7 +178,7 @@ test('recovers after WebGL context loss and supports touch orbit', async ({brows
   })));
   expect(alpha).toBeGreaterThan(0);
   await page.locator('#reset').click();
-  await expect(page.locator('#cube-description')).toContainText('đã giải');
+  await expect(page.locator('#cube-description')).toContainText('Đã giải');
   await context.close();
 });
 

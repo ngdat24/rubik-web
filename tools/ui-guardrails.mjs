@@ -6,6 +6,7 @@ const keyFor = (attribute, value = null) => JSON.stringify([attribute, value]);
 const dataAttribute = name => /^data-[\w-]+$/.test(name);
 const htmlTag = /<[a-z][\w:-]*(?:[^"'<>\x00]|"[^"]*"|'[^']*')*>/gi;
 const htmlAttribute = /([\w:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+const singleIdSelector = /^#([a-zA-Z_\d][\w-]*)$/;
 const templateHole = '\uFFFC';
 
 function visitTs(path, text, visit) {
@@ -48,6 +49,56 @@ function explicitlyAbsent(node) {
     if (matcher === 'toBeAttached' && memberName(current.expression.expression) === 'not') return true;
   }
   return false;
+}
+
+function directZeroIdAssertionKey(node) {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
+  if (node.expression.name.text !== 'toHaveCount') return undefined;
+  if (!node.arguments.length || node.arguments.length > 2) return undefined;
+  const countArg = node.arguments[0];
+  if (!ts.isNumericLiteral(countArg) || countArg.text !== '0') return undefined;
+  if (!ts.isAwaitExpression(node.parent)) return undefined;
+  const expectCall = node.expression.expression;
+  if (!ts.isCallExpression(expectCall) || !ts.isIdentifier(expectCall.expression) || expectCall.expression.text !== 'expect') return undefined;
+  if (expectCall.arguments.length !== 1) return undefined;
+  const locatorCall = expectCall.arguments[0];
+  if (!ts.isCallExpression(locatorCall) || !ts.isPropertyAccessExpression(locatorCall.expression)) return undefined;
+  if (locatorCall.expression.name.text !== 'locator') return undefined;
+  if (!ts.isIdentifier(locatorCall.expression.expression) || locatorCall.expression.expression.text !== 'page') return undefined;
+  if (locatorCall.arguments.length !== 1) return undefined;
+  const selector = stringValue(locatorCall.arguments[0]);
+  const match = selector ? singleIdSelector.exec(selector) : null;
+  return match ? keyFor('id', match[1]) : undefined;
+}
+
+function singleIdAbsenceAssertions(files) {
+  const directZero = new Map();
+  const anyAbsent = new Map();
+  for (const [path, text] of files) {
+    if (!spec(path)) continue;
+    visitTs(path, text, (node, source) => {
+      const directKey = directZeroIdAssertionKey(node);
+      if (directKey) {
+        const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+        const byFile = directZero.get(directKey) ?? new Map();
+        const locs = byFile.get(path) ?? [];
+        locs.push(path + ':' + line);
+        byFile.set(path, locs);
+        directZero.set(directKey, byFile);
+      }
+      if (ts.isCallExpression(node) && memberName(node.expression) === 'locator' && explicitlyAbsent(node)) {
+        const selector = stringValue(node.arguments[0]);
+        const match = selector ? singleIdSelector.exec(selector) : null;
+        if (match) {
+          const key = keyFor('id', match[1]);
+          const filesSet = anyAbsent.get(key) ?? new Set();
+          filesSet.add(path);
+          anyAbsent.set(key, filesSet);
+        }
+      }
+    });
+  }
+  return { directZero, anyAbsent };
 }
 
 function selectorKeys(selector) {
@@ -148,6 +199,8 @@ function displaySelector([attribute, value]) {
 export function checkSelectors(before, after, changed, errors, warnings) {
   const usedOnBase = testSelectors(before, changed);
   const usedNow = testSelectors(after, changed, warnings);
+  const absentOnBase = singleIdAbsenceAssertions(before).anyAbsent;
+  const directZeroNow = singleIdAbsenceAssertions(after).directZero;
   const previous = definitions(before).found;
   const current = definitions(after);
   for (const [key, locations] of usedOnBase) {
@@ -156,10 +209,23 @@ export function checkSelectors(before, after, changed, errors, warnings) {
     const sources = [...previous.get(key)];
     const message = locations.join(', ') + ': ' + displaySelector(selector)
       + ' no longer has a static definition (base: ' + sources.join(', ') + ').';
+    const baseSpecFiles = [...new Set(locations.map(location => location.slice(0, location.lastIndexOf(':'))))];
+    const removalLocations = selector[0] === 'id' && !usedNow.has(key)
+      ? baseSpecFiles.flatMap(path =>
+        absentOnBase.get(key)?.has(path) ? [] : (directZeroNow.get(key)?.get(path) ?? []))
+      : [];
     const possibleDynamicReplacement = [...(current.uncertain.get(selector[0]) ?? [])]
       .some(path => sources.includes(path) || changed.has(path));
-    if (possibleDynamicReplacement) warnings.push(message + ' A dynamic definition may provide it.');
-    else errors.push(message);
+    if (removalLocations.length) {
+      warnings.push(
+        message + ' Intentional removal asserted via toHaveCount(0) at '
+        + removalLocations.join(', ') + '; verify in Playwright.',
+      );
+    } else if (possibleDynamicReplacement) {
+      warnings.push(message + ' A dynamic definition may provide it.');
+    } else {
+      errors.push(message);
+    }
   }
   for (const [key, locations] of usedNow) {
     if (usedOnBase.has(key) || current.found.has(key)) continue;

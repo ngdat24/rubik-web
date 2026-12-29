@@ -7,8 +7,8 @@ test('cube workspace is responsive, uncluttered and keeps cube larger than clock
  await expect(page.locator('#burst,#catch-up')).toHaveCount(0);await expect(page.locator('.timer-actions #scramble')).toHaveCount(0);
  await expect(page.locator('#practice-online,#move-buttons,#algorithm-form,#queue-status')).toHaveCount(0);
  await expect(page.locator('.basic-keys > span')).toHaveText([
-  'Phím cơ bản: U/R/L/F/D/B', "Bấm Shift + R: R'", 'Bấm Alt + R: R2',
-  'Bấm x/y/z : thay đổi góc nhìn mặt', 'Bấm M/E/S: xoay giữa',
+  'Mặt: U/R/L/F/D/B', "Shift: đảo (R') · Alt: đôi (R2)",
+  'x/y/z: góc nhìn · M/E/S: lớp giữa',
  ]);
  await page.locator('#key-settings-open').click();
  const actions=(await page.locator('.key-file-actions').boundingBox())!,profiles=(await page.locator('#key-profile').boundingBox())!;

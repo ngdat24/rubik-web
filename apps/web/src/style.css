@@ -817,6 +817,17 @@ dialog input {
   color: var(--muted);
 }
 
+#leaderboard-message:empty {
+  display: none;
+  margin: 0;
+}
+
+.practice-community .leaderboard-table th:first-child {
+  width: 56px;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
 #player-name {
   display: block;
   width: 100%;

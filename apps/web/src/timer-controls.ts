@@ -42,7 +42,7 @@ export function attachTimer(controller: CubeController, newScramble: () => void|
     if(cancel.disabled!==cancelDisabled)cancel.disabled=cancelDisabled;
     const startText=preparingNext?t('Đang chuẩn bị scramble…'):timer.phase==='finished'||!timer.armed?t("Chuẩn bị scramble"):t("Bắt đầu inspection");
     if(lastStartText!==startText){lastStartText=startText;if(start.textContent!==startText)start.textContent=startText;}
-    const phaseText={idle:timer.armed?t("Sẵn sàng · Space để inspection"):t("Chờ scramble"),inspecting:t("Inspection · nước xoay lớp đầu tiên bắt đầu giải"),solving:t("Đang giải"),finished:t("Đã kết thúc")}[timer.phase];
+    const phaseText={idle:timer.armed?t("Sẵn sàng · Space để inspection"):t("Chờ scramble"),inspecting:t("Inspection · xoay lớp để bắt đầu"),solving:t("Đang giải"),finished:t("Đã kết thúc")}[timer.phase];
     if(lastPhaseText!==phaseText){lastPhaseText=phaseText;if(phaseLabel.textContent!==phaseText)phaseLabel.textContent=phaseText;}
   };
   const show=():void=>{
