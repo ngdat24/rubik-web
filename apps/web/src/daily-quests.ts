@@ -46,7 +46,7 @@ export function mountDailyQuests(account: CloudAccount | undefined): () => void 
   async function refresh(): Promise<void> {
     if (!panel.open || abort.signal.aborted) return;
     if (!account) {
-      status.textContent = t('Đặt tên hồ sơ để xem nhiệm vụ.');
+      status.textContent = t('Đặt tên để xem nhiệm vụ.');
       return;
     }
     const request = ++version;
@@ -56,7 +56,7 @@ export function mountDailyQuests(account: CloudAccount | undefined): () => void 
         signal: AbortSignal.any([abort.signal, AbortSignal.timeout(10000)]),
       });
       if (response.status === 403 && request === version) {
-        status.textContent = t('Đặt tên hồ sơ để xem nhiệm vụ.');
+        status.textContent = t('Đặt tên để xem nhiệm vụ.');
         status.hidden = false;
         return;
       }
@@ -65,7 +65,7 @@ export function mountDailyQuests(account: CloudAccount | undefined): () => void 
       if (request === version && !abort.signal.aborted) show(progress);
     } catch {
       if (request === version && !abort.signal.aborted) {
-        status.textContent = t('Không tải được tiến trình nhiệm vụ.');
+        status.textContent = t('Chưa tải được nhiệm vụ.');
         status.hidden = false;
       }
     }

@@ -8,7 +8,7 @@ interface Pending {solve:Solve;playerId:string|null;rejected?:string}
 class ApiError extends Error {constructor(message:string,readonly status:number){super(message);}}
 export function attachLeaderboard(){
   if(!document.querySelector('meta[name="rubik-lan"]')){
-    document.querySelector('#leaderboard-message')!.textContent=t("Chạy npm.cmd run lan trên máy chủ để mở bảng xếp hạng chung.");
+    document.querySelector('#leaderboard-message')!.textContent=t("Chưa kết nối máy chủ LAN.");
     document.querySelector<HTMLButtonElement>('#player-edit')!.disabled=true;
     return {completed(_solve:Solve){},dispose(){}};
   }
@@ -64,7 +64,7 @@ export function attachLeaderboard(){
         catch(e){if(e instanceof ApiError&&[400,413].includes(e.status)){item.rejected=t(e.message);store(item);continue;}message.textContent=`${t("Kết quả đang chờ gửi: ")}${e instanceof Error?t(e.message):t("Lỗi kết nối")}`;return;}
         pending=pending.filter(p=>p.solve.id!==item.solve.id);try{localStorage.removeItem(prefix+item.solve.id);}catch{message.textContent=t("Đã gửi, nhưng không dọn được hàng đợi trên thiết bị.");return;}
       }
-      await render();const rejected=pending.find(item=>item.rejected);message.textContent=rejected?`${t("Một kết quả chỉ giữ local: ")}${t(rejected.rejected ?? "")}`:t("Đã đồng bộ · top 10 lượt giải.");
+      await render();const rejected=pending.find(item=>item.rejected);message.textContent=rejected?`${t("Một kết quả chỉ giữ local: ")}${t(rejected.rejected ?? "")}`:t("Đã đồng bộ.");
     }catch{if(!disposed)message.textContent=t("Chưa kết nối server LAN · kết quả mới sẽ chờ gửi lại.");}
     finally{busy=false;}
   };

@@ -17,7 +17,6 @@ import {mountChampionFrame} from './champion-frame.js';
 import {mountChampionMotion} from './champion-motion.js';
 import {mountWallet} from './wallet.js';
 import {mountDailyQuests} from './daily-quests.js';
-import {mountWeeklyBoard} from './weekly-board.js';
 import {mountShop} from './shop.js';
 import {mountOnboardingTour} from './onboarding-tour.js';
 import {bindSkinEffects,readSkinLowFx,skinFxKey,skinLayout,skinPalette,skinSurface} from './skin-effects.js';
@@ -129,7 +128,7 @@ try {
   };
   renderer.onMoveAnimated = () => equippedEffects?.play();
   renderer.onIdle = () => {
-    description.textContent = `Rubik ${sizeSelect.value}×${sizeSelect.value} · ${controller!.isSolved() ? t("Trạng thái đã giải") : t("Đang luyện tập")}`;
+    description.textContent = `Rubik ${sizeSelect.value}×${sizeSelect.value} · ${controller!.isSolved() ? t("Đã giải") : t("Đang luyện tập")}`;
   };
   moveControls.disabled = false;
   loading.remove();
@@ -189,7 +188,7 @@ const onSizeChange = (): void => {
     practiceMoves = [];
     syncCoachButton();
     updateAppearance();
-    description.textContent = `Rubik ${size}×${size}${t(" · Trạng thái đã giải")}`;
+    description.textContent = `Rubik ${size}×${size}${t(" · Đã giải")}`;
     scrambleText.textContent = '';
   } catch (error) {
     description.textContent = t("Không dựng được khối. Hãy tải lại trang để thử lại.");
@@ -203,7 +202,7 @@ const onReset = (): void => {
   currentScrambleMoves = [];
   practiceMoves = [];
   syncCoachButton();
-  description.textContent = `Rubik ${sizeSelect.value}×${sizeSelect.value}${t(" · Trạng thái đã giải")}`;
+  description.textContent = `Rubik ${sizeSelect.value}×${sizeSelect.value}${t(" · Đã giải")}`;
   scrambleText.textContent = '';
 };
 const onOpenCoach = (): void => {
@@ -265,7 +264,6 @@ const account=await accountReady;
 if(new URLSearchParams(location.search).get('panel')==='profile')document.querySelector<HTMLButtonElement>('#account-open')?.click();
 const wallet=mountWallet(account);
 const disposeDailyQuests=mountDailyQuests(account);
-const weekly=mountWeeklyBoard();
 const shop=mountShop(account,appearance=>{equippedAppearance=appearance;updateAppearance();},
   ()=>!timerUI?.isRunning(),()=>lowFx.checked,async(size,award)=>{
     const revision=(championRevisions.get(size)??0)+1;championRevisions.set(size,revision);
@@ -288,7 +286,7 @@ if(controller) timerUI=attachTimer(controller,()=>onScramble(newId()),account,
   },()=>false);
 const onPageHide = (event: PageTransitionEvent): void => {
   if (!event.persisted) {pageDisposed=true;livePrometheus?.dispose();disposeCommunityChat();}
-  if (!event.persisted) { championMotion?.dispose(); championFrame?.dispose(); wallet.dispose(); disposeDailyQuests(); weekly.dispose(); shop.dispose(); tour.dispose(); equippedEffects?.dispose(); lowFx.removeEventListener('change',onLowFx); account?.dispose();stopViewLabelTimer(); workspaceTools.removeEventListener('toggle',syncViewLabelTimer); viewKeyToggle.removeEventListener('change',syncViewLabelTimer); document.removeEventListener('visibilitychange',syncViewLabelTimer); timerUI?.dispose(); detachDrag?.(); detachKeyboard?.(); detachMobileXyz?.(); keySettings.dispose(); controller?.dispose(); }
+  if (!event.persisted) { championMotion?.dispose(); championFrame?.dispose(); wallet.dispose(); disposeDailyQuests(); shop.dispose(); tour.dispose(); equippedEffects?.dispose(); lowFx.removeEventListener('change',onLowFx); account?.dispose();stopViewLabelTimer(); workspaceTools.removeEventListener('toggle',syncViewLabelTimer); viewKeyToggle.removeEventListener('change',syncViewLabelTimer); document.removeEventListener('visibilitychange',syncViewLabelTimer); timerUI?.dispose(); detachDrag?.(); detachKeyboard?.(); detachMobileXyz?.(); keySettings.dispose(); controller?.dispose(); }
 };
 window.addEventListener('pagehide', onPageHide);
 if (import.meta.hot) import.meta.hot.dispose(() => {
@@ -297,7 +295,6 @@ if (import.meta.hot) import.meta.hot.dispose(() => {
   championMotion?.dispose();championFrame?.dispose();
   wallet.dispose();
   disposeDailyQuests();
-  weekly.dispose();
   shop.dispose(); tour.dispose();
   equippedEffects?.dispose();
   lowFx.removeEventListener('change',onLowFx);
