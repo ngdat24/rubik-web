@@ -74,6 +74,7 @@ import { mountNavigation } from './navigation.js';
 import { attachDrag } from './drag.js';
 import { attachKeyboard } from './keyboard.js';
 import { createViewFacesReader } from './view-faces-cache.js';
+import { bindShadingToggle, readCubeShadingDisabled } from './cube-shading.js';
 import './learn.css';
 
 const DEMO_LOCK = 'COACH_DEMO_PLAYING';
@@ -89,7 +90,16 @@ const el = (id: string) => document.getElementById(id)!;
 const button = (id: string) => el(id) as HTMLButtonElement;
 
 const viewport = el('viewport');
-const renderer = new CubeRenderer(viewport, { theme: WESTERN_COLORS, optimize: true, fillLightIntensity: 1.2 });
+const renderer = new CubeRenderer(viewport, {
+  theme: WESTERN_COLORS,
+  optimize: true,
+  fillLightIntensity: 1.2,
+  disableShading: readCubeShadingDisabled(),
+});
+const detachShading = bindShadingToggle(
+  document.getElementById('coach-shading') as HTMLButtonElement | null,
+  disabled => renderer.setShadingDisabled(disabled),
+);
 const viewFaces = createViewFacesReader(renderer, () => viewport, () => 3);
 const readViewFaces = () => viewFaces.read();
 const pieceArrow = mountPieceArrow(renderer);
@@ -599,6 +609,8 @@ function renderStaticText(): void {
   button('start-from-scramble').textContent = c.startFromScramble;
   button('start-from-current').textContent = c.startFromCurrent;
   el('scramble-label').textContent = c.scrambleLabel;
+  const shadingBtn = document.getElementById('coach-shading');
+  if (shadingBtn) shadingBtn.textContent = c.disableShadows;
   button('new-scramble').textContent = fullRun
     ? c.cfopNewScramble
     : isPLL
@@ -3473,6 +3485,7 @@ window.addEventListener('pagehide', event => {
     reduced.removeEventListener('change', syncMotion);
     detachKeyboard();
     detachDrag();
+    detachShading();
     unmountHeader?.();
     unmountHeader = undefined;
     pieceArrow.dispose();
