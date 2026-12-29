@@ -7,11 +7,11 @@ import {
 } from './coach/view-notation.js';
 import type { ViewFaces } from './coach/view-notation.js';
 import { CubeController } from '@rubik/controller';
-import { crossSolved, Cube, invert, scrambleAt } from '@rubik/engine';
+import { crossSolved, Cube, invert } from '@rubik/engine';
 import { CubeRenderer, displayMove3x3, viewMove, viewRotation, WESTERN_COLORS } from '@rubik/renderer';
 import type { CameraPose } from '@rubik/renderer';
 import {
-  CFOP_RUN_LESSON_ID, cfopLessonFor, detectCFOPStage, generateCFOPRunScramble,
+  CFOP_RUN_LESSON_ID, cfopLessonFor, detectCFOPStage,
   recordCFOPCompletion, recordCFOPStageAssist, resolveCFOPActiveStage, summarizeCFOPRun,
 } from './coach/cfop-run.js';
 import type { CFOPStage, CFOPStep } from './coach/cfop-run.js';
@@ -25,14 +25,19 @@ import type { CoachLang } from './coach/copy.js';
 import { recognizeF2L } from './coach/f2l-recognition.js';
 import {
   advanceF2LPlan, canProceedToOll, createF2LPlanState, extractF2LPairCheckpoints,
-  F2L_FOUR_PRESETS, F2L_PRESETS, f2lCarryOverHistory, f2lMoveHighlights, f2lNeedsInitialZ2,
-  f2lRestartMoves, generateF2LFourPairsMoves, generateF2LPracticeMoves, isF2LLesson, pickF2LSlot,
+  f2lCarryOverHistory, f2lMoveHighlights, f2lNeedsInitialZ2,
+  f2lRestartMoves, isF2LLesson, pickF2LSlot,
 } from './coach/f2l-ui.js';
 import type { CoachLessonKind, F2LPlanState } from './coach/f2l-ui.js';
 import {
-  cfopMoves, clearHandoffIfCommitted, clearTabProgress, readActiveSessionId, readHandoff, readTabBackup, saveActiveSessionId, saveTabBackup,
+  cfopMoves, clearHandoffIfCommitted, clearTabProgress, newCoachSessionId, readActiveSessionId, readHandoff, readTabBackup, saveActiveSessionId, saveTabBackup,
 } from './coach/handoff.js';
 import type { CoachHandoff } from './coach/handoff.js';
+import {
+  generateLiveCFOPRunScramble, generateLiveCrossScramble, generateLiveF2LFourScramble,
+  generateLiveF2LPracticeScramble, generateLiveOLLPracticeScramble, generateLivePLLPracticeScramble,
+  isLegacyCrossFDScramble, isUntouchedLegacySampleRecord, isUsableHandoff,
+} from './coach/live-scrambles.js';
 import { LL_GROUPS } from './coach/ll-cases.js';
 import type { LLCase, LLKind } from './coach/ll-cases.js';
 import {
@@ -49,14 +54,14 @@ import type { LLPracticeMode } from './coach/ll-ui.js';
 import { recognizeOLL } from './coach/oll.js';
 import {
   advanceOLLPlan, buildOLLPracticeScramble, createOLLPlanState, formatEquivalentAufList,
-  generateRandomOLLPractice, isOLLComplete, OLL_CASE_MINI_GRID, OLL_CORNER_CASES, OLL_EDGE_CASES,
+  isOLLComplete, OLL_CASE_MINI_GRID, OLL_CORNER_CASES, OLL_EDGE_CASES,
   ollMoveHighlights, shouldCarryOverToOLL,
 } from './coach/oll-ui.js';
 import type { OLLPlanState } from './coach/oll-ui.js';
 import { recognizePLL } from './coach/pll.js';
 import {
-  advancePLLPlan, buildPLLPracticeScramble, createPLLPlanState, defaultFullPLLScramble,
-  generateRandomPLLPractice, PLL_AUF_CASES, PLL_CASE_GLYPH, PLL_CORNER_CASES, PLL_EDGE_CASES,
+  advancePLLPlan, buildPLLPracticeScramble, createPLLPlanState,
+  PLL_AUF_CASES, PLL_CASE_GLYPH, PLL_CORNER_CASES, PLL_EDGE_CASES,
   pllMoveHighlights, shouldCarryOverToPLL,
 } from './coach/pll-ui.js';
 import type { PLLPlanState } from './coach/pll-ui.js';
@@ -67,7 +72,6 @@ import type {
 import './theme-tokens.css';
 import { mountNavigation } from './navigation.js';
 import { attachDrag } from './drag.js';
-import { newId } from './id.js';
 import { attachKeyboard } from './keyboard.js';
 import { createViewFacesReader } from './view-faces-cache.js';
 import './learn.css';
@@ -115,14 +119,14 @@ let llChoices: LLCase[] = [];
 let llClusters: string[][] = [];
 let llChunksShown = 0;
 let llWeakEmpty = false;
-let sessionId = newId();
+let sessionId = newCoachSessionId();
 let revision = 0;
 let requestSeq = 0;
 const method = 'cfop';
 let lessonReady = false;
 const targetCenter = 0; // White
 const frontCenter = 2; // Green
-let scrambleMoves: string[] = ['F', 'D'];
+let scrambleMoves: string[] = [];
 let userMoves: string[] = [];
 let assistance: 0 | 1 | 2 | 3 = 0;
 let maxAssistanceUsed: 0 | 1 | 2 | 3 = 0;
@@ -504,17 +508,17 @@ function renderHubTracks(): void {
           if (track.id === 'cfop-ll-trainer' && !llTrainer) {
             enterLLTrainerLesson();
           } else if (track.id === 'cfop-run' && (llTrainer || !fullRun)) {
-            enterCFOPRunLesson();
+            enterCFOPRunLesson(!llTrainer);
           } else if (track.id === 'cfop-pll' && (llTrainer || fullRun || lessonKind !== 'pll')) {
-            enterPLLLesson(true, false);
+            enterPLLLesson(!llTrainer, false);
           } else if (track.id === 'cfop-oll' && (llTrainer || fullRun || lessonKind !== 'oll')) {
-            enterOLLLesson(true, false);
+            enterOLLLesson(!llTrainer, false);
           } else if (track.id === 'cfop-f2l-four' && (llTrainer || fullRun || lessonKind !== 'f2l-four')) {
-            enterF2LFourLesson(true);
+            enterF2LFourLesson(!llTrainer);
           } else if (track.id === 'cfop-f2l' && (llTrainer || fullRun || lessonKind !== 'f2l')) {
-            enterF2LLesson(true);
+            enterF2LLesson(!llTrainer);
           } else if (track.id === 'cfop-cross' && (llTrainer || fullRun || lessonKind !== 'cross')) {
-            enterCrossLesson();
+            enterCrossLesson(!llTrainer);
           }
         };
       }
@@ -895,7 +899,7 @@ function renderF2LDrillCheckpoints(busy: boolean): void {
       const start = f2lCarryOverHistory(scrambleMoves, userMoves.slice(0, cp.startMoveIndex));
       applySessionState({
         lesson: lessonKind,
-        sessionId: newId(),
+        sessionId: newCoachSessionId(),
         scramble: start.scramble,
         moves: start.moves,
         resetCamera: false,
@@ -2264,7 +2268,7 @@ function startFreshF2LLesson(scramble: string[], solo = false, preferredSlotId?:
   applySessionState({
     fullRun: false,
     lesson: 'f2l',
-    sessionId: newId(),
+    sessionId: newCoachSessionId(),
     scramble,
     moves: ['z2'],
     selfPractice: solo,
@@ -2280,7 +2284,7 @@ function startFreshF2LFourLesson(scramble: string[], solo = false, preferredSlot
   applySessionState({
     fullRun: false,
     lesson: 'f2l-four',
-    sessionId: newId(),
+    sessionId: newCoachSessionId(),
     scramble,
     moves: ['z2'],
     selfPractice: solo,
@@ -2294,14 +2298,14 @@ function startFreshF2LFourLesson(scramble: string[], solo = false, preferredSlot
 function enterF2LLesson(keepSolvedCross = true): void {
   pendingHandoff = undefined;
   const cube = controller.cube;
-  if (keepSolvedCross && !cube.isSolved()) {
+  if (keepSolvedCross && !llTrainer && !isLegacyCrossFDScramble(scrambleMoves, sessionId) && !cube.isSolved()) {
     const rec = recognizeF2L(cube.state, targetCenter);
     if (rec.crossSolved && !rec.f2lSolved) {
       const start = f2lCarryOverHistory(scrambleMoves, userMoves);
       applySessionState({
         fullRun: false,
         lesson: 'f2l',
-        sessionId: newId(),
+        sessionId: newCoachSessionId(),
         scramble: start.scramble,
         moves: start.moves,
         resetCamera: false,
@@ -2313,20 +2317,20 @@ function enterF2LLesson(keepSolvedCross = true): void {
       return;
     }
   }
-  startFreshF2LLesson(F2L_PRESETS.top.moves, false, F2L_PRESETS.top.goal);
+  startFreshF2LLesson(generateLiveF2LPracticeScramble(scrambleMoves), false);
 }
 
 function enterF2LFourLesson(keepSolvedCross = true): void {
   pendingHandoff = undefined;
   const cube = controller.cube;
-  if (keepSolvedCross && !cube.isSolved()) {
+  if (keepSolvedCross && !llTrainer && !isLegacyCrossFDScramble(scrambleMoves, sessionId) && !cube.isSolved()) {
     const rec = recognizeF2L(cube.state, targetCenter);
     if (rec.crossSolved && !rec.f2lSolved) {
       const start = f2lCarryOverHistory(scrambleMoves, userMoves);
       applySessionState({
         fullRun: false,
         lesson: 'f2l-four',
-        sessionId: newId(),
+        sessionId: newCoachSessionId(),
         scramble: start.scramble,
         moves: start.moves,
         resetCamera: false,
@@ -2338,7 +2342,7 @@ function enterF2LFourLesson(keepSolvedCross = true): void {
       return;
     }
   }
-  startFreshF2LFourLesson(F2L_FOUR_PRESETS.balanced.moves, false);
+  startFreshF2LFourLesson(generateLiveF2LFourScramble(scrambleMoves), false);
 }
 
 /** Start a fresh OLL lesson. `scramble` (from `ollPreset`) already includes `z2` — keep `moves: []`. */
@@ -2347,7 +2351,7 @@ function startFreshOLLLesson(scramble: string[], solo = false): void {
   applySessionState({
     fullRun: false,
     lesson: 'oll',
-    sessionId: newId(),
+    sessionId: newCoachSessionId(),
     scramble,
     moves: [],
     selfPractice: solo,
@@ -2360,12 +2364,12 @@ function startFreshOLLLesson(scramble: string[], solo = false): void {
 function enterOLLLesson(keepSolvedF2L = true, keepSolvedCube = false): void {
   pendingHandoff = undefined;
   const cube = controller.cube;
-  if (keepSolvedF2L && shouldCarryOverToOLL(cube, targetCenter, frontCenter, keepSolvedCube)) {
+  if (keepSolvedF2L && !llTrainer && !isLegacyCrossFDScramble(scrambleMoves, sessionId) && shouldCarryOverToOLL(cube, targetCenter, frontCenter, keepSolvedCube)) {
     const start = f2lCarryOverHistory(scrambleMoves, userMoves);
     applySessionState({
       fullRun: false,
       lesson: 'oll',
-      sessionId: newId(),
+      sessionId: newCoachSessionId(),
       scramble: start.scramble,
       moves: start.moves,
       resetCamera: false,
@@ -2376,7 +2380,7 @@ function enterOLLLesson(keepSolvedF2L = true, keepSolvedCube = false): void {
     });
     return;
   }
-  const picked = buildOLLPracticeScramble('edge_l', { auf: 1 });
+  const picked = generateLiveOLLPracticeScramble(scrambleMoves, lastOLLPracticeCase);
   lastOLLPracticeCase = { caseId: picked.caseId, auf: picked.auf };
   startFreshOLLLesson(picked.scramble, false);
 }
@@ -2387,7 +2391,7 @@ function startFreshPLLLesson(scramble: string[], solo = false): void {
   applySessionState({
     fullRun: false,
     lesson: 'pll',
-    sessionId: newId(),
+    sessionId: newCoachSessionId(),
     scramble,
     moves: [],
     selfPractice: solo,
@@ -2400,12 +2404,12 @@ function startFreshPLLLesson(scramble: string[], solo = false): void {
 function enterPLLLesson(keepSolvedOLL = true, keepSolvedCube = false): void {
   pendingHandoff = undefined;
   const cube = controller.cube;
-  if (keepSolvedOLL && shouldCarryOverToPLL(cube, targetCenter, frontCenter, keepSolvedCube)) {
+  if (keepSolvedOLL && !llTrainer && !isLegacyCrossFDScramble(scrambleMoves, sessionId) && shouldCarryOverToPLL(cube, targetCenter, frontCenter, keepSolvedCube)) {
     const start = f2lCarryOverHistory(scrambleMoves, userMoves);
     applySessionState({
       fullRun: false,
       lesson: 'pll',
-      sessionId: newId(),
+      sessionId: newCoachSessionId(),
       scramble: start.scramble,
       moves: start.moves,
       resetCamera: false,
@@ -2416,16 +2420,17 @@ function enterPLLLesson(keepSolvedOLL = true, keepSolvedCube = false): void {
     });
     return;
   }
+  const picked = generateLivePLLPracticeScramble(scrambleMoves);
   lastPLLPracticeCase = undefined;
-  startFreshPLLLesson(defaultFullPLLScramble(), false);
+  startFreshPLLLesson(picked.scramble, false);
 }
 
 function startFreshCFOPRun(scramble?: string[], solo = false): void {
   pendingHandoff = undefined;
   applySessionState({
     fullRun: true,
-    sessionId: newId(),
-    scramble: scramble ?? generateCFOPRunScramble(newId()),
+    sessionId: newCoachSessionId(),
+    scramble: scramble ?? generateLiveCFOPRunScramble(scrambleMoves),
     moves: ['z2'],
     selfPractice: solo,
     keepRevision: 0,
@@ -2434,13 +2439,49 @@ function startFreshCFOPRun(scramble?: string[], solo = false): void {
   });
 }
 
-function enterCFOPRunLesson(): void {
+function enterCFOPRunLesson(keepUnsolvedCross = false): void {
+  pendingHandoff = undefined;
+  const cube = controller.cube;
+  if (keepUnsolvedCross && !llTrainer && !isLegacyCrossFDScramble(scrambleMoves, sessionId) && !cube.isSolved()
+    && detectCFOPStage(cube.state, targetCenter, frontCenter) === 'cross') {
+    const start = f2lCarryOverHistory(scrambleMoves, userMoves);
+    applySessionState({
+      fullRun: true,
+      sessionId: newCoachSessionId(),
+      scramble: start.scramble,
+      moves: start.moves,
+      resetCamera: false,
+      selfPractice: false,
+      keepRevision: 0,
+      maxAssist: 0,
+      completed: [],
+    });
+    return;
+  }
   startFreshCFOPRun();
 }
 
-function enterCrossLesson(): void {
+function enterCrossLesson(keepUnsolvedCross = false): void {
   pendingHandoff = undefined;
-  startFreshLesson(['F', 'D'], false);
+  const cube = controller.cube;
+  if (keepUnsolvedCross && !llTrainer && !isLegacyCrossFDScramble(scrambleMoves, sessionId) && !cube.isSolved()
+    && !crossSolved(cube.state, whiteFaceIndex(cube))) {
+    const start = f2lCarryOverHistory(scrambleMoves, userMoves);
+    applySessionState({
+      fullRun: false,
+      lesson: 'cross',
+      sessionId: newCoachSessionId(),
+      scramble: start.scramble,
+      moves: start.moves,
+      resetCamera: false,
+      selfPractice: false,
+      keepRevision: 0,
+      maxAssist: 0,
+      completed: [],
+    });
+    return;
+  }
+  startFreshLesson(generateLiveCrossScramble(scrambleMoves), false);
 }
 
 function loadLLCase(item: LLCase, rotation: number, offset: number, keepRound = false): void {
@@ -2550,18 +2591,8 @@ function startLLDemo(): void {
   }
 }
 
-function generateUnsolvedCrossScramble(): string[] {
-  for (let i = 0; i < 32; i++) {
-    const moves = scrambleAt(newId(), 3, i);
-    const cube = new Cube(3).applyMoves(moves);
-    cube.applyMove('z2');
-    if (!crossSolved(cube.state, whiteFaceIndex(cube))) return moves;
-  }
-  return ['R', 'U', 'F', 'D', "L'"];
-}
-
 // The v1 CFOP record stores the initial z2 before any player moves for pre-z2 scrambles.
-// Carried-over F2L sessions bake the full history into scrambleMoves and start with userMoves = [].
+// Carried-over sessions bake the full history into scrambleMoves and start with userMoves = [].
 function lastPlayerMove(): string | undefined {
   if (userMoves.length === 0) return undefined;
   if (fullRun) {
@@ -2569,9 +2600,7 @@ function lastPlayerMove(): string | undefined {
     return userMoves.length === 1 && hasInitialZ2 ? undefined : userMoves.at(-1);
   }
   if (lessonKind === 'oll' || lessonKind === 'pll') return userMoves.at(-1);
-  const hasInitialZ2 = isF2LLesson(lessonKind)
-    ? f2lNeedsInitialZ2(scrambleMoves, userMoves, targetCenter)
-    : userMoves[0] === 'z2';
+  const hasInitialZ2 = f2lNeedsInitialZ2(scrambleMoves, userMoves, targetCenter);
   return userMoves.length === 1 && hasInitialZ2 ? undefined : userMoves.at(-1);
 }
 
@@ -2580,7 +2609,7 @@ function startFreshLesson(moves: string[], solo = false): void {
   applySessionState({
     fullRun: false,
     lesson: 'cross',
-    sessionId: newId(),
+    sessionId: newCoachSessionId(),
     scramble: moves,
     moves: ['z2'],
     selfPractice: solo,
@@ -3052,16 +3081,16 @@ button('new-scramble').onclick = () => {
     return;
   }
   if (lessonKind === 'pll') {
-    const picked = generateRandomPLLPractice('full');
+    const picked = generateLivePLLPracticeScramble(scrambleMoves);
     lastPLLPracticeCase = undefined;
     startFreshPLLLesson(picked.scramble, false);
   } else if (lessonKind === 'oll') {
-    const picked = generateRandomOLLPractice('all');
+    const picked = generateLiveOLLPracticeScramble(scrambleMoves, lastOLLPracticeCase);
     lastOLLPracticeCase = { caseId: picked.caseId, auf: picked.auf };
     startFreshOLLLesson(picked.scramble, false);
-  } else if (lessonKind === 'f2l-four') startFreshF2LFourLesson(generateF2LFourPairsMoves(), false);
-  else if (lessonKind === 'f2l') startFreshF2LLesson(generateF2LPracticeMoves(), false);
-  else startFreshLesson(generateUnsolvedCrossScramble(), false);
+  } else if (lessonKind === 'f2l-four') startFreshF2LFourLesson(generateLiveF2LFourScramble(scrambleMoves), false);
+  else if (lessonKind === 'f2l') startFreshF2LLesson(generateLiveF2LPracticeScramble(scrambleMoves), false);
+  else startFreshLesson(generateLiveCrossScramble(scrambleMoves), false);
 };
 button('coach-next-f2l').onclick = () => enterF2LFourLesson(true);
 button('coach-next-oll').onclick = () => {
@@ -3084,7 +3113,7 @@ button('coach-next-pll').onclick = () => {
 };
 button('coach-next-cfop').onclick = () => {
   if (demo || renderer.isAnimating || !controller.inputEnabled) return;
-  enterCFOPRunLesson();
+  enterCFOPRunLesson(false);
 };
 button('coach-blind-next').onclick = () => {
   if (fullRun) {
@@ -3092,16 +3121,16 @@ button('coach-blind-next').onclick = () => {
     return;
   }
   if (lessonKind === 'pll') {
-    const picked = generateRandomPLLPractice('full');
+    const picked = generateLivePLLPracticeScramble(scrambleMoves);
     lastPLLPracticeCase = undefined;
     startFreshPLLLesson(picked.scramble, true);
   } else if (lessonKind === 'oll') {
-    const picked = generateRandomOLLPractice('all');
+    const picked = generateLiveOLLPracticeScramble(scrambleMoves, lastOLLPracticeCase);
     lastOLLPracticeCase = { caseId: picked.caseId, auf: picked.auf };
     startFreshOLLLesson(picked.scramble, true);
-  } else if (lessonKind === 'f2l-four') startFreshF2LFourLesson(generateF2LFourPairsMoves(), true);
-  else if (lessonKind === 'f2l') startFreshF2LLesson(generateF2LPracticeMoves(), true);
-  else startFreshLesson(generateUnsolvedCrossScramble(), true);
+  } else if (lessonKind === 'f2l-four') startFreshF2LFourLesson(generateLiveF2LFourScramble(scrambleMoves), true);
+  else if (lessonKind === 'f2l') startFreshF2LLesson(generateLiveF2LPracticeScramble(scrambleMoves), true);
+  else startFreshLesson(generateLiveCrossScramble(scrambleMoves), true);
 };
 
 button('level-0').onclick = () => { void setAssistanceLevel(0); };
@@ -3302,13 +3331,16 @@ button('restart').onclick = () => {
     return;
   }
   const isF2L = isF2LLesson(lessonKind);
+  const crossRestartMoves = scrambleMoves.length > 0 && new Cube(3).applyMoves(scrambleMoves).state[4] !== targetCenter
+    ? []
+    : ['z2'];
   applySessionState({
     fullRun: false,
     lesson: lessonKind,
     scramble: scrambleMoves,
     moves: lessonKind === 'oll' || lessonKind === 'pll'
       ? []
-      : isF2L ? f2lRestartMoves(scrambleMoves, userMoves, targetCenter) : ['z2'],
+      : isF2L ? f2lRestartMoves(scrambleMoves, userMoves, targetCenter) : crossRestartMoves,
     selfPractice,
     preferredSlotId: isF2L ? selectedF2LSlotId : undefined,
     drillSlotId,
@@ -3450,7 +3482,7 @@ window.addEventListener('pagehide', event => {
   }
 });
 
-// Bootstrapping: URL ?lesson=cfop|pll|oll|f2l|f2l-four|cross → Handoff from Home → IndexedDB / Tab Backup → Default starter
+// Bootstrapping: URL ?lesson=cfop|pll|oll|f2l|f2l-four|cross → Handoff from Home → Active IndexedDB / Tab Backup → Live generated scramble
 async function bootstrap(): Promise<void> {
   const rawLesson = (() => {
     try { return new URLSearchParams(location.search).get('lesson'); }
@@ -3474,8 +3506,9 @@ async function bootstrap(): Promise<void> {
   mountSharedHeader();
   renderStaticText();
   const handoff = readHandoff();
+  const usableHandoff = isUsableHandoff(handoff) ? handoff : undefined;
   const tabBackup = readTabBackup();
-  const activeId = handoff?.sessionId ?? readActiveSessionId() ?? tabBackup?.sessionId;
+  const activeId = usableHandoff?.sessionId ?? readActiveSessionId() ?? tabBackup?.sessionId;
 
   let stored: ProgressRecord | undefined;
   if (activeId) {
@@ -3494,26 +3527,34 @@ async function bootstrap(): Promise<void> {
     best = tabBackup;
   }
 
+  // Never resurrect untouched legacy sample records (e.g. old F D or F D z2 F' carry-over),
+  // without deleting any stored data.
+  const usableBest = best && !isUntouchedLegacySampleRecord(best) ? best : undefined;
+  const hasFreshHandoff = Boolean(
+    usableHandoff && (!usableBest || usableBest.sessionId !== usableHandoff.sessionId
+      || (usableBest.method === method && usableBest.revision === 0)),
+  );
+
   if (requestedCFOP) {
-    if (best && best.method === method && best.lessonId === CFOP_RUN_LESSON_ID) {
+    if (usableBest && usableBest.method === method && usableBest.lessonId === CFOP_RUN_LESSON_ID) {
       applySessionState({
         fullRun: true,
-        sessionId: best.sessionId,
-        scramble: best.scrambleMoves,
-        moves: best.userMoves,
+        sessionId: usableBest.sessionId,
+        scramble: usableBest.scrambleMoves,
+        moves: usableBest.userMoves,
         selfPractice: false,
-        keepRevision: best.revision,
-        maxAssist: best.assistance,
-        completed: best.completed,
+        keepRevision: usableBest.revision,
+        maxAssist: usableBest.assistance,
+        completed: usableBest.completed,
       });
       return;
     }
-    if (handoff) {
+    if (hasFreshHandoff && usableHandoff) {
       applySessionState({
         fullRun: true,
-        sessionId: handoff.sessionId,
-        scramble: handoff.scrambleMoves,
-        moves: cfopMoves(handoff.scrambleMoves, handoff.userMoves),
+        sessionId: usableHandoff.sessionId,
+        scramble: usableHandoff.scrambleMoves,
+        moves: cfopMoves(usableHandoff.scrambleMoves, usableHandoff.userMoves),
         selfPractice: false,
         keepRevision: 0,
       });
@@ -3524,27 +3565,27 @@ async function bootstrap(): Promise<void> {
   }
 
   if (requestedLesson === 'pll') {
-    if (best && best.method === method && best.lessonId === PLL_LESSON_ID) {
+    if (usableBest && usableBest.method === method && usableBest.lessonId === PLL_LESSON_ID) {
       applySessionState({
         lesson: 'pll',
-        sessionId: best.sessionId,
-        scramble: best.scrambleMoves,
-        moves: best.userMoves,
-        keepRevision: best.revision,
-        maxAssist: best.assistance,
-        completed: best.completed,
+        sessionId: usableBest.sessionId,
+        scramble: usableBest.scrambleMoves,
+        moves: usableBest.userMoves,
+        keepRevision: usableBest.revision,
+        maxAssist: usableBest.assistance,
+        completed: usableBest.completed,
       });
       return;
     }
-    if (handoff) {
-      const moves = cfopMoves(handoff.scrambleMoves, handoff.userMoves);
-      const probe = new Cube(3).applyMoves([...handoff.scrambleMoves, ...moves]);
+    if (usableHandoff) {
+      const moves = cfopMoves(usableHandoff.scrambleMoves, usableHandoff.userMoves);
+      const probe = new Cube(3).applyMoves([...usableHandoff.scrambleMoves, ...moves]);
       const rec = recognizePLL(probe.state, targetCenter, frontCenter);
-      if (rec.f2lSolved && rec.ollSolved) {
-        const start = f2lCarryOverHistory(handoff.scrambleMoves, moves);
+      if (rec.f2lSolved && rec.ollSolved && !probe.isSolved()) {
+        const start = f2lCarryOverHistory(usableHandoff.scrambleMoves, moves);
         applySessionState({
           lesson: 'pll',
-          sessionId: handoff.sessionId,
+          sessionId: usableHandoff.sessionId,
           scramble: start.scramble,
           moves: start.moves,
           keepRevision: 0,
@@ -3552,33 +3593,49 @@ async function bootstrap(): Promise<void> {
         return;
       }
     }
+    if (usableBest && !isLegacyCrossFDScramble(usableBest.scrambleMoves, usableBest.sessionId)) {
+      const moves = usableBest.method === method ? usableBest.userMoves : cfopMoves(usableBest.scrambleMoves, usableBest.userMoves);
+      const probe = new Cube(3).applyMoves([...usableBest.scrambleMoves, ...moves]);
+      if (shouldCarryOverToPLL(probe, targetCenter, frontCenter, false)) {
+        const start = f2lCarryOverHistory(usableBest.scrambleMoves, moves);
+        applySessionState({
+          lesson: 'pll',
+          sessionId: newCoachSessionId(),
+          scramble: start.scramble,
+          moves: start.moves,
+          keepRevision: 0,
+        });
+        return;
+      }
+    }
+    const picked = generateLivePLLPracticeScramble();
     lastPLLPracticeCase = undefined;
-    startFreshPLLLesson(defaultFullPLLScramble(), false);
+    startFreshPLLLesson(picked.scramble, false);
     return;
   }
 
   if (requestedLesson === 'oll') {
-    if (best && best.method === method && best.lessonId === OLL_LESSON_ID) {
+    if (usableBest && usableBest.method === method && usableBest.lessonId === OLL_LESSON_ID) {
       applySessionState({
         lesson: 'oll',
-        sessionId: best.sessionId,
-        scramble: best.scrambleMoves,
-        moves: best.userMoves,
-        keepRevision: best.revision,
-        maxAssist: best.assistance,
-        completed: best.completed,
+        sessionId: usableBest.sessionId,
+        scramble: usableBest.scrambleMoves,
+        moves: usableBest.userMoves,
+        keepRevision: usableBest.revision,
+        maxAssist: usableBest.assistance,
+        completed: usableBest.completed,
       });
       return;
     }
-    if (handoff) {
-      const moves = cfopMoves(handoff.scrambleMoves, handoff.userMoves);
-      const probe = new Cube(3).applyMoves([...handoff.scrambleMoves, ...moves]);
+    if (usableHandoff) {
+      const moves = cfopMoves(usableHandoff.scrambleMoves, usableHandoff.userMoves);
+      const probe = new Cube(3).applyMoves([...usableHandoff.scrambleMoves, ...moves]);
       const rec = recognizeOLL(probe.state, targetCenter, frontCenter);
-      if (rec.f2lSolved) {
-        const start = f2lCarryOverHistory(handoff.scrambleMoves, moves);
+      if (rec.f2lSolved && !rec.ollSolved && !probe.isSolved()) {
+        const start = f2lCarryOverHistory(usableHandoff.scrambleMoves, moves);
         applySessionState({
           lesson: 'oll',
-          sessionId: handoff.sessionId,
+          sessionId: usableHandoff.sessionId,
           scramble: start.scramble,
           moves: start.moves,
           keepRevision: 0,
@@ -3586,7 +3643,22 @@ async function bootstrap(): Promise<void> {
         return;
       }
     }
-    const picked = buildOLLPracticeScramble('edge_l', { auf: 1 });
+    if (usableBest && !isLegacyCrossFDScramble(usableBest.scrambleMoves, usableBest.sessionId)) {
+      const moves = usableBest.method === method ? usableBest.userMoves : cfopMoves(usableBest.scrambleMoves, usableBest.userMoves);
+      const probe = new Cube(3).applyMoves([...usableBest.scrambleMoves, ...moves]);
+      if (shouldCarryOverToOLL(probe, targetCenter, frontCenter, false)) {
+        const start = f2lCarryOverHistory(usableBest.scrambleMoves, moves);
+        applySessionState({
+          lesson: 'oll',
+          sessionId: newCoachSessionId(),
+          scramble: start.scramble,
+          moves: start.moves,
+          keepRevision: 0,
+        });
+        return;
+      }
+    }
+    const picked = generateLiveOLLPracticeScramble();
     lastOLLPracticeCase = { caseId: picked.caseId, auf: picked.auf };
     startFreshOLLLesson(picked.scramble, false);
     return;
@@ -3594,27 +3666,43 @@ async function bootstrap(): Promise<void> {
 
   if (requestedLesson === 'f2l' || requestedLesson === 'f2l-four') {
     const targetLessonId = requestedLesson === 'f2l-four' ? F2L_FOUR_LESSON_ID : F2L_LESSON_ID;
-    if (best && best.method === method && best.lessonId === targetLessonId) {
+    if (usableBest && usableBest.method === method && usableBest.lessonId === targetLessonId) {
       applySessionState({
         lesson: requestedLesson,
-        sessionId: best.sessionId,
-        scramble: best.scrambleMoves,
-        moves: best.userMoves,
-        keepRevision: best.revision,
-        maxAssist: best.assistance,
-        completed: best.completed,
+        sessionId: usableBest.sessionId,
+        scramble: usableBest.scrambleMoves,
+        moves: usableBest.userMoves,
+        keepRevision: usableBest.revision,
+        maxAssist: usableBest.assistance,
+        completed: usableBest.completed,
       });
       return;
     }
-    if (handoff) {
-      const moves = cfopMoves(handoff.scrambleMoves, handoff.userMoves);
-      const probe = new Cube(3).applyMoves([...handoff.scrambleMoves, ...moves]);
+    if (usableHandoff) {
+      const moves = cfopMoves(usableHandoff.scrambleMoves, usableHandoff.userMoves);
+      const probe = new Cube(3).applyMoves([...usableHandoff.scrambleMoves, ...moves]);
       const rec = recognizeF2L(probe.state, targetCenter);
-      if (rec.crossSolved && (requestedLesson === 'f2l-four' || !rec.f2lSolved)) {
-        const start = f2lCarryOverHistory(handoff.scrambleMoves, moves);
+      if (rec.crossSolved && !rec.f2lSolved && !probe.isSolved()) {
+        const start = f2lCarryOverHistory(usableHandoff.scrambleMoves, moves);
         applySessionState({
           lesson: requestedLesson,
-          sessionId: handoff.sessionId,
+          sessionId: usableHandoff.sessionId,
+          scramble: start.scramble,
+          moves: start.moves,
+          keepRevision: 0,
+        });
+        return;
+      }
+    }
+    if (usableBest && !isLegacyCrossFDScramble(usableBest.scrambleMoves, usableBest.sessionId)) {
+      const moves = usableBest.method === method ? usableBest.userMoves : cfopMoves(usableBest.scrambleMoves, usableBest.userMoves);
+      const probe = new Cube(3).applyMoves([...usableBest.scrambleMoves, ...moves]);
+      const rec = recognizeF2L(probe.state, targetCenter);
+      if (rec.crossSolved && !rec.f2lSolved && !probe.isSolved()) {
+        const start = f2lCarryOverHistory(usableBest.scrambleMoves, moves);
+        applySessionState({
+          lesson: requestedLesson,
+          sessionId: newCoachSessionId(),
           scramble: start.scramble,
           moves: start.moves,
           keepRevision: 0,
@@ -3623,68 +3711,67 @@ async function bootstrap(): Promise<void> {
       }
     }
     if (requestedLesson === 'f2l-four') {
-      startFreshF2LFourLesson(F2L_FOUR_PRESETS.balanced.moves, false);
+      startFreshF2LFourLesson(generateLiveF2LFourScramble(), false);
     } else {
-      startFreshF2LLesson(F2L_PRESETS.top.moves, false, F2L_PRESETS.top.goal);
+      startFreshF2LLesson(generateLiveF2LPracticeScramble(), false);
     }
     return;
   }
 
-  if (handoff && (!best || best.sessionId !== handoff.sessionId ||
-    (best.method === method && best.revision === 0))) {
-    if (handoff.userMoves.length > 0) pendingHandoff = handoff;
+  if (hasFreshHandoff && usableHandoff) {
+    if (usableHandoff.userMoves.length > 0) pendingHandoff = usableHandoff;
     applySessionState({
       lesson: 'cross',
-      sessionId: handoff.sessionId,
-      scramble: handoff.scrambleMoves,
-      moves: cfopMoves(handoff.scrambleMoves, handoff.userMoves),
+      sessionId: usableHandoff.sessionId,
+      scramble: usableHandoff.scrambleMoves,
+      moves: cfopMoves(usableHandoff.scrambleMoves, usableHandoff.userMoves),
       keepRevision: 0,
     });
     return;
   }
 
-  const isBestNonCross = best?.lessonId === F2L_LESSON_ID
-    || best?.lessonId === F2L_FOUR_LESSON_ID
-    || best?.lessonId === OLL_LESSON_ID
-    || best?.lessonId === PLL_LESSON_ID
-    || best?.lessonId === CFOP_RUN_LESSON_ID;
-  if (best && (!requestedLesson || (requestedLesson === 'cross' && !isBestNonCross))) {
+  const isBestNonCross = usableBest?.lessonId === F2L_LESSON_ID
+    || usableBest?.lessonId === F2L_FOUR_LESSON_ID
+    || usableBest?.lessonId === OLL_LESSON_ID
+    || usableBest?.lessonId === PLL_LESSON_ID
+    || usableBest?.lessonId === CFOP_RUN_LESSON_ID;
+  if (usableBest && (!requestedLesson || (requestedLesson === 'cross' && !isBestNonCross))) {
     // Fork the old lesson. Never relabel or overwrite its saved record.
-    const legacy = best.method !== method;
-    if (!legacy && best.lessonId === CFOP_RUN_LESSON_ID) {
+    const legacy = usableBest.method !== method;
+    if (!legacy && usableBest.lessonId === CFOP_RUN_LESSON_ID) {
       applySessionState({
         fullRun: true,
-        sessionId: best.sessionId,
-        scramble: best.scrambleMoves,
-        moves: best.userMoves,
+        sessionId: usableBest.sessionId,
+        scramble: usableBest.scrambleMoves,
+        moves: usableBest.userMoves,
         selfPractice: false,
-        keepRevision: best.revision,
-        maxAssist: best.assistance,
-        completed: best.completed,
+        keepRevision: usableBest.revision,
+        maxAssist: usableBest.assistance,
+        completed: usableBest.completed,
       });
       return;
     }
-    const restoredLesson: CoachLessonKind = !legacy && best.lessonId === PLL_LESSON_ID
+    const restoredLesson: CoachLessonKind = !legacy && usableBest.lessonId === PLL_LESSON_ID
       ? 'pll'
-      : !legacy && best.lessonId === OLL_LESSON_ID
+      : !legacy && usableBest.lessonId === OLL_LESSON_ID
         ? 'oll'
-        : !legacy && best.lessonId === F2L_FOUR_LESSON_ID
+        : !legacy && usableBest.lessonId === F2L_FOUR_LESSON_ID
           ? 'f2l-four'
-          : !legacy && best.lessonId === F2L_LESSON_ID ? 'f2l' : 'cross';
+          : !legacy && usableBest.lessonId === F2L_LESSON_ID ? 'f2l' : 'cross';
     applySessionState({
       fullRun: false,
       lesson: restoredLesson,
-      sessionId: legacy ? newId() : best.sessionId,
-      scramble: best.scrambleMoves,
-      moves: legacy ? cfopMoves(best.scrambleMoves, best.userMoves) : best.userMoves,
-      keepRevision: legacy ? 0 : best.revision,
-      maxAssist: best.assistance,
-      completed: best.completed,
+      sessionId: legacy ? newCoachSessionId() : usableBest.sessionId,
+      scramble: usableBest.scrambleMoves,
+      moves: legacy ? cfopMoves(usableBest.scrambleMoves, usableBest.userMoves) : usableBest.userMoves,
+      keepRevision: legacy ? 0 : usableBest.revision,
+      maxAssist: usableBest.assistance,
+      completed: usableBest.completed,
     });
     return;
   }
 
-  startFreshLesson(['F', 'D'], false);
+  startFreshLesson(generateLiveCrossScramble(), false);
 }
 
 void bootstrap();

@@ -1,6 +1,6 @@
 import {t, language} from './i18n.js';
 import { newId } from './id.js';
-import { writeHandoff } from './coach/handoff.js';
+import { newCoachSessionId, writeHandoff } from './coach/handoff.js';
 import { Cube, ENGINE_VERSION } from '@rubik/engine';
 import { CubeRenderer, viewMove } from '@rubik/renderer';
 import { CubeController } from '@rubik/controller';
@@ -207,7 +207,7 @@ const onReset = (): void => {
 };
 const onOpenCoach = (): void => {
   if (!controller || controller.size !== 3 || timerUI?.isRunning()) return;
-  if (currentScrambleMoves.length > 0 || practiceMoves.length > 0) {
+  if (currentScrambleMoves.length > 0 || (practiceMoves.length > 0 && !controller.cube.isSolved())) {
     let movesToPass = practiceMoves.slice();
     try {
       const replayed = new Cube(3).applyMoves([...currentScrambleMoves, ...movesToPass]);
@@ -215,15 +215,19 @@ const onOpenCoach = (): void => {
     } catch {
       movesToPass = [];
     }
-    const saved = writeHandoff({
-      version: 1,
-      sessionId: newId(),
-      scrambleMoves: currentScrambleMoves.slice(),
-      userMoves: movesToPass,
-    });
-    if (!saved) {
-      description.textContent = t('Không thể chuyển scramble do bộ nhớ tạm trình duyệt đang bị chặn.');
-      return;
+    const handoffScramble = currentScrambleMoves.length > 0 ? currentScrambleMoves.slice() : movesToPass;
+    const handoffUserMoves = currentScrambleMoves.length > 0 ? movesToPass : [];
+    if (handoffScramble.length > 0) {
+      const saved = writeHandoff({
+        version: 1,
+        sessionId: newCoachSessionId(),
+        scrambleMoves: handoffScramble,
+        userMoves: handoffUserMoves,
+      });
+      if (!saved) {
+        description.textContent = t('Không thể chuyển scramble do bộ nhớ tạm trình duyệt đang bị chặn.');
+        return;
+      }
     }
   }
   const target = new URL('/learn.html', location.href);
