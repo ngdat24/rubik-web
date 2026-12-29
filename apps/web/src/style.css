@@ -1235,6 +1235,12 @@ html[data-theme="christmas"] .account-action-row:hover {
   flex-wrap: wrap;
 }
 
+.shading-toggle-btn[aria-pressed="true"] {
+  border-color: var(--tier-blue-border, rgba(56, 189, 248, 0.45));
+  background: var(--tier-blue-bg, rgba(56, 189, 248, 0.14));
+  color: var(--aurora-teal, #38bdf8);
+}
+
 .race-cubes #viewport,
 .race-cubes #opponent-viewport {
   height: clamp(260px, 46vh, 480px);

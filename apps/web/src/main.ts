@@ -20,6 +20,7 @@ import {mountDailyQuests} from './daily-quests.js';
 import {mountShop} from './shop.js';
 import {mountOnboardingTour} from './onboarding-tour.js';
 import {bindSkinEffects,readSkinLowFx,skinFxKey,skinLayout,skinPalette,skinSurface} from './skin-effects.js';
+import {bindShadingToggle,readCubeShadingDisabled} from './cube-shading.js';
 import type {Appearance} from './skin-effects.js';
 import {createViewFacesReader} from './view-faces-cache.js';
 import type {ViewFacesReader} from './view-faces-cache.js';
@@ -30,16 +31,8 @@ let timerUI: ReturnType<typeof attachTimer> | undefined;
 const keySettings = mountKeySettings();
 const workspaceTools=document.querySelector<HTMLDetailsElement>('#workspace-tools')!;
 const viewKeyToggle=document.querySelector<HTMLInputElement>('#view-keys')!;
-const shadingStorageKey='rubik.home.disable-shading';
-const readShadingDisabled=():boolean=>{
-  try {
-    const stored=localStorage.getItem(shadingStorageKey);
-    if(stored!==null)return stored==='1';
-  } catch {/* Keep default when storage is blocked. */}
-  return true;
-};
 const shadingToggle=document.querySelector<HTMLInputElement>('#cube-flat-shading')!;
-shadingToggle.checked=readShadingDisabled();
+shadingToggle.checked=readCubeShadingDisabled();
 const viewLabel=document.querySelector('#view-key-map')!;
 let viewLabelTimer=0;
 let viewFaces:ViewFacesReader|undefined;
@@ -185,11 +178,7 @@ const updateAppearance=()=>{
   renderer.setSurface(surface);
   if (detailed&&equippedAppearance&&!lowFx.checked&&!livePrometheus) equippedEffects=bindSkinEffects(renderer,equippedAppearance);
 };
-const onShadingToggle=()=>{
-  try {localStorage.setItem(shadingStorageKey,shadingToggle.checked?'1':'0');} catch {/* Preference remains applied for this page. */}
-  renderer?.setShadingDisabled(shadingToggle.checked);
-};
-shadingToggle.addEventListener('change',onShadingToggle);
+const detachShading=bindShadingToggle(shadingToggle,disabled=>renderer?.setShadingDisabled(disabled));
 const onLowFx=()=>{
   try {localStorage.setItem(skinFxKey,lowFx.checked?'1':'0');} catch {/* Preference remains applied for this page. */}
   livePrometheus?.setQuality();
@@ -306,7 +295,7 @@ if(controller) timerUI=attachTimer(controller,()=>onScramble(newId()),account,
   },()=>false);
 const onPageHide = (event: PageTransitionEvent): void => {
   if (!event.persisted) {pageDisposed=true;livePrometheus?.dispose();disposeCommunityChat();}
-  if (!event.persisted) { championMotion?.dispose(); championFrame?.dispose(); wallet.dispose(); disposeDailyQuests(); shop.dispose(); tour.dispose(); equippedEffects?.dispose(); lowFx.removeEventListener('change',onLowFx); shadingToggle.removeEventListener('change',onShadingToggle); account?.dispose();stopViewLabelTimer(); workspaceTools.removeEventListener('toggle',syncViewLabelTimer); viewKeyToggle.removeEventListener('change',syncViewLabelTimer); document.removeEventListener('visibilitychange',syncViewLabelTimer); timerUI?.dispose(); detachDrag?.(); detachKeyboard?.(); detachMobileXyz?.(); keySettings.dispose(); controller?.dispose(); }
+  if (!event.persisted) { championMotion?.dispose(); championFrame?.dispose(); wallet.dispose(); disposeDailyQuests(); shop.dispose(); tour.dispose(); equippedEffects?.dispose(); lowFx.removeEventListener('change',onLowFx); detachShading(); account?.dispose();stopViewLabelTimer(); workspaceTools.removeEventListener('toggle',syncViewLabelTimer); viewKeyToggle.removeEventListener('change',syncViewLabelTimer); document.removeEventListener('visibilitychange',syncViewLabelTimer); timerUI?.dispose(); detachDrag?.(); detachKeyboard?.(); detachMobileXyz?.(); keySettings.dispose(); controller?.dispose(); }
 };
 window.addEventListener('pagehide', onPageHide);
 if (import.meta.hot) import.meta.hot.dispose(() => {
@@ -318,7 +307,7 @@ if (import.meta.hot) import.meta.hot.dispose(() => {
   shop.dispose(); tour.dispose();
   equippedEffects?.dispose();
   lowFx.removeEventListener('change',onLowFx);
-  shadingToggle.removeEventListener('change',onShadingToggle);
+  detachShading();
   account?.dispose();
   stopViewLabelTimer();
   workspaceTools.removeEventListener('toggle',syncViewLabelTimer);

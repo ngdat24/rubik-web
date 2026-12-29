@@ -12,6 +12,7 @@ import {attachKeyboard} from './keyboard.js';
 import {mountMobileXyzControls} from './mobile-xyz-controls.js';
 import {createViewFacesReader} from './view-faces-cache.js';
 import type {ViewFacesReader} from './view-faces-cache.js';
+import {bindShadingToggle,readCubeShadingDisabled} from './cube-shading.js';
 import type {Appearance} from './skin-effects.js';
 import {loadEquippedChampion} from './champion-equipped.js';
 import {raceComplete} from '../../../shared/race-rules.mjs';
@@ -34,6 +35,9 @@ document.title='Rubik Lab — '+t('Đấu 1v1');
 main.querySelectorAll(':scope > :not(header)').forEach(element=>element.remove());
 main.insertAdjacentHTML('beforeend',`<div class="duel-layout">
   <div class="duel-main">
+    <div class="duel-display-bar">
+      <button id="duel-shading" type="button" class="duel-shading-btn" aria-pressed="true">${t('Tắt bóng đổ')}</button>
+    </div>
     <section class="duel-panel duel-lobby-card" id="duel-lobby">
       <div class="duel-lobby-top">
         <div class="duel-lobby-title">
@@ -205,9 +209,14 @@ function preferences(){
 
 async function boot(){
   const prefs=preferences();
+  let renderer:CubeRenderer|undefined, opponent:CubeRenderer|undefined;
+  const detachShading=bindShadingToggle(button('duel-shading'),disabled=>{
+    renderer?.setShadingDisabled(disabled);
+    opponent?.setShadingDisabled(disabled);
+  });
   const accountReady=browserAccount(false).catch(()=>undefined);
   const disposeChat=mountCommunityChat(accountReady);
-  window.addEventListener('pagehide',event=>{if(!event.persisted)disposeChat();});
+  window.addEventListener('pagehide',event=>{if(!event.persisted){disposeChat();detachShading();}});
 
   // UI đồng bộ 2 chiều chip <-> select, preset, popover bánh răng và toast (chạy cả trước khi đăng nhập để xem preview mượt)
   let toastTimer=0;
@@ -297,7 +306,7 @@ async function boot(){
   let room:Snapshot|undefined, code='', origin:number|undefined, rendered='', busy=false, draft:Draft={preEvents:[],events:[]};
   let waitingForRematch=false;
   let accessToken='';
-  let renderer:CubeRenderer|undefined, opponent:CubeRenderer|undefined, controller:CubeController|undefined;
+  let controller:CubeController|undefined;
   let viewFaces:ViewFacesReader|undefined;
   let graphics:typeof import('./race-graphics.js');
   let effects:ReturnType<typeof graphics.bindSkinEffects>|undefined, disposed=false, frame=0, lastProgress='', opponentState='';
@@ -326,9 +335,10 @@ async function boot(){
     }
     const duelCube=el('duel-cube');
     const {CubeRenderer,viewMove,attachDrag}=graphics;
-    renderer=new CubeRenderer(duelCube,{optimize:true});
+    const shadingDisabled=readCubeShadingDisabled();
+    renderer=new CubeRenderer(duelCube,{optimize:true,disableShading:shadingDisabled});
     renderer.setSpeed(40);
-    opponent=new CubeRenderer(el('duel-opponent'),{optimize:true});
+    opponent=new CubeRenderer(el('duel-opponent'),{optimize:true,disableShading:shadingDisabled});
     opponent.setSize(size);opponent.setState(solvedState(size));
     controller=new CubeController(renderer,size);controller.lockInput('race');
     viewFaces=createViewFacesReader(renderer,()=>duelCube,()=>controller?.size??size);
@@ -621,7 +631,7 @@ async function boot(){
     if(event.persisted)return;
     disposed=true;clearInterval(timer);stopDraw();
     for(const detach of detachers)detach();
-    effects?.dispose();disposeChampionIce?.();controller?.dispose();opponent?.dispose();wallet.dispose();account.dispose();
+    effects?.dispose();disposeChampionIce?.();controller?.dispose();opponent?.dispose();renderer=undefined;opponent=undefined;wallet.dispose();account.dispose();
   });
 }
 

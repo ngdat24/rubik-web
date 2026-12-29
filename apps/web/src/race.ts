@@ -19,6 +19,7 @@ import {mountCommunityChat} from './community-chat.js';
 import {mountOnboardingTour} from './onboarding-tour.js';
 import {createViewFacesReader} from './view-faces-cache.js';
 import type {ViewFacesReader} from './view-faces-cache.js';
+import {bindShadingToggle,readCubeShadingDisabled} from './cube-shading.js';
 
 interface Run {k:number;endT:number;preEvents:MoveEvent[];events:MoveEvent[]}
 interface Snapshot {
@@ -53,6 +54,11 @@ const stakeSelect=document.querySelector<HTMLSelectElement>('#race-stake');
 const stakeControls=document.querySelector<HTMLElement>('#race-wager-controls');
 let disposed=false,frame=0,poll=0;
 const cleanup:(()=>void)[]=[];
+let activeRenderer:CubeRenderer|undefined, activeOpponentRenderer:CubeRenderer|undefined;
+cleanup.push(bindShadingToggle(document.getElementById('race-shading') as HTMLButtonElement|null,disabled=>{
+  activeRenderer?.setShadingDisabled(disabled);
+  activeOpponentRenderer?.setShadingDisabled(disabled);
+}));
 const tlPbKey=(m:string)=>`rubik.tl.pb.${m}`;
 const readTlPb=(m:string):number|null=>{try{const v=Number(localStorage.getItem(tlPbKey(m)));return Number.isFinite(v)&&v>0?v:null;}catch{return null;}};
 const writeTlPb=(m:string,score:number)=>{try{localStorage.setItem(tlPbKey(m),String(score));}catch{/* Optional PB storage. */}};
@@ -162,11 +168,12 @@ async function boot():Promise<void>{
   const {CubeRenderer,viewMove,attachDrag,bindSkinEffects,readSkinLowFx,skinLayout,skinPalette,skinSurface,
     mountChampionFrame,mountChampionMotion}=await import('./race-graphics.js');
   if(disposed)return;
-  const renderer=new CubeRenderer(viewport,{optimize:true});renderer.setSpeed(40);
+  const renderer=new CubeRenderer(viewport,{optimize:true,disableShading:readCubeShadingDisabled()});renderer.setSpeed(40);
+  activeRenderer=renderer;
   const viewFaces=createViewFacesReader(renderer,()=>viewport,()=>3);
   const controller=new CubeController(renderer);controller.lockInput('race');
   activeViewFaces=viewFaces;activeController=controller;
-  cleanup.push(()=>{activeController=undefined;activeViewFaces=undefined;controller.dispose();});
+  cleanup.push(()=>{activeRenderer=undefined;activeController=undefined;activeViewFaces=undefined;controller.dispose();});
   let championWarning='';
   const championRequest=loadEquippedChampion(account,3).catch(()=>{championWarning=translate('Không tải được quyền nhận Champion.');return undefined;});
   const profileRequest=async(name?:string)=>{
@@ -191,8 +198,8 @@ async function boot():Promise<void>{
   if(champion){renderer.setAppearance(champion.options,controller.cube.state);viewFaces.invalidate();}
   const championMotion=champion?mountChampionMotion(el('viewport'),renderer,controller,champion.sound,()=>!readSkinLowFx()&&!loading,3):undefined;
   cleanup.push(()=>{championMotion?.dispose();championFrame?.dispose();});
-  const opponentRenderer=solo?undefined:new CubeRenderer(el('opponent-viewport'),{optimize:true});
-  if(opponentRenderer){opponentRenderer.setSize(3);opponentRenderer.setState(solvedState(3));cleanup.push(()=>opponentRenderer.dispose());}
+  const opponentRenderer=solo?undefined:new CubeRenderer(el('opponent-viewport'),{optimize:true,disableShading:readCubeShadingDisabled()});
+  if(opponentRenderer){activeOpponentRenderer=opponentRenderer;opponentRenderer.setSize(3);opponentRenderer.setState(solvedState(3));cleanup.push(()=>{activeOpponentRenderer=undefined;opponentRenderer.dispose();});}
   let opponentState='',sentProgress='';
   let opponentDisplay=solvedState(3);
   const skinAbort=new AbortController();
