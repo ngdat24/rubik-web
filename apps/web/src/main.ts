@@ -22,6 +22,8 @@ import {mountShop} from './shop.js';
 import {mountOnboardingTour} from './onboarding-tour.js';
 import {bindSkinEffects,readSkinLowFx,skinFxKey,skinLayout,skinPalette,skinSurface} from './skin-effects.js';
 import type {Appearance} from './skin-effects.js';
+import {createViewFacesReader} from './view-faces-cache.js';
+import type {ViewFacesReader} from './view-faces-cache.js';
 
 let detachDrag: (()=>void) | undefined;
 let timerUI: ReturnType<typeof attachTimer> | undefined;
@@ -30,16 +32,26 @@ const keySettings = mountKeySettings();
 const workspaceTools=document.querySelector<HTMLDetailsElement>('#workspace-tools')!;
 const viewKeyToggle=document.querySelector<HTMLInputElement>('#view-keys')!;
 const viewLabel=document.querySelector('#view-key-map')!;
+let viewLabelTimer=0;
+let viewFaces:ViewFacesReader|undefined;
+const readViewFaces=()=>viewFaces?.read()??renderer!.getViewFaces();
+const stopViewLabelTimer=():void=>{if(viewLabelTimer){clearInterval(viewLabelTimer);viewLabelTimer=0;}};
 const updateViewLabel=()=>{
   if(!workspaceTools.open||document.hidden)return;
   const value=renderer&&!viewKeyToggle.checked
-    ? Object.entries(renderer.getViewFaces()).map(([key,face])=>`${key} → ${face}`).join(' · ')
+    ? Object.entries(readViewFaces()).map(([key,face])=>`${key} → ${face}`).join(' · ')
     : t('Phím theo hệ trục khối');
   if(viewLabel.textContent!==value)viewLabel.textContent=value;
 };
-workspaceTools.addEventListener('toggle',updateViewLabel);
-viewKeyToggle.addEventListener('change',updateViewLabel);
-const viewLabelTimer=window.setInterval(updateViewLabel,150);
+const syncViewLabelTimer=()=>{
+  updateViewLabel();
+  if(!pageDisposed&&workspaceTools.open&&!viewKeyToggle.checked&&!document.hidden){
+    if(!viewLabelTimer)viewLabelTimer=window.setInterval(updateViewLabel,150);
+  }else stopViewLabelTimer();
+};
+workspaceTools.addEventListener('toggle',syncViewLabelTimer);
+viewKeyToggle.addEventListener('change',syncViewLabelTimer);
+document.addEventListener('visibilitychange',syncViewLabelTimer);
 
 let detachKeyboard: (() => void) | undefined;
 let detachMobileXyz: (() => void) | undefined;
@@ -88,13 +100,15 @@ const disableControls = (): void => {
   sizeSelect.disabled = resetButton.disabled = true;
   moveControls.disabled = true;
 };
+const diagnosticsEnabled = new URLSearchParams(location.search).has('diagnostics');
 try {
-  const diagnosticsEnabled = new URLSearchParams(location.search).has('diagnostics');
-  renderer = new CubeRenderer(container, {measurePerformance: diagnosticsEnabled,
+  renderer = new CubeRenderer(container, {optimize: !diagnosticsEnabled, measurePerformance: diagnosticsEnabled,
     instancing: !(diagnosticsEnabled && new URLSearchParams(location.search).has('mesh'))});
   if (diagnosticsEnabled) Object.defineProperty(window, 'rubikDiagnostics', {value: (picking=false) => ({...renderer?.getDiagnostics(),...(picking?{pickTargets:renderer?.getPickTargets()}:{})}), configurable: true});
   renderer.setSpeed(Number(speed.value));
   controller = new CubeController(renderer,3);
+  viewFaces = createViewFacesReader(renderer, () => container, () => controller?.size ?? 3);
+  syncViewLabelTimer();
   controller.onMoveApplied(({move}) => {
     if (controller?.size === 3) practiceMoves.push(move);
   });
@@ -104,9 +118,9 @@ try {
     end:()=>livePrometheus?.endDrag(),resume:angle=>livePrometheus?.resumeDrag(angle),
   });
   detachKeyboard = attachKeyboard(controller, () => {}, keySettings.getKeymap,
-    move=>!viewKeyToggle.checked?viewMove(move,renderer!.getViewFaces()):move);
+    move=>!viewKeyToggle.checked?viewMove(move,readViewFaces()):move);
   detachMobileXyz = mountMobileXyzControls(container, () => controller,
-    move=>!viewKeyToggle.checked?viewMove(move,renderer!.getViewFaces()):move);
+    move=>!viewKeyToggle.checked?viewMove(move,readViewFaces()):move);
   renderer.onContextChange = available => {
     if(available) controller!.unlockInput('context'); else controller!.lockInput('context');
     contextMessage.hidden = available;
@@ -146,7 +160,8 @@ const updateAppearance=()=>{
   if(appearanceKey!==key){
     appearanceKey=key;
     championMotion?.dispose();championFrame?.dispose();championMotion=undefined;championFrame=undefined;
-    renderer.setAppearance(champion?.options??skinLayout(detailed?equippedAppearance:undefined),controller!.cube.state);
+    renderer.setAppearance(champion?.options??{...skinLayout(detailed?equippedAppearance:undefined),optimize:!diagnosticsEnabled},controller!.cube.state);
+    viewFaces?.invalidate();
     if(champion){
       championSize=champion.size;
       championFrame=mountChampionFrame(container,champion.name,champion.size);
@@ -273,7 +288,7 @@ if(controller) timerUI=attachTimer(controller,()=>onScramble(newId()),account,
   },()=>false);
 const onPageHide = (event: PageTransitionEvent): void => {
   if (!event.persisted) {pageDisposed=true;livePrometheus?.dispose();disposeCommunityChat();}
-  if (!event.persisted) { championMotion?.dispose(); championFrame?.dispose(); wallet.dispose(); disposeDailyQuests(); weekly.dispose(); shop.dispose(); tour.dispose(); equippedEffects?.dispose(); lowFx.removeEventListener('change',onLowFx); account?.dispose();clearInterval(viewLabelTimer); timerUI?.dispose(); detachDrag?.(); detachKeyboard?.(); detachMobileXyz?.(); keySettings.dispose(); controller?.dispose(); }
+  if (!event.persisted) { championMotion?.dispose(); championFrame?.dispose(); wallet.dispose(); disposeDailyQuests(); weekly.dispose(); shop.dispose(); tour.dispose(); equippedEffects?.dispose(); lowFx.removeEventListener('change',onLowFx); account?.dispose();stopViewLabelTimer(); workspaceTools.removeEventListener('toggle',syncViewLabelTimer); viewKeyToggle.removeEventListener('change',syncViewLabelTimer); document.removeEventListener('visibilitychange',syncViewLabelTimer); timerUI?.dispose(); detachDrag?.(); detachKeyboard?.(); detachMobileXyz?.(); keySettings.dispose(); controller?.dispose(); }
 };
 window.addEventListener('pagehide', onPageHide);
 if (import.meta.hot) import.meta.hot.dispose(() => {
@@ -287,9 +302,10 @@ if (import.meta.hot) import.meta.hot.dispose(() => {
   equippedEffects?.dispose();
   lowFx.removeEventListener('change',onLowFx);
   account?.dispose();
-  clearInterval(viewLabelTimer);
-  workspaceTools.removeEventListener('toggle',updateViewLabel);
-  viewKeyToggle.removeEventListener('change',updateViewLabel);
+  stopViewLabelTimer();
+  workspaceTools.removeEventListener('toggle',syncViewLabelTimer);
+  viewKeyToggle.removeEventListener('change',syncViewLabelTimer);
+  document.removeEventListener('visibilitychange',syncViewLabelTimer);
   timerUI?.dispose();
   detachDrag?.();
   detachKeyboard?.();

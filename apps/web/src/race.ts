@@ -4,23 +4,21 @@ import {startQuestHeartbeat} from './quest-heartbeat.js';
 import {browserAccount} from './account.js';
 import {accessUrl,accountLoginEnabled} from './auth-client.js';
 import {CubeController,loadSettings} from '@rubik/controller';
-import {CubeRenderer,viewMove} from '@rubik/renderer';
+import type {CubeRenderer} from '@rubik/renderer';
 import {formatTime,solvedState} from '@rubik/engine';
 import {raceComplete} from '../../../shared/race-rules.mjs';
 import type {MoveEvent} from '@rubik/engine';
 import {attachKeyboard} from './keyboard.js';
 import {mountMobileXyzControls} from './mobile-xyz-controls.js';
-import {attachDrag} from './drag.js';
 import {mountTimeLimitBoard} from './time-limit-board.js';
-import {bindSkinEffects,readSkinLowFx,skinLayout,skinPalette,skinSurface} from './skin-effects.js';
 import type {Appearance} from './skin-effects.js';
 import './style.css';
 import './time-limit.css';
 import {loadEquippedChampion} from './champion-equipped.js';
-import {mountChampionFrame} from './champion-frame.js';
-import {mountChampionMotion} from './champion-motion.js';
 import {mountCommunityChat} from './community-chat.js';
 import {mountOnboardingTour} from './onboarding-tour.js';
+import {createViewFacesReader} from './view-faces-cache.js';
+import type {ViewFacesReader} from './view-faces-cache.js';
 
 interface Run {k:number;endT:number;preEvents:MoveEvent[];events:MoveEvent[]}
 interface Snapshot {
@@ -133,9 +131,10 @@ if(solo){
 }
 
 async function boot():Promise<void>{
-  let activeController:CubeController|undefined, activeRenderer:CubeRenderer|undefined;
-  cleanup.push(mountMobileXyzControls(el('viewport'),()=>activeController,
-    move=>!activeRenderer||el<HTMLInputElement>('race-fixed-keys').checked?move:viewMove(move,activeRenderer.getViewFaces())));
+  const viewport=el('viewport');
+  let activeController:CubeController|undefined, activeViewFaces:ViewFacesReader|undefined;
+  cleanup.push(mountMobileXyzControls(viewport,()=>activeController,
+    move=>!activeViewFaces||el<HTMLInputElement>('race-fixed-keys').checked?move:viewMove(move,activeViewFaces.read())));
   const board=solo?mountTimeLimitBoard():undefined;if(board)cleanup.push(board.dispose);
   const accountReady=browserAccount();
   if(solo)cleanup.push(mountCommunityChat(accountReady.catch(()=>undefined)));
@@ -153,16 +152,21 @@ async function boot():Promise<void>{
     if(!solo)message.textContent=translate("Đăng nhập để chơi online");
     return;
   }
+  if(disposed){account.dispose();return;}
   cleanup.push(account.dispose,startQuestHeartbeat(account));
   const targetLabel=document.querySelector<HTMLElement>('#time-limit-target');
   const showTarget=(value:string,playing=false)=>{if(targetLabel)targetLabel.textContent=(playing?translate("Đang chơi: "):translate("Sẽ chơi: "))+({oneFace:translate("1 mặt"),f2lRush:'F2L',fullSolve:'full'} as Record<string,string>)[value];};
   if(solo){showTarget(mode.value);mode.onchange=()=>{showTarget(mode.value);board?.select(mode.value);};}
   const navWallet=mountWallet(account);cleanup.push(navWallet.dispose);
   const {client}=account,user=account.id;
-  const renderer=new CubeRenderer(el('viewport'));renderer.setSpeed(40);
+  const {CubeRenderer,viewMove,attachDrag,bindSkinEffects,readSkinLowFx,skinLayout,skinPalette,skinSurface,
+    mountChampionFrame,mountChampionMotion}=await import('./race-graphics.js');
+  if(disposed)return;
+  const renderer=new CubeRenderer(viewport,{optimize:true});renderer.setSpeed(40);
+  const viewFaces=createViewFacesReader(renderer,()=>viewport,()=>3);
   const controller=new CubeController(renderer);controller.lockInput('race');
-  activeRenderer=renderer;activeController=controller;
-  cleanup.push(()=>{activeController=undefined;activeRenderer=undefined;controller.dispose();});
+  activeViewFaces=viewFaces;activeController=controller;
+  cleanup.push(()=>{activeController=undefined;activeViewFaces=undefined;controller.dispose();});
   let championWarning='';
   const championRequest=loadEquippedChampion(account,3).catch(()=>{championWarning=translate('Không tải được quyền nhận Champion.');return undefined;});
   const profileRequest=async(name?:string)=>{
@@ -184,10 +188,10 @@ async function boot():Promise<void>{
   const champion=await championRequest;
   if(disposed)return;
   const championFrame=champion?mountChampionFrame(el('viewport'),champion.name,3):undefined;
-  if(champion)renderer.setAppearance(champion.options,controller.cube.state);
+  if(champion){renderer.setAppearance(champion.options,controller.cube.state);viewFaces.invalidate();}
   const championMotion=champion?mountChampionMotion(el('viewport'),renderer,controller,champion.sound,()=>!readSkinLowFx()&&!loading,3):undefined;
   cleanup.push(()=>{championMotion?.dispose();championFrame?.dispose();});
-  const opponentRenderer=solo?undefined:new CubeRenderer(el('opponent-viewport'));
+  const opponentRenderer=solo?undefined:new CubeRenderer(el('opponent-viewport'),{optimize:true});
   if(opponentRenderer){opponentRenderer.setSize(3);opponentRenderer.setState(solvedState(3));cleanup.push(()=>opponentRenderer.dispose());}
   let opponentState='',sentProgress='';
   let opponentDisplay=solvedState(3);
@@ -214,8 +218,9 @@ async function boot():Promise<void>{
       if (skinAbort.signal.aborted||requestedSkins.get(viewer)!==key) return;
       const surface=skinSurface(appearance);
       if (surface&&readSkinLowFx()) delete surface.pulse;
-      viewer.setAppearance({...skinLayout(appearance),theme:skinPalette(appearance),...(surface?{surface}:{})},viewer===renderer?controller.cube.state:opponentDisplay);
+      viewer.setAppearance({optimize:true,...skinLayout(appearance),theme:skinPalette(appearance),...(surface?{surface}:{})},viewer===renderer?controller.cube.state:opponentDisplay);
       if (viewer===renderer) {
+        viewFaces.invalidate();
         effects?.dispose();
         effects=appearance&&!readSkinLowFx()?bindSkinEffects(renderer,appearance):undefined;
       }
@@ -241,7 +246,7 @@ async function boot():Promise<void>{
   renderer.onContextChange=available=>available?controller.unlockInput('context'):controller.lockInput('context');
   const settings=loadSettings(()=>localStorage).settings;
   cleanup.push(attachKeyboard(controller,()=>{},()=>settings.profiles[settings.activeProfile]!.bindings,
-    move=>el<HTMLInputElement>('race-fixed-keys').checked?move:viewMove(move,renderer.getViewFaces())));
+    move=>el<HTMLInputElement>('race-fixed-keys').checked?move:viewMove(move,viewFaces.read())));
   cleanup.push(attachDrag(renderer,controller,()=>{},championMotion?.commit));
   let room:Snapshot|undefined,roomId='',busy=false,origin:number|undefined,loaded=-1,loading=false;
   const connection=crypto.randomUUID().replaceAll('-','');let accessToken='';
@@ -260,8 +265,14 @@ async function boot():Promise<void>{
   let draft:Draft={k:0,preEvents:[],events:[],pending:[]};
   const scrambles=new Map<number,string[]>();
   const storageKey=()=>`rubik.${solo?'time-limit':'race'}.v1:${user}:${roomId}${room?.round?':'+room.round:''}`;
+  const tlProgressFill=solo?document.getElementById('tl-progress-fill'):null;
+  const tlRateEl=solo?document.getElementById('tl-stat-rate'):null;
+  let lastClock='', lastPhase='', lastFillWidth='', lastRate='';
+  let lastDanger:boolean|undefined;
+  const needsDraw=()=>!disposed&&!document.hidden&&Boolean(room&&!room.final&&origin!==undefined);
+  const stopDraw=()=>{if(frame){cancelAnimationFrame(frame);frame=0;}};
   const resetRoom=()=>{
-    room=undefined;roomId='';origin=undefined;loaded=-1;nextScrambleCheck=0;sentProgress='';queuedAction=undefined;scrambles.clear();
+    room=undefined;roomId='';origin=undefined;loaded=-1;nextScrambleCheck=0;sentProgress='';queuedAction=undefined;scrambles.clear();lastRate='';
     if(stakeControls)stakeControls.hidden=true;
     if(!solo)applySkin(renderer);
     if(opponentRenderer)applySkin(opponentRenderer);
@@ -273,6 +284,7 @@ async function boot():Promise<void>{
     el<HTMLDetailsElement>('race-lobby-controls').open=true;
     el('race-opponent-status').textContent=translate("Đang chờ đối thủ");
     history.replaceState(null,'','/race.html');
+    renderClock();ensureDraw();
   };
   const save=()=>{try{localStorage.setItem(storageKey(),JSON.stringify(draft));}catch{message.textContent=translate("Không lưu được hàng chờ trên thiết bị. Giữ trang mở để gửi kết quả.");}};
   const time=(stamp=performance.now())=>origin===undefined?-18001:Math.floor(stamp-origin);
@@ -288,8 +300,9 @@ async function boot():Promise<void>{
       return !!room&&!room.final&&loaded===draft.k&&
         ((t>=-15000&&t<0&&draft.k===0&&draft.preEvents.length<200&&move.type==='rotation')||(t>=previous&&t<=room.durationMs&&draft.events.length<4000));
     });
+    renderClock();
   };
-  const draw=()=>{
+  const renderClock=()=>{
     if(disposed)return;
     const t=time();
     // Fetch at the countdown boundary instead of waiting for the next poll
@@ -299,22 +312,37 @@ async function boot():Promise<void>{
     }
     const active=!!room&&!room.final&&loaded===draft.k&&origin!==undefined&&t>=-15000&&t<=room.durationMs;
     if(active)controller.unlockInput('race');else controller.lockInput('race');
-    clock.textContent=!room||origin===undefined||room.abandoned?'—':t< -15000?String(Math.ceil((-15000-t)/1000)):t<0?String(Math.ceil(-t/1000)):formatTime(Math.max(0,room.durationMs-t));
-    phase.textContent=!room?(solo?translate("Chưa bắt đầu"):translate("Chưa vào phòng")):room.final?translate("Kết thúc"):origin===undefined?(solo?translate("Đang đồng bộ giờ"):translate("Chờ hai người sẵn sàng")):t< -15000?translate("Đếm ngược"):t<0?translate("Inspection · chỉ x/y/z"):t<=room.durationMs?(loaded===draft.k?`${translate("Đang giải khối ")}${draft.k+1}`:translate("Chờ scramble tiếp theo…")):translate("Hết giờ · đang chốt kết quả");
+    const nextClock=!room||origin===undefined||room.abandoned?'—':t< -15000?String(Math.ceil((-15000-t)/1000)):t<0?String(Math.ceil(-t/1000)):formatTime(Math.max(0,room.durationMs-t));
+    if(lastClock!==nextClock){lastClock=nextClock;if(clock.textContent!==nextClock)clock.textContent=nextClock;}
+    const nextPhase=!room?(solo?translate("Chưa bắt đầu"):translate("Chưa vào phòng")):room.final?translate("Kết thúc"):origin===undefined?(solo?translate("Đang đồng bộ giờ"):translate("Chờ hai người sẵn sàng")):t< -15000?translate("Đếm ngược"):t<0?translate("Inspection · chỉ x/y/z"):t<=room.durationMs?(loaded===draft.k?`${translate("Đang giải khối ")}${draft.k+1}`:translate("Chờ scramble tiếp theo…")):translate("Hết giờ · đang chốt kết quả");
+    if(lastPhase!==nextPhase){lastPhase=nextPhase;if(phase.textContent!==nextPhase)phase.textContent=nextPhase;}
     if(solo){
-      const fill=document.getElementById('tl-progress-fill');
       const remaining=room&&origin!==undefined&&!room.final&&t>=0?Math.max(0,room.durationMs-t):null;
       const pct=remaining===null||!room?(room?.final?0:100):Math.max(0,Math.min(100,(remaining/room.durationMs)*100));
-      if(fill)fill.style.width=pct.toFixed(1)+'%';
-      document.body.classList.toggle('tl-danger',remaining!==null&&remaining>0&&remaining<=15000);
-      const rateEl=document.getElementById('tl-stat-rate');
-      if(rateEl&&room&&!room.final&&origin!==undefined&&t>2000){
+      const fillWidth=pct.toFixed(1)+'%';
+      if(tlProgressFill&&lastFillWidth!==fillWidth){lastFillWidth=fillWidth;tlProgressFill.style.width=fillWidth;}
+      const danger=remaining!==null&&remaining>0&&remaining<=15000;
+      if(lastDanger!==danger){lastDanger=danger;document.body.classList.toggle('tl-danger',danger);}
+      if(tlRateEl&&room&&!room.final&&origin!==undefined&&t>2000){
         const solved=room.players.find(p=>p.id===user)?.score.score??0;
-        rateEl.textContent=(solved/(t/60000)).toFixed(1);
+        const rate=(solved/(t/60000)).toFixed(1);
+        if(lastRate!==rate){lastRate=rate;tlRateEl.textContent=rate;}
       }
     }
-    frame=requestAnimationFrame(draw);
   };
+  const draw=()=>{
+    frame=0;
+    if(!needsDraw())return;
+    renderClock();
+    if(needsDraw())frame=requestAnimationFrame(draw);
+  };
+  const ensureDraw=()=>{
+    if(needsDraw()){if(!frame)frame=requestAnimationFrame(draw);}
+    else stopDraw();
+  };
+  const onVisibility=()=>{if(document.hidden)stopDraw();else{renderClock();ensureDraw();}};
+  document.addEventListener('visibilitychange',onVisibility);
+  cleanup.push(()=>document.removeEventListener('visibilitychange',onVisibility));
   const api=async(action:string,extra:Record<string,unknown>={}):Promise<Snapshot>=>{
     const {data:{session:current}}=await client.auth.getSession();
     if(current?.user.id!==user)throw new Error(translate("Phiên hồ sơ đã đổi. Hãy tải lại trang."));
@@ -413,8 +441,7 @@ async function boot():Promise<void>{
         const sumBest=document.getElementById('tl-sum-best');if(sumBest)sumBest.textContent=Number.isFinite(best)?(best/1000).toFixed(1)+'s':'—';
         const pbBadge=document.getElementById('tl-summary-pb');if(pbBadge)pbBadge.hidden=!isNewPb;
         const sumEl=document.getElementById('tl-summary');if(sumEl)sumEl.hidden=false;
-        const rateEl=document.getElementById('tl-stat-rate');
-        if(rateEl)rateEl.textContent=(solvedCount/(next.durationMs/60000)).toFixed(1);
+        if(tlRateEl){const finalRate=(solvedCount/(next.durationMs/60000)).toFixed(1);lastRate=finalRate;tlRateEl.textContent=finalRate;}
       }
     }
     if(stakeSelect&&stakeControls) {
@@ -440,6 +467,7 @@ async function boot():Promise<void>{
     }
     if(next.final)el('race-result').textContent=solo?(next.abandoned?translate("Đã hủy lượt · không xếp hạng"):`${translate("Đã chốt: ")}${me!.score.score}${translate(" khối · mốc cuối ")}${formatTime(me!.score.lastEndT)}`):next.result==='draw'?translate("Hòa"):next.result?`${translate("Người thắng: ")}${next.players[next.result==='A'?0:1]!.name}`:translate("Phòng đã đóng");
     else el('race-result').textContent=draft.pending.length?`${draft.pending.length}${translate(" khối đang chờ xác nhận")}`:translate("Các khối đã gửi được server xác nhận.");
+    renderClock();ensureDraw();
   };
   const sync=async(action='get',extra:Record<string,unknown>={})=>{
     if(!roomId||disposed||(solo&&room?.final&&action==='get'))return;
@@ -488,7 +516,7 @@ async function boot():Promise<void>{
         if(!readSkinLowFx())championFrame?.celebrate();
         draft.pending.push({k:draft.k,endT:t,preEvents:draft.preEvents,events:draft.events});
         draft.k++;draft.preEvents=[];draft.events=[];save();load();
-        if(loaded!==draft.k)controller.lockInput('race');
+        if(loaded!==draft.k){controller.lockInput('race');renderClock();}
         void sync();
       }
     }
@@ -499,8 +527,9 @@ async function boot():Promise<void>{
     roomId=!solo&&id.length===8?id.toUpperCase():id;
     if(!(solo?/^[a-f0-9]{32}$/:/^(?:[A-Z0-9]{8}|[a-f0-9]{32})$/).test(roomId)){message.textContent=solo?translate("Mã lượt không hợp lệ."):translate("Mã phòng gồm 8 chữ hoặc số.");roomId='';return;}
     if(code)code.value=roomId;
-    room=undefined;origin=undefined;loaded=-1;nextScrambleCheck=0;sentProgress='';scrambles.clear();
+    room=undefined;origin=undefined;loaded=-1;nextScrambleCheck=0;sentProgress='';scrambles.clear();lastRate='';
     controller.lockInput('race');controller.reset();el('scramble-text').textContent=translate("Scramble được mở khi bắt đầu inspection.");
+    renderClock();ensureDraw();
     draft={k:0,preEvents:[],events:[],pending:[]};
     try{
       const saved=(solo||roomId.length===32)?localStorage.getItem(storageKey()):null;if(saved)draft=readDraft(saved);
@@ -535,7 +564,7 @@ async function boot():Promise<void>{
   }
   const invite=new URLSearchParams(location.search).get(solo?'session':'room');if(invite){if(code)code.value=invite;await enter(solo?'get':'join',invite);}
   const tick=()=>{if(disposed)return;void sync().finally(()=>{if(!disposed)poll=window.setTimeout(tick,1000);});};
-  poll=window.setTimeout(tick,1000);draw();
+  poll=window.setTimeout(tick,1000);renderClock();ensureDraw();
 }
 void boot().catch(error=>{message.textContent=error instanceof Error?translate(error.message):translate("Không mở được lượt chơi.");create.disabled=true;if(join)join.disabled=true;});
 const dispose=()=>{disposed=true;clearTimeout(poll);cancelAnimationFrame(frame);for(const off of cleanup)off();};

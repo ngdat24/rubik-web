@@ -69,6 +69,7 @@ import { mountNavigation } from './navigation.js';
 import { attachDrag } from './drag.js';
 import { newId } from './id.js';
 import { attachKeyboard } from './keyboard.js';
+import { createViewFacesReader } from './view-faces-cache.js';
 import './learn.css';
 
 const DEMO_LOCK = 'COACH_DEMO_PLAYING';
@@ -83,7 +84,10 @@ const SWATCH_HEX = ['#f8fafc', '#dc2626', '#16a34a', '#facc15', '#f97316', '#256
 const el = (id: string) => document.getElementById(id)!;
 const button = (id: string) => el(id) as HTMLButtonElement;
 
-const renderer = new CubeRenderer(el('viewport'), { theme: WESTERN_COLORS, optimize: true, fillLightIntensity: 1.2 });
+const viewport = el('viewport');
+const renderer = new CubeRenderer(viewport, { theme: WESTERN_COLORS, optimize: true, fillLightIntensity: 1.2 });
+const viewFaces = createViewFacesReader(renderer, () => viewport, () => 3);
+const readViewFaces = () => viewFaces.read();
 const pieceArrow = mountPieceArrow(renderer);
 const controller = new CubeController(renderer);
 const client = new CoachClient();
@@ -173,9 +177,12 @@ let saveGen = 0;
 let progressCleared = false;
 let disposed = false;
 
-let previousView = renderer.getViewFaces();
+let previousView = readViewFaces();
 let pendingView = previousView;
 let renderedViewKey = viewFacesKey(previousView);
+let keyHintVersion = 0;
+let lastKeyHintVersion = -1;
+let lastKeyHintViewKey = '';
 let hideTurn: number | undefined;
 let unmountHeader: (() => void) | undefined;
 
@@ -190,7 +197,8 @@ function nextRequestId(): string {
 }
 
 function resetViewHint(): void {
-  previousView = pendingView = renderer.getViewFaces();
+  previousView = pendingView = readViewFaces();
+  keyHintVersion += 1;
   clearTimeout(hideTurn);
   el('view-turn').textContent = '';
 }
@@ -722,14 +730,15 @@ function syncViewNotation(faces: ViewFaces): void {
 }
 
 function updateKeyHint(): void {
-  if (demo || renderer.isAnimating) return;
-  const faces = renderer.getViewFaces();
+  if (disposed || document.hidden || demo || renderer.isAnimating) return;
+  const faces = readViewFaces();
   const nextViewKey = viewFacesKey(faces);
   if (nextViewKey !== renderedViewKey) {
     renderedViewKey = nextViewKey;
     syncViewNotation(faces);
   }
-  if (faces.U === pendingView.U && faces.F === pendingView.F) {
+  const viewSettled = faces.U === pendingView.U && faces.F === pendingView.F;
+  if (viewSettled) {
     const rotation = viewRotation(previousView, faces);
     if (rotation) {
       previousView = faces;
@@ -739,25 +748,27 @@ function updateKeyHint(): void {
     }
   }
   pendingView = faces;
+  if (viewSettled && nextViewKey === lastKeyHintViewKey && keyHintVersion === lastKeyHintVersion) return;
+  lastKeyHintViewKey = nextViewKey;
+  lastKeyHintVersion = keyHintVersion;
+  const keyHint = el('key-hint');
   const cube = controller.cube;
+  let label: string;
   if (llTrainer) {
     const liveSolved = Boolean(llRound && checkLLSolved(cube, llRound.item.kind));
-    el('key-hint').textContent = liveSolved ? copy().keyHintDone : copy().keyHintWaiting;
-    return;
-  }
-  const finished = isLessonFinished(cube);
-  if (finished) {
-    el('key-hint').textContent = copy().keyHintDone;
-    return;
-  }
-  const nextMove = guide.rows[0]?.moves[0];
-  if (showPlan && nextMove) {
-    const viewKey = formatViewMove(nextMove, faces);
-    const label = formatKeyHint(viewKey, lang);
-    if (el('key-hint').textContent !== label) el('key-hint').textContent = label;
+    label = liveSolved ? copy().keyHintDone : copy().keyHintWaiting;
+  } else if (isLessonFinished(cube)) {
+    label = copy().keyHintDone;
   } else {
-    el('key-hint').textContent = copy().keyHintWaiting;
+    const nextMove = guide.rows[0]?.moves[0];
+    if (showPlan && nextMove) {
+      const viewKey = formatViewMove(nextMove, faces);
+      label = formatKeyHint(viewKey, lang);
+    } else {
+      label = copy().keyHintWaiting;
+    }
   }
+  if (keyHint.textContent !== label) keyHint.textContent = label;
 }
 
 function renderF2LSlots(busy: boolean, finished: boolean): void {
@@ -956,7 +967,7 @@ function renderOLLPanel(busy: boolean): void {
 
   const equivNote = el('oll-equiv-note');
   if (assistance >= 1 && rec.f2lSolved && !rec.ollSolved && rec.equivalentAufs.length > 0) {
-    const equivList = formatEquivalentAufList(rec.equivalentAufs, rec.topFace, lang, renderer.getViewFaces());
+    const equivList = formatEquivalentAufList(rec.equivalentAufs, rec.topFace, lang, readViewFaces());
     equivNote.textContent = c.ollEquivHint(equivList);
     equivNote.hidden = false;
   } else {
@@ -1021,7 +1032,7 @@ function renderPLLPanel(busy: boolean): void {
 
   const equivNote = el('pll-equiv-note');
   if (assistance >= 1 && rec.f2lSolved && rec.ollSolved && rec.phase !== 'done' && rec.equivalentAufs.length > 0) {
-    const equivList = formatEquivalentAufList(rec.equivalentAufs, rec.topFace, lang, renderer.getViewFaces());
+    const equivList = formatEquivalentAufList(rec.equivalentAufs, rec.topFace, lang, readViewFaces());
     equivNote.textContent = c.ollEquivHint(equivList);
     equivNote.hidden = false;
   } else {
@@ -1333,7 +1344,7 @@ function renderLLTrainerState(busy: boolean): void {
   const guessBox = el('ll-guess-box');
   const choicesEl = el('ll-choices');
   choicesEl.innerHTML = '';
-  const faces = renderer.getViewFaces();
+  const faces = readViewFaces();
   renderedViewKey = viewFacesKey(faces);
   const liveSolved = Boolean(llRound && checkLLSolved(controller.cube, llRound.item.kind));
   if (llRound) {
@@ -1479,7 +1490,7 @@ function guidedPrefix(): PlanRow | undefined {
   if (lessonKind === 'cross' && currentStep && explicitAltActive) return {stage:'cross',moves:currentStep.moves};
 }
 
-function updateGuide(cube:Cube, finished:boolean, faces:ViewFaces = renderer.getViewFaces()) {
+function updateGuide(cube:Cube, finished:boolean, faces:ViewFaces = readViewFaces()) {
   const prefix = !llTrainer && assistance >= 1 ? guidedPrefix() : undefined;
   const goal = llTrainer ? llKind : fullRun ? 'pll' : lessonKind === 'f2l-four' ? 'f2l' : lessonKind;
   const inF2L = !llTrainer && (isF2LLesson(lessonKind) || (fullRun && cfopStage === 'f2l'));
@@ -1514,6 +1525,7 @@ function updateGuide(cube:Cube, finished:boolean, faces:ViewFaces = renderer.get
 
 function renderState(): void {
   if (disposed) return;
+  keyHintVersion += 1;
   const c = copy();
   const busy = !controller.inputEnabled || renderer.isAnimating;
   if (llTrainer) {
@@ -1522,7 +1534,7 @@ function renderState(): void {
   }
   el('ll-trainer-section').hidden = true;
   setCfopElementsHidden(false);
-  const faces = renderer.getViewFaces();
+  const faces = readViewFaces();
   renderedViewKey = viewFacesKey(faces);
   const cube = controller.cube;
   const solved = cube.isSolved();
@@ -3387,7 +3399,7 @@ const syncMotion = () => renderer.setInstant(reduced.matches);
 syncMotion();
 reduced.addEventListener('change', syncMotion);
 
-const detachKeyboard = attachKeyboard(controller, () => {}, undefined, move => viewMove(move, renderer.getViewFaces()));
+const detachKeyboard = attachKeyboard(controller, () => {}, undefined, move => viewMove(move, readViewFaces()));
 const detachDrag = attachDrag(renderer, controller, renderState, undefined, {
   begin: () => { pieceArrow.clear(); renderState(); },
   update: () => {},
@@ -3397,9 +3409,18 @@ const detachDrag = attachDrag(renderer, controller, renderState, undefined, {
 
 // Orbit consumes pointerup on the canvas. Refresh before the next keydown,
 // keeping the timer for camera damping and programmatic view changes.
-const viewport = el('viewport');
 viewport.addEventListener('pointerup', updateKeyHint, true);
-const keyPoll = window.setInterval(updateKeyHint, 150);
+let keyPoll = 0;
+const syncKeyPoll = (): void => {
+  if (disposed || document.hidden) {
+    if (keyPoll) { clearInterval(keyPoll); keyPoll = 0; }
+    return;
+  }
+  updateKeyHint();
+  if (!keyPoll) keyPoll = window.setInterval(updateKeyHint, 150);
+};
+document.addEventListener('visibilitychange', syncKeyPoll);
+syncKeyPoll();
 
 window.addEventListener('pagehide', event => {
   stopDemo();
@@ -3412,7 +3433,9 @@ window.addEventListener('pagehide', event => {
   if (!event.persisted) {
     disposed = true;
     viewport.removeEventListener('pointerup', updateKeyHint, true);
+    document.removeEventListener('visibilitychange', syncKeyPoll);
     clearInterval(keyPoll);
+    keyPoll = 0;
     clearTimeout(hideTurn);
     clearTimeout(saveTimer);
     reduced.removeEventListener('change', syncMotion);
