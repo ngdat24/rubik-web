@@ -22,7 +22,7 @@ import { StickerArtwork } from './sticker-artwork.js';
 import {DecorationBatches,groupBodyFaces} from './decoration-batches.js';
 import {mouseOrbit} from './mouse-orbit.js';
 
-export interface RendererOptions extends LayoutOptions { size?: number; stickerShape?: 'hexagon'|'stone'; stickerCornerRatio?:number; theme?: ColorTheme; surface?: CubeSurface; measurePerformance?: boolean; instancing?: boolean; centerCornerRatio?: number; coreMagnetColor?: number; fillLightIntensity?: number; resinCoreColor?: number; coreGemColor?: number; detailSize?: 2|3; optimize?: boolean }
+export interface RendererOptions extends LayoutOptions { size?: number; stickerShape?: 'hexagon'|'stone'; stickerCornerRatio?:number; theme?: ColorTheme; surface?: CubeSurface; measurePerformance?: boolean; instancing?: boolean; centerCornerRatio?: number; coreMagnetColor?: number; fillLightIntensity?: number; resinCoreColor?: number; coreGemColor?: number; detailSize?: 2|3; optimize?: boolean; disableShading?: boolean }
 export interface MoveSnapshot { move: Move; stateAfter: Uint8Array }
 export interface TurnFrame {
   turn: MoveSnapshot;
@@ -128,7 +128,10 @@ export class CubeRenderer {
   private surfaceMaterials: SurfaceMaterials | undefined;
   private layoutOptions: RendererOptions;
   private readonly ambientLight = new AmbientLight(0xffffff, 2);
+  private readonly keyLight = new DirectionalLight(0xffffff, 3);
   private fillLight:DirectionalLight|undefined;
+  private shadingDisabled: boolean;
+  private originalMetalness = new WeakMap<MeshStandardMaterial, number>();
   private readonly observer: ResizeObserver;
   private frame = 0;
   private dirty=true;
@@ -145,6 +148,7 @@ export class CubeRenderer {
     this.layoutOptions = { ...options };
     this.measurePerformance = options.measurePerformance ?? false;
     this.instancing = options.instancing ?? true;
+    this.shadingDisabled = Boolean(options.disableShading);
     this.webgl = new WebGLRenderer({ antialias: true, alpha: true });
     this.webgl.outputColorSpace = SRGBColorSpace;
     this.webgl.domElement.setAttribute('role', 'img');
@@ -162,15 +166,15 @@ export class CubeRenderer {
     this.rebuild(layout);
     this.scene.add(this.cubeGroup);
     this.scene.add(this.ambientLight);
-    const light = new DirectionalLight(0xffffff, 3);
-    light.position.set(4, 6, 8);
-    this.scene.add(light);
+    this.keyLight.position.set(4, 6, 8);
+    this.scene.add(this.keyLight);
     if (options.fillLightIntensity) {
       const fill = new DirectionalLight(0xffffff,options.fillLightIntensity);
       this.fillLight=fill;
       fill.position.set(-4,-5,-6);
       this.scene.add(fill);
     }
+    this.applyLighting();
     this.observer = new ResizeObserver(this.resize);
     this.container.append(this.webgl.domElement);
     this.observer.observe(this.container);
@@ -430,6 +434,7 @@ export class CubeRenderer {
     const layout=buildLayout(this.size,options);
     this.cancelPending();
     this.layoutOptions={...options};
+    if (options.disableShading !== undefined) this.shadingDisabled = Boolean(options.disableShading);
     const orbitEnabled=this.controls.enabled;
     this.controls.dispose();this.controls=this.createControls();this.controls.enabled=orbitEnabled;
     this.theme=[...(options.theme??WESTERN_COLORS)];
@@ -474,6 +479,7 @@ export class CubeRenderer {
         this.artworkRotations[index]=turn;
       }
     }
+    if (this.shadingDisabled) this.syncStickerShading();
   }
 
   get isAnimating(): boolean { return this.active !== undefined; }
@@ -506,6 +512,17 @@ export class CubeRenderer {
   }
 
   setInstant(enabled: boolean): void { this.assertActive(); this.instant = enabled; }
+
+  get isShadingDisabled(): boolean { return this.shadingDisabled; }
+
+  setShadingDisabled(disabled: boolean): void {
+    this.assertActive();
+    const next = Boolean(disabled);
+    if (this.shadingDisabled === next) return;
+    this.shadingDisabled = next;
+    this.applyLighting();
+    this.requestDraw();
+  }
 
   setRenderingEnabled(enabled: boolean): void {
     this.assertActive();
@@ -586,11 +603,38 @@ export class CubeRenderer {
     this.applySurface();
   }
 
+  private syncStickerShading(): void {
+    const materials = new Set<MeshStandardMaterial>(this.materials);
+    if (this.instances) materials.add(this.instances.stickers.material);
+    for (const sticker of this.stickers) materials.add(sticker.material);
+    for (const material of materials) {
+      if (this.shadingDisabled) {
+        if (!this.originalMetalness.has(material)) this.originalMetalness.set(material, material.metalness);
+        material.metalness = 0;
+      } else if (this.originalMetalness.has(material)) {
+        material.metalness = this.originalMetalness.get(material)!;
+        this.originalMetalness.delete(material);
+      }
+    }
+  }
+
+  private applyLighting(): void {
+    const baseAmbient = this.surface?.ambientLightIntensity ?? 2;
+    this.ambientLight.intensity = this.shadingDisabled ? Math.PI * (baseAmbient / 2) : baseAmbient;
+    this.keyLight.visible = !this.shadingDisabled;
+    if (this.fillLight) {
+      const fillAllowed = this.layoutOptions.detailSize === undefined || this.layoutOptions.detailSize === this.size;
+      this.fillLight.intensity = this.layoutOptions.fillLightIntensity ?? 0;
+      this.fillLight.visible = !this.shadingDisabled && fillAllowed;
+    }
+    this.syncStickerShading();
+  }
+
   private applySurface(): void {
-    this.ambientLight.intensity = this.surface?.ambientLightIntensity ?? 2;
     this.surfaceMaterials?.dispose();
     this.surfaceMaterials = new SurfaceMaterials(this.surface ?? {},this.plasticMaterial!,
       this.materials,this.instances?.stickers.material,this.theme,this.size<=3?this.size:0,true,this.requestDraw);
+    this.originalMetalness = new WeakMap();
     const textured=this.size<=3 && Boolean((this.size===3 && this.surface?.stickers?.centerMap) || this.surface?.stickers?.tileAtlases?.some(Boolean));
     if(textured && !this.artworkGeometries.length){
       this.artworkGeometries=this.stickers.map((sticker,index)=>{
@@ -602,6 +646,8 @@ export class CubeRenderer {
       this.artworkGeometries.forEach(geometry=>geometry.dispose());this.artworkGeometries=[];
     }
     if (!this.instances) this.paint(this.stickerColors);
+    this.applyLighting();
+    this.requestDraw();
   }
 
   private faceGeometry(index:number):ShapeGeometry {
@@ -658,8 +704,8 @@ export class CubeRenderer {
 
   private rebuild(layout: CubeLayout): void {
     const details=this.optionsForSize(layout.size);
-    if(this.fillLight)this.fillLight.visible=this.layoutOptions.detailSize===undefined||this.layoutOptions.detailSize===layout.size;
     this.releaseCube();
+    this.originalMetalness = new WeakMap();
     this.size = layout.size;
     this.stickerColors = Uint8Array.from(layout.slots,slot=>slot.face);
     this.artwork = layout.size<=3 ? new StickerArtwork(layout.size) : undefined;
@@ -748,7 +794,7 @@ export class CubeRenderer {
     this.requestDraw();
     this.webgl.domElement.setAttribute('aria-label', `Rubik ${layout.size}×${layout.size}; kéo để xoay camera, cuộn để thu phóng`);
     if (this.surface) this.applySurface();
-    else this.ambientLight.intensity = 2;
+    else this.applyLighting();
   }
 
   private readonly resize = (): void => {

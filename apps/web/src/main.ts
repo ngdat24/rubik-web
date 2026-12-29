@@ -30,6 +30,16 @@ let timerUI: ReturnType<typeof attachTimer> | undefined;
 const keySettings = mountKeySettings();
 const workspaceTools=document.querySelector<HTMLDetailsElement>('#workspace-tools')!;
 const viewKeyToggle=document.querySelector<HTMLInputElement>('#view-keys')!;
+const shadingStorageKey='rubik.home.disable-shading';
+const readShadingDisabled=():boolean=>{
+  try {
+    const stored=localStorage.getItem(shadingStorageKey);
+    if(stored!==null)return stored==='1';
+  } catch {/* Keep default when storage is blocked. */}
+  return true;
+};
+const shadingToggle=document.querySelector<HTMLInputElement>('#cube-flat-shading')!;
+shadingToggle.checked=readShadingDisabled();
 const viewLabel=document.querySelector('#view-key-map')!;
 let viewLabelTimer=0;
 let viewFaces:ViewFacesReader|undefined;
@@ -102,7 +112,8 @@ const disableControls = (): void => {
 const diagnosticsEnabled = new URLSearchParams(location.search).has('diagnostics');
 try {
   renderer = new CubeRenderer(container, {optimize: !diagnosticsEnabled, measurePerformance: diagnosticsEnabled,
-    instancing: !(diagnosticsEnabled && new URLSearchParams(location.search).has('mesh'))});
+    instancing: !(diagnosticsEnabled && new URLSearchParams(location.search).has('mesh')),
+    disableShading: shadingToggle.checked});
   if (diagnosticsEnabled) Object.defineProperty(window, 'rubikDiagnostics', {value: (picking=false) => ({...renderer?.getDiagnostics(),...(picking?{pickTargets:renderer?.getPickTargets()}:{})}), configurable: true});
   renderer.setSpeed(Number(speed.value));
   controller = new CubeController(renderer,3);
@@ -174,6 +185,11 @@ const updateAppearance=()=>{
   renderer.setSurface(surface);
   if (detailed&&equippedAppearance&&!lowFx.checked&&!livePrometheus) equippedEffects=bindSkinEffects(renderer,equippedAppearance);
 };
+const onShadingToggle=()=>{
+  try {localStorage.setItem(shadingStorageKey,shadingToggle.checked?'1':'0');} catch {/* Preference remains applied for this page. */}
+  renderer?.setShadingDisabled(shadingToggle.checked);
+};
+shadingToggle.addEventListener('change',onShadingToggle);
 const onLowFx=()=>{
   try {localStorage.setItem(skinFxKey,lowFx.checked?'1':'0');} catch {/* Preference remains applied for this page. */}
   livePrometheus?.setQuality();
@@ -290,7 +306,7 @@ if(controller) timerUI=attachTimer(controller,()=>onScramble(newId()),account,
   },()=>false);
 const onPageHide = (event: PageTransitionEvent): void => {
   if (!event.persisted) {pageDisposed=true;livePrometheus?.dispose();disposeCommunityChat();}
-  if (!event.persisted) { championMotion?.dispose(); championFrame?.dispose(); wallet.dispose(); disposeDailyQuests(); shop.dispose(); tour.dispose(); equippedEffects?.dispose(); lowFx.removeEventListener('change',onLowFx); account?.dispose();stopViewLabelTimer(); workspaceTools.removeEventListener('toggle',syncViewLabelTimer); viewKeyToggle.removeEventListener('change',syncViewLabelTimer); document.removeEventListener('visibilitychange',syncViewLabelTimer); timerUI?.dispose(); detachDrag?.(); detachKeyboard?.(); detachMobileXyz?.(); keySettings.dispose(); controller?.dispose(); }
+  if (!event.persisted) { championMotion?.dispose(); championFrame?.dispose(); wallet.dispose(); disposeDailyQuests(); shop.dispose(); tour.dispose(); equippedEffects?.dispose(); lowFx.removeEventListener('change',onLowFx); shadingToggle.removeEventListener('change',onShadingToggle); account?.dispose();stopViewLabelTimer(); workspaceTools.removeEventListener('toggle',syncViewLabelTimer); viewKeyToggle.removeEventListener('change',syncViewLabelTimer); document.removeEventListener('visibilitychange',syncViewLabelTimer); timerUI?.dispose(); detachDrag?.(); detachKeyboard?.(); detachMobileXyz?.(); keySettings.dispose(); controller?.dispose(); }
 };
 window.addEventListener('pagehide', onPageHide);
 if (import.meta.hot) import.meta.hot.dispose(() => {
@@ -302,6 +318,7 @@ if (import.meta.hot) import.meta.hot.dispose(() => {
   shop.dispose(); tour.dispose();
   equippedEffects?.dispose();
   lowFx.removeEventListener('change',onLowFx);
+  shadingToggle.removeEventListener('change',onShadingToggle);
   account?.dispose();
   stopViewLabelTimer();
   workspaceTools.removeEventListener('toggle',syncViewLabelTimer);
