@@ -433,7 +433,13 @@ export interface CrossPlanCandidate {
 export function extendedCrossPlans(
   cube: Cube,
   max: number,
-  options: { maxResults?: number; budgetMs?: number; includeZeroPair?: boolean } = {},
+  options: {
+    maxResults?: number;
+    budgetMs?: number;
+    includeZeroPair?: boolean;
+    maxPairs?: number;
+    preferMinPairs?: number;
+  } = {},
 ): CrossPlanCandidate[] {
   const cap = Math.min(8, max);
   const maxResults = options.maxResults ?? 6;
@@ -478,6 +484,7 @@ export function extendedCrossPlans(
       Number(c2 === cTarget[2] && e2 === eTarget[2]) +
       Number(c3 === cTarget[3] && e3 === eTarget[3]);
     if (solvedPairs === 0 && !options.includeZeroPair) return;
+    if (options.maxPairs !== undefined && solvedPairs > options.maxPairs) return;
     const raw = extraMove ? [...prefix, extraMove, ...invert(tail)] : [...prefix, ...invert(tail)];
     const moves = simplify(raw);
     if (!moves.length || moves.length > cap) return;
@@ -561,7 +568,10 @@ export function extendedCrossPlans(
   }
 
   // Score: each solved pair is worth ~5.5 moves saved on average.
+  // When preferMinPairs is set (e.g. 2 for XX-Cross mode), prioritize meeting that threshold first.
+  const preferMin = options.preferMinPairs ?? 0;
   const ranked = [...found.values()].sort((a, b) =>
+    (preferMin > 0 ? Number(b.solvedPairs >= preferMin) - Number(a.solvedPairs >= preferMin) : 0) ||
     (a.moves.length - a.solvedPairs * 5.5) - (b.moves.length - b.solvedPairs * 5.5) ||
     b.solvedPairs - a.solvedPairs ||
     a.moves.length - b.moves.length);

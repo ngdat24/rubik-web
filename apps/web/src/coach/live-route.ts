@@ -1,6 +1,6 @@
 import { buildPredicateTables, crossSolved, Cube, FACE_NAMES, invert, simplify } from '@rubik/engine';
-import { CFOP_STAGES, detectCFOPStage } from './cfop-run';
-import type { CFOPStep } from './cfop-run';
+import { CFOP_STAGES, detectCFOPStage, normalizeCFOPProfile } from './cfop-run';
+import type { CFOPProfile, CFOPStep } from './cfop-run';
 import { recognizeF2L } from './f2l-recognition';
 import { recognizeOLL } from './oll';
 import { recognizePLL } from './pll';
@@ -170,6 +170,7 @@ export interface LiveRequest {
   goal:'cross'|'f2l'|'oll'|'pll';
   trainer:boolean;
   full:boolean;
+  cfopProfile?:CFOPProfile;
   fourPairs?:boolean;
   prefix?:PlanRow;
   slot?:string;
@@ -177,6 +178,66 @@ export interface LiveRequest {
   restoreSlots?:string[];
 }
 export const moveCount = (rows:PlanRow[]) => rows.reduce((n,row)=>n+row.moves.length,0);
+
+export function resolveRequestCFOPProfile(
+  request: Pick<LiveRequest, 'full' | 'cfopProfile'>,
+): CFOPProfile {
+  return request.full ? normalizeCFOPProfile(request.cfopProfile) : 'standard';
+}
+
+/**
+ * Only advanced full-CFOP profiles merge turns across stage boundaries.
+ * Standard CFOP strictly plans stage-by-stage (Cross -> F2L -> OLL -> PLL) without stage blending.
+ */
+export function shouldJoinFullRunTurns(
+  request: Pick<LiveRequest, 'full' | 'cfopProfile' | 'prefix' | 'explicitSlot'>,
+): boolean {
+  return Boolean(
+    request.full
+    && !request.prefix
+    && !request.explicitSlot
+    && resolveRequestCFOPProfile(request) !== 'standard',
+  );
+}
+
+/**
+ * Verify that a candidate route strictly obeys the active CFOP profile boundaries so
+ * initial plans, backup pools, Cách khác, background refine, and Shorter-route offers
+ * never leak cross-stage or higher-tier techniques into a lower profile.
+ */
+export function matchesCFOPProfile(
+  rows: readonly PlanRow[],
+  request?: Pick<LiveRequest, 'full' | 'cfopProfile'>,
+): boolean {
+  if (!request?.full) return true;
+  const profile = resolveRequestCFOPProfile(request);
+  for (const row of rows) {
+    if (profile === 'standard') {
+      if (row.xCross || row.xxCross || row.oneLook || row.joinsNext) return false;
+      if (
+        row.technique === 'xcross'
+        || row.technique === 'xxcross'
+        || row.technique === 'wv'
+        || row.technique === 'ollSkip'
+        || row.technique === 'oll1'
+      ) return false;
+      // Standard CFOP uses 2-look OLL and 2-look PLL rows (always tagged with a 2-look pattern).
+      if ((row.stage === 'oll' || row.stage === 'pll') && !row.recovery && !row.pattern) return false;
+    } else if (profile === 'xcross-2lll') {
+      // Strictly no XX-Cross, no WV/OLL-Skip, no 1LLL, and no downgrade to 2-look OLL/PLL.
+      if (row.xxCross || row.technique === 'xxcross') return false;
+      if (row.technique === 'wv' || row.technique === 'ollSkip') return false;
+      if (row.stage === 'oll' && row.oneLook) return false;
+      if (row.stage === 'oll' && !row.recovery && row.technique !== 'oll1') return false;
+      if (row.stage === 'pll' && !row.recovery && !row.oneLook) return false;
+    } else if (profile === 'xxcross-1lll') {
+      // Advanced XX-Cross + 1LLL uses 1LLL or 2LLL (1-look OLL -> 1-look PLL), never downgrades to 2-look.
+      if (row.stage === 'oll' && !row.recovery && !row.oneLook && row.technique !== 'oll1') return false;
+      if (row.stage === 'pll' && !row.recovery && !row.oneLook) return false;
+    }
+  }
+  return true;
+}
 
 // Only full solves can turn straight through a lesson boundary. Keep the
 // individual lesson algorithms intact for drills, hints and explicit choices.
@@ -370,11 +431,13 @@ export function canApplyRefinedRoute(
   currentRows: readonly PlanRow[],
   played: readonly string[],
   refinedRows: readonly PlanRow[],
+  request?: Pick<LiveRequest, 'full' | 'cfopProfile'>,
 ): boolean {
   const curHead = currentRows[0];
   const refHead = refinedRows[0];
   if (!curHead || !refHead || curHead.recovery || refHead.recovery) return false;
   if (!curHead.moves.length || !refHead.moves.length) return false;
+  if (!matchesCFOPProfile(refinedRows, request)) return false;
   // Must strictly shorten the actually displayed move count.
   if (moveCount(refinedRows as PlanRow[]) >= moveCount(currentRows as PlanRow[])) return false;
   // Never change the immediate next turn the learner is about to execute.
@@ -396,11 +459,12 @@ export function pickBestRefinedRoute(
   currentRows: readonly PlanRow[],
   played: readonly string[],
   candidates: readonly PlanRow[][],
+  request?: Pick<LiveRequest, 'full' | 'cfopProfile'>,
 ): PlanRow[] | undefined {
   let best: PlanRow[] | undefined;
   let bestLen = Infinity;
   for (const cand of candidates) {
-    if (!canApplyRefinedRoute(currentRows, played, cand)) continue;
+    if (!canApplyRefinedRoute(currentRows, played, cand, request)) continue;
     const len = moveCount(cand);
     if (!best || len < bestLen || (len === bestLen && cand.length < best.length)) {
       best = cand;
@@ -443,6 +507,7 @@ export function pickShorterChoice(
   for (const cand of candidates) {
     if (!cand.length || cand[0]?.recovery) continue;
     if (cand.some(r => !r.moves.length)) continue;
+    if (!matchesCFOPProfile(cand, request)) continue;
     const len = moveCount(cand);
     if (len >= bestLen) continue;
     if (request.explicitSlot && request.slot && (cand[0]?.stage !== 'f2l' || cand[0]?.goal !== request.slot)) {

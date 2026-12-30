@@ -258,11 +258,15 @@ function ollPattern(cube: Cube, ring: Ring, turn: number): string {
 }
 
 let ollBank: Map<string, StoredOLLAlg[]> | undefined;
+let standardOllBank: Map<string, StoredOLLAlg[]> | undefined;
 let canonicalIdByPattern: Map<string, string> | undefined;
 
 function getOLLBank() {
-  if (ollBank && canonicalIdByPattern) return { bank: ollBank, ids: canonicalIdByPattern };
+  if (ollBank && standardOllBank && canonicalIdByPattern) {
+    return { bank: ollBank, standardBank: standardOllBank, ids: canonicalIdByPattern };
+  }
   ollBank = new Map<string, StoredOLLAlg[]>();
+  standardOllBank = new Map<string, StoredOLLAlg[]>();
   canonicalIdByPattern = new Map<string, string>();
   const base = new Cube(3).applyMove('z2');
 
@@ -273,6 +277,16 @@ function getOLLBank() {
     const ring = recognizePLL(start.state);
     for (let t = 0; t < 4; t++) {
       canonicalIdByPattern.set(ollPattern(start, ring, t), item.id);
+    }
+    const sig = ollPattern(start, ring, 0);
+    const alg = simplify(item.algorithm);
+    if (alg.length) {
+      const list = standardOllBank.get(sig) ?? [];
+      if (!list.some(x => x.algorithm.join(' ') === alg.join(' '))) {
+        list.push({ id: item.id, algorithm: alg });
+        list.sort((a, b) => a.algorithm.length - b.algorithm.length);
+        standardOllBank.set(sig, list);
+      }
     }
   }
 
@@ -330,19 +344,13 @@ function getOLLBank() {
     registerAlg(name, moves.map(mirrorMoveLR));
   }
 
-  return { bank: ollBank, ids: canonicalIdByPattern };
+  return { bank: ollBank, standardBank: standardOllBank, ids: canonicalIdByPattern };
 }
 
-/**
- * Return multiple verified 1-Look OLL / COLL / OLLCP variants for the current cube.
- * Different variants orient the last layer identically while yielding distinct PLL
- * permutations, dramatically raising PLL-skip (1LLL) and short-EPLL rates.
- */
-export function findOLLVariants(cube: Cube, maxVariants = 5): OLLVariant[] {
+function queryOLLBank(cube: Cube, bank: Map<string, StoredOLLAlg[]>, maxVariants: number): OLLVariant[] {
   const ring = recognizePLL(cube.state);
   if (!ring.f2lSolved || ring.ollSolved) return [];
 
-  const { bank } = getOLLBank();
   const face = (n: number) => FACE_NAMES[n] as 'U' | 'R' | 'F' | 'D' | 'L' | 'B';
   const [front, right, back, left] = ring.sides;
   const frame = {
@@ -374,6 +382,23 @@ export function findOLLVariants(cube: Cube, maxVariants = 5): OLLVariant[] {
   return results
     .sort((a, b) => a.moves.length - b.moves.length)
     .slice(0, maxVariants);
+}
+
+/**
+ * Return multiple verified 1-Look OLL / COLL / OLLCP variants for the current cube.
+ * Different variants orient the last layer identically while yielding distinct PLL
+ * permutations, dramatically raising PLL-skip (1LLL) and short-EPLL rates.
+ */
+export function findOLLVariants(cube: Cube, maxVariants = 5): OLLVariant[] {
+  return queryOLLBank(cube, getOLLBank().bank, maxVariants);
+}
+
+/**
+ * Return ONLY canonical 57-case 1-Look OLL algorithms (no COLL / OLLCP / ZBLL / mirror hunting)
+ * for strict Two-Look Last Layer (2LLL: 1-look OLL -> 1-look PLL) mode.
+ */
+export function findStandardOLLVariants(cube: Cube, maxVariants = 4): OLLVariant[] {
+  return queryOLLBank(cube, getOLLBank().standardBank, maxVariants);
 }
 
 export function ollVariantBankStats(): { patterns: number; algorithms: number } {

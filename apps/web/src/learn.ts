@@ -11,10 +11,20 @@ import { crossSolved, Cube, invert } from '@rubik/engine';
 import { CubeRenderer, displayMove3x3, viewMove, viewRotation, WESTERN_COLORS } from '@rubik/renderer';
 import type { CameraPose } from '@rubik/renderer';
 import {
-  CFOP_RUN_LESSON_ID, cfopLessonFor, detectCFOPStage,
-  recordCFOPCompletion, recordCFOPStageAssist, resolveCFOPActiveStage, summarizeCFOPRun,
+  DEFAULT_CFOP_PROFILE,
+  cfopLessonFor,
+  cfopLessonIdForProfile,
+  cfopProfileFromLessonId,
+  cfopProfileFromQueryParam,
+  cfopQueryParamForProfile,
+  detectCFOPStage,
+  normalizeCFOPProfile,
+  recordCFOPCompletion,
+  recordCFOPStageAssist,
+  resolveCFOPActiveStage,
+  summarizeCFOPRun,
 } from './coach/cfop-run.js';
-import type { CFOPStage, CFOPStep } from './coach/cfop-run.js';
+import type { CFOPProfile, CFOPStage, CFOPStep } from './coach/cfop-run.js';
 import { CoachClient } from './coach/client.js';
 import {
   f2lCaseLabel, formatKeyHint,
@@ -114,6 +124,7 @@ const initialPose = renderer.getCameraPose();
 let lang: CoachLang = readCoachLang();
 let lessonKind: CoachLessonKind = 'cross';
 let fullRun = false;
+let cfopProfile: CFOPProfile = DEFAULT_CFOP_PROFILE;
 let cfopStage: CFOPStage = 'cross';
 let llTrainer = false;
 let llKind: LLKind = 'oll';
@@ -219,7 +230,7 @@ function resetViewHint(): void {
 }
 
 function currentLessonId(): string {
-  if (fullRun) return CFOP_RUN_LESSON_ID;
+  if (fullRun) return cfopLessonIdForProfile(cfopProfile);
   if (lessonKind === 'pll') return PLL_LESSON_ID;
   if (lessonKind === 'oll') return OLL_LESSON_ID;
   if (lessonKind === 'f2l-four') return F2L_FOUR_LESSON_ID;
@@ -229,7 +240,7 @@ function currentLessonId(): string {
 function syncLessonUrl(): void {
   try {
     const url = new URL(location.href);
-    url.searchParams.set('lesson', llTrainer ? 'll' : fullRun ? 'cfop' : lessonKind);
+    url.searchParams.set('lesson', llTrainer ? 'll' : fullRun ? cfopQueryParamForProfile(cfopProfile) : lessonKind);
     history.replaceState(history.state, '', url);
   } catch { /* Non-browser environments. */ }
 }
@@ -445,6 +456,19 @@ function hubStageIcon(trackId: string): string {
         + `<polygon points="3,6 10,10 10,18 3,14" fill="${teal}" opacity="0.85"/>`
         + `<polygon points="17,6 10,10 10,18 17,14" fill="${white}" opacity="0.8"/>`
         + `</svg>`;
+    case 'cfop-run-xcross':
+      return `<svg class="hub-icon" viewBox="0 0 20 20" aria-hidden="true">`
+        + `<polygon points="10,2 17,6 10,10 3,6" fill="${yellow}" opacity="0.9"/>`
+        + `<polygon points="3,6 10,10 10,18 3,14" fill="${teal}" opacity="0.92"/>`
+        + `<polygon points="17,6 10,10 10,18 17,14" fill="${white}" opacity="0.5"/>`
+        + `<path d="M12 11.2l3.4 3.4m0-3.4-3.4 3.4" stroke="${teal}" stroke-width="1.6" stroke-linecap="round"/>`
+        + `</svg>`;
+    case 'cfop-run-xxcross':
+      return `<svg class="hub-icon" viewBox="0 0 20 20" aria-hidden="true">`
+        + `<polygon points="10,2 17,6 10,10 3,6" fill="${teal}" opacity="0.95"/>`
+        + `<polygon points="3,6 10,10 10,18 3,14" fill="${yellow}" opacity="0.9"/>`
+        + `<polygon points="17,6 10,10 10,18 17,14" fill="${white}" opacity="0.9"/>`
+        + `</svg>`;
     default:
       return `<svg class="hub-icon" viewBox="0 0 20 20" aria-hidden="true">`
         + `<rect x="4" y="4" width="12" height="12" rx="2" fill="${yellow}" opacity="0.88"/>`
@@ -485,13 +509,15 @@ function renderHubTracks(): void {
       item.className = 'hub-item';
       item.disabled = !track.active;
       item.dataset.active = String(track.active);
-      const isCurrent = (!llTrainer && track.id === 'cfop-run' && fullRun)
+      const activeCfopTrackId = cfopLessonIdForProfile(cfopProfile);
+      const isCurrent = (!llTrainer && fullRun && track.id === activeCfopTrackId)
         || (!llTrainer && !fullRun && track.id === 'cfop-cross' && lessonKind === 'cross')
         || (!llTrainer && !fullRun && track.id === 'cfop-f2l' && lessonKind === 'f2l')
         || (!llTrainer && !fullRun && track.id === 'cfop-f2l-four' && lessonKind === 'f2l-four')
         || (!llTrainer && !fullRun && track.id === 'cfop-oll' && lessonKind === 'oll')
         || (!llTrainer && !fullRun && track.id === 'cfop-pll' && lessonKind === 'pll');
       item.dataset.current = String(isCurrent);
+      item.dataset.trackId = track.id;
       if (isCurrent) item.setAttribute('aria-current', 'page');
 
       const main = document.createElement('span');
@@ -515,8 +541,11 @@ function renderHubTracks(): void {
       if (track.active) {
         item.onclick = () => {
           (el('learning-hub') as HTMLDetailsElement).open = false;
-          if (track.id === 'cfop-run' && (llTrainer || !fullRun)) {
-            enterCFOPRunLesson(!llTrainer);
+          const pickedCfopProfile = cfopProfileFromLessonId(track.id);
+          if (pickedCfopProfile) {
+            if (llTrainer || !fullRun || cfopProfile !== pickedCfopProfile) {
+              enterCFOPRunLesson(!llTrainer, pickedCfopProfile);
+            }
           } else if (track.id === 'cfop-pll' && (llTrainer || fullRun || lessonKind !== 'pll')) {
             enterPLLLesson(!llTrainer, false);
           } else if (track.id === 'cfop-oll' && (llTrainer || fullRun || lessonKind !== 'oll')) {
@@ -593,10 +622,24 @@ function renderStaticText(): void {
   el('orbit-desktop').textContent = c.orbitDesktop;
   el('orbit-mobile').textContent = c.orbitMobile;
   el('hub-summary').textContent = c.hubSummary;
-  el('lesson-heading').textContent = llTrainer
-    ? c.llHeading
-    : fullRun
-      ? c.cfopHeading
+  const headingEl = el('lesson-heading');
+  if (!llTrainer && fullRun) {
+    const fullText = c.cfopHeadings[cfopProfile];
+    const sep = fullText.indexOf(' · ');
+    if (sep > 0) {
+      headingEl.textContent = '';
+      const prefix = document.createElement('span');
+      prefix.textContent = fullText.slice(0, sep + 3);
+      const mode = document.createElement('span');
+      mode.className = 'heading-mode';
+      mode.textContent = fullText.slice(sep + 3);
+      headingEl.append(prefix, mode);
+    } else {
+      headingEl.textContent = fullText;
+    }
+  } else {
+    headingEl.textContent = llTrainer
+      ? c.llHeading
       : isPLL
         ? c.pllHeading
         : isOLL
@@ -604,6 +647,10 @@ function renderStaticText(): void {
           : isF2LFour
             ? c.f2lFourHeading
             : isF2L ? c.f2lHeading : (lang === 'vi' ? 'Cross trắng' : 'White Cross');
+  }
+  const subtitleEl = el('lesson-subtitle');
+  subtitleEl.hidden = llTrainer || !fullRun;
+  subtitleEl.textContent = !llTrainer && fullRun ? c.cfopSubtitles[cfopProfile] : '';
   el('handoff-text').textContent = c.startSourcePrompt;
   button('start-from-scramble').textContent = c.startFromScramble;
   button('start-from-current').textContent = c.startFromCurrent;
@@ -1199,6 +1246,7 @@ function setCfopElementsHidden(hidden: boolean): void {
     button('coach-alt').hidden = true;
     button('coach-shorter').hidden = true;
     for (const id of [
+      'lesson-subtitle',
       'handoff-bar',
       'cfop-run-section',
       'f2l-slot-section',
@@ -1441,6 +1489,7 @@ function buildLiveRequest(cube: Cube): LiveRequest {
     goal,
     trainer: llTrainer,
     full: fullRun,
+    ...(fullRun ? { cfopProfile } : {}),
     fourPairs: lessonKind === 'f2l-four',
     ...(prefix ? { prefix } : {}),
     ...(slot ? { slot } : {}),
@@ -2101,6 +2150,7 @@ function recordCompletionIfFinished(): void {
 function applySessionState(next: {
   lesson?: CoachLessonKind;
   fullRun?: boolean;
+  cfopProfile?: CFOPProfile;
   sessionId?: string;
   scramble: string[];
   moves: string[];
@@ -2124,6 +2174,7 @@ function applySessionState(next: {
     return false;
   }
   if (next.fullRun !== undefined) fullRun = next.fullRun;
+  if (next.cfopProfile !== undefined) cfopProfile = normalizeCFOPProfile(next.cfopProfile);
   if (fullRun) {
     cfopStage = detectCFOPStage(controller.cube.state, targetCenter, frontCenter);
     lessonKind = cfopLessonFor(cfopStage);
@@ -2359,10 +2410,11 @@ function enterPLLLesson(keepSolvedOLL = true, keepSolvedCube = false): void {
   startFreshPLLLesson(picked.scramble, false);
 }
 
-function startFreshCFOPRun(scramble?: string[], solo = false): void {
+function startFreshCFOPRun(scramble?: string[], solo = false, profile: CFOPProfile = cfopProfile): void {
   pendingHandoff = undefined;
   applySessionState({
     fullRun: true,
+    cfopProfile: profile,
     sessionId: newCoachSessionId(),
     scramble: scramble ?? generateLiveCFOPRunScramble(scrambleMoves),
     moves: ['z2'],
@@ -2373,26 +2425,32 @@ function startFreshCFOPRun(scramble?: string[], solo = false): void {
   });
 }
 
-function enterCFOPRunLesson(keepUnsolvedCross = false): void {
+function enterCFOPRunLesson(keepUnsolvedState = false, profile: CFOPProfile = DEFAULT_CFOP_PROFILE): void {
   pendingHandoff = undefined;
   const cube = controller.cube;
-  if (keepUnsolvedCross && !llTrainer && !isLegacyCrossFDScramble(scrambleMoves, sessionId) && !cube.isSolved()
-    && detectCFOPStage(cube.state, targetCenter, frontCenter) === 'cross') {
+  const canCarry = keepUnsolvedState
+    && !llTrainer
+    && !isLegacyCrossFDScramble(scrambleMoves, sessionId)
+    && !cube.isSolved()
+    && (fullRun || detectCFOPStage(cube.state, targetCenter, frontCenter) === 'cross');
+  if (canCarry) {
     const start = f2lCarryOverHistory(scrambleMoves, userMoves);
+    const keepSolo = fullRun && !showPlan && assistance === 0;
     applySessionState({
       fullRun: true,
+      cfopProfile: profile,
       sessionId: newCoachSessionId(),
       scramble: start.scramble,
       moves: start.moves,
       resetCamera: false,
-      selfPractice: false,
+      selfPractice: keepSolo,
       keepRevision: 0,
       maxAssist: 0,
       completed: [],
     });
     return;
   }
-  startFreshCFOPRun();
+  startFreshCFOPRun(undefined, false, profile);
 }
 
 function enterCrossLesson(keepUnsolvedCross = false): void {
@@ -3050,7 +3108,7 @@ button('coach-next-pll').onclick = () => {
 };
 button('coach-next-cfop').onclick = () => {
   if (demo || renderer.isAnimating || !controller.inputEnabled) return;
-  enterCFOPRunLesson(false);
+  enterCFOPRunLesson(false, DEFAULT_CFOP_PROFILE);
 };
 button('coach-blind-next').onclick = () => {
   if (fullRun) {
@@ -3389,13 +3447,18 @@ async function bootstrap(): Promise<void> {
     catch { return null; }
   })();
   const requestedLL = rawLesson === 'll';
-  const requestedCFOP = rawLesson === 'cfop';
+  const requestedCFOPProfile = cfopProfileFromQueryParam(rawLesson);
+  const requestedCFOP = requestedCFOPProfile !== undefined;
   const requestedLesson: CoachLessonKind | undefined =
     requestedLL ? 'oll' : rawLesson === 'pll' || rawLesson === 'oll' || rawLesson === 'f2l' || rawLesson === 'f2l-four' || rawLesson === 'cross'
       ? rawLesson
       : undefined;
-  if (requestedCFOP) fullRun = true;
-  else if (requestedLesson) lessonKind = requestedLesson;
+  if (requestedCFOPProfile) {
+    fullRun = true;
+    cfopProfile = requestedCFOPProfile;
+  } else if (requestedLesson) {
+    lessonKind = requestedLesson;
+  }
 
   mountSharedHeader();
   renderStaticText();
@@ -3429,10 +3492,12 @@ async function bootstrap(): Promise<void> {
       || (usableBest.method === method && usableBest.revision === 0)),
   );
 
-  if (requestedCFOP) {
-    if (usableBest && usableBest.method === method && usableBest.lessonId === CFOP_RUN_LESSON_ID) {
+  if (requestedCFOP && requestedCFOPProfile) {
+    const targetLessonId = cfopLessonIdForProfile(requestedCFOPProfile);
+    if (usableBest && usableBest.method === method && usableBest.lessonId === targetLessonId) {
       applySessionState({
         fullRun: true,
+        cfopProfile: requestedCFOPProfile,
         sessionId: usableBest.sessionId,
         scramble: usableBest.scrambleMoves,
         moves: usableBest.userMoves,
@@ -3446,6 +3511,7 @@ async function bootstrap(): Promise<void> {
     if (hasFreshHandoff && usableHandoff) {
       applySessionState({
         fullRun: true,
+        cfopProfile: requestedCFOPProfile,
         sessionId: usableHandoff.sessionId,
         scramble: usableHandoff.scrambleMoves,
         moves: cfopMoves(usableHandoff.scrambleMoves, usableHandoff.userMoves),
@@ -3454,7 +3520,7 @@ async function bootstrap(): Promise<void> {
       });
       return;
     }
-    startFreshCFOPRun();
+    startFreshCFOPRun(undefined, false, requestedCFOPProfile);
     return;
   }
 
@@ -3624,17 +3690,19 @@ async function bootstrap(): Promise<void> {
     return;
   }
 
+  const restoredCfopProfile = cfopProfileFromLessonId(usableBest?.lessonId);
   const isBestNonCross = usableBest?.lessonId === F2L_LESSON_ID
     || usableBest?.lessonId === F2L_FOUR_LESSON_ID
     || usableBest?.lessonId === OLL_LESSON_ID
     || usableBest?.lessonId === PLL_LESSON_ID
-    || usableBest?.lessonId === CFOP_RUN_LESSON_ID;
+    || restoredCfopProfile !== undefined;
   if (usableBest && (!requestedLesson || (requestedLesson === 'cross' && !isBestNonCross))) {
     // Fork the old lesson. Never relabel or overwrite its saved record.
     const legacy = usableBest.method !== method;
-    if (!legacy && usableBest.lessonId === CFOP_RUN_LESSON_ID) {
+    if (!legacy && restoredCfopProfile !== undefined) {
       applySessionState({
         fullRun: true,
+        cfopProfile: restoredCfopProfile,
         sessionId: usableBest.sessionId,
         scramble: usableBest.scrambleMoves,
         moves: usableBest.userMoves,

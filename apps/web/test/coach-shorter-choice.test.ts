@@ -145,7 +145,7 @@ describe('coach-shorter-choice: real CFOP seed 2033 opt-in toggle, sync, and sta
     const guide = new LiveGuide(() => {});
 
     const startCube = new Cube(3).applyMoves(['z2', ...seededScramble(2033, 18)]);
-    const req: LiveRequest = { state: startCube.toString(), goal: 'pll', trainer: false, full: true };
+    const req: LiveRequest = { state: startCube.toString(), goal: 'pll', trainer: false, full: true, cfopProfile: 'xxcross-1lll' };
 
     const nowSpy = vi.spyOn(performance, 'now').mockReturnValue(0);
     let initialBuilt: ReturnType<typeof buildLivePlanWithAlts>;
@@ -247,7 +247,7 @@ describe('coach-shorter-choice: real CFOP seed 2033 opt-in toggle, sync, and sta
     const guide = new LiveGuide(() => {});
 
     const startCube = new Cube(3).applyMoves(['z2', ...seededScramble(2033, 18)]);
-    const req: LiveRequest = { state: startCube.toString(), goal: 'pll', trainer: false, full: true };
+    const req: LiveRequest = { state: startCube.toString(), goal: 'pll', trainer: false, full: true, cfopProfile: 'xxcross-1lll' };
     const afterF = startCube.clone().applyMove('F');
     const nowSpy = vi.spyOn(performance, 'now').mockReturnValue(0);
     let initialBuilt: ReturnType<typeof buildLivePlanWithAlts>;

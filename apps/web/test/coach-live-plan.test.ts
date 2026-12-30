@@ -14,8 +14,8 @@ import { f2lNumber } from '../src/coach/f2l-cases';
 import { recognizeF2L } from '../src/coach/f2l-recognition';
 import { F2L_FOUR_PRESETS } from '../src/coach/f2l-ui';
 
-function plan(cube:Cube, goal:LiveRequest['goal'], full=false) {
-  return buildLivePlan({state:cube.toString(),goal,full,trainer:false});
+function plan(cube:Cube, goal:LiveRequest['goal'], full=false, cfopProfile?:LiveRequest['cfopProfile']) {
+  return buildLivePlan({state:cube.toString(),goal,full,...(cfopProfile ? {cfopProfile} : {}),trainer:false});
 }
 
 it('rebuilds exactly the prerequisites needed by each lesson after a broken Cross',()=>{
@@ -37,7 +37,7 @@ it.each(['z2', 'x', "M E' S", "z2 Rw Fw'"])('replays a complete solution and hon
     const cube = new Cube().applyMoves(generateCFOPRunScramble('live-'+hold+i))
       .applyMoves(hold);
     const state = cube.toString();
-    const rows = plan(cube,'pll',true);
+    const rows = plan(cube,'pll',true,'xxcross-1lll');
     expect(cube.toString()).toBe(state);
     expect(rows[0]!.moves.length).toBeLessThanOrEqual(8);
     for (const row of rows) {
@@ -55,7 +55,7 @@ it.each(['z2', 'x', "M E' S", "z2 Rw Fw'"])('replays a complete solution and hon
 
 it('compares first pairs for CFOP and combines shared turns without changing the end state',()=>{
   const cube = new Cube().applyMoves(generateCFOPRunScramble('audit-7')).applyMove('z2');
-  const request:LiveRequest = {state:cube.toString(), goal:'pll', trainer:false, full:true};
+  const request:LiveRequest = {state:cube.toString(), goal:'pll', trainer:false, full:true, cfopProfile:'xxcross-1lll'};
   const raw = buildLivePlan(request);
   const afterCross = cube.clone().applyMoves(raw[0]!.moves);
   for (const s of recognizeF2L(afterCross.state).slots.filter(s=>!s.solved)) {
@@ -553,7 +553,7 @@ it('checks the actual last layer before offering a one-look finish',()=>{
   const seen = new Set<string>();
   for (const item of LL_CASES) {
     const cube = new Cube().applyMoves(llPreset(item,1,2));
-    const rows = plan(cube,'pll',true);
+    const rows = plan(cube,'pll',true,'xxcross-1lll');
     if (rows[0]?.oneLook) {
       seen.add(rows[0].stage);
       expect(rows).toHaveLength(1);
