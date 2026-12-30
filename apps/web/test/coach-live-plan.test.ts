@@ -1,4 +1,4 @@
-import { extendedCross } from '../src/coach/cross-solver';
+import { extendedCross, isGenuineSimultaneousXXCross } from '../src/coach/cross-solver';
 import { Cube, simplify } from '@rubik/engine';
 import { expect, it, vi } from 'vitest';
 import { detectCFOPStage, generateCFOPRunScramble } from '../src/coach/cfop-run';
@@ -39,7 +39,10 @@ it.each(['z2', 'x', "M E' S", "z2 Rw Fw'"])('replays a complete solution and hon
     const state = cube.toString();
     const rows = plan(cube,'pll',true,'xxcross-1lll');
     expect(cube.toString()).toBe(state);
-    expect(rows[0]!.moves.length).toBeLessThanOrEqual(8);
+    expect(rows[0]!.moves.length).toBeLessThanOrEqual(rows[0]!.xxCross ? 12 : 8);
+    if (rows[0]!.xxCross) {
+      expect(isGenuineSimultaneousXXCross(cube, rows[0]!.moves)).toBe(true);
+    }
     for (const row of rows) {
       expect(row.stage).toBe(detectCFOPStage(cube.state));
       if (row.stage==='f2l' && i===0) {

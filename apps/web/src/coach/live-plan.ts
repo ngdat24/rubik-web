@@ -3,12 +3,12 @@ import { detectCFOPStage, CFOP_STAGES } from './cfop-run';
 import type { CFOPStage, CFOPStep } from './cfop-run';
 import { slotCode } from './case-names';
 import { f2lNumber } from './f2l-cases';
-import { extendedCrossPlans, shortestCross, shortestCrossPool } from './cross-solver';
+import { extendedCrossPlans, findXXCrossPlans, isGenuineSimultaneousXXCross, shortestCross, shortestCrossPool } from './cross-solver';
 import { recognizeF2L } from './f2l-recognition';
 import { planF2L, planF2LCandidates } from './f2l-solver';
 import { findPseudoslotCandidates } from './pseudoslot';
 import { findWinterVariationCandidates } from './winter-variation';
-import { findOLLVariants, findPLLVariants, findStandardOLLVariants } from './ll-advanced';
+import { findOLLVariants, findOneLLL, findPLLVariants, findStandardOLLVariants } from './ll-advanced';
 import { recognizeLLCase } from './ll-trainer';
 import { recognizeOLL } from './oll';
 import { planOLL } from './oll-solver';
@@ -104,34 +104,20 @@ function nextRow(cube:Cube, stage:CFOPStep, request:LiveRequest):PlanRow {
           return { stage: 'oll', llCaseId: chosen.id, moves: chosen.moves, technique: 'oll1' };
         }
       } else if (stage === 'oll' && profile === 'xxcross-1lll') {
+        const direct1LLL = findOneLLL(cube);
+        if (direct1LLL) {
+          return { stage: 'oll', llCaseId: direct1LLL.id, moves: direct1LLL.moves, oneLook: true };
+        }
         const variants = findOLLVariants(cube, 10);
-        let best1LLL: { id: string; moves: string[] } | undefined;
         let best2LLL: { id: string; moves: string[]; total: number } | undefined;
         for (const v of variants) {
           const after = cube.clone().applyMoves(v.moves);
           if (isSolved(after.state, 3)) {
-            if (!best1LLL || v.moves.length < best1LLL.moves.length) best1LLL = { id: v.id, moves: v.moves };
-            continue;
+            return { stage: 'oll', llCaseId: v.id, moves: v.moves, oneLook: true };
           }
-          const pllRec = recognizePLL(after.state, 0, 2);
-          if (pllRec.phase === 'auf') {
-            const aufReply = planPLL(after, { ...ticket, stage: 'pll' });
-            if (aufReply.status === 'ready') {
-              const combined = simplify([...v.moves, ...aufReply.step.moves]);
-              if (combined.length && cube.clone().applyMoves(combined).isSolved()) {
-                if (!best1LLL || combined.length < best1LLL.moves.length) best1LLL = { id: v.id, moves: combined };
-                continue;
-              }
-            }
-          }
-          if (!best1LLL) {
-            const pllRow = bestOneLookPLLRow(after);
-            const total = v.moves.length + (pllRow ? pllRow.moves.length : 14);
-            if (!best2LLL || total < best2LLL.total) best2LLL = { id: v.id, moves: v.moves, total };
-          }
-        }
-        if (best1LLL) {
-          return { stage: 'oll', llCaseId: best1LLL.id, moves: best1LLL.moves, oneLook: true };
+          const pllRow = bestOneLookPLLRow(after);
+          const total = v.moves.length + (pllRow ? pllRow.moves.length : 14);
+          if (!best2LLL || total < best2LLL.total) best2LLL = { id: v.id, moves: v.moves, total };
         }
         if (best2LLL) {
           return { stage: 'oll', llCaseId: best2LLL.id, moves: best2LLL.moves, technique: 'oll1' };
@@ -275,11 +261,11 @@ export function buildLivePlanWithAlts(
       const hasXCross = rows[0]?.stage === 'cross' && Boolean(rows[0].xCross) && !rows[0].xxCross;
       return joined - (hasXCross ? 1.5 : 0) + (hasTwoLookLL ? 4 : 0);
     }
-    // profile === 'xxcross-1lll'
+    // profile === 'xxcross-1lll': prioritize genuine XX-Cross and genuine 1LLL while keeping shorter fallbacks
     const hasXXCross = rows[0]?.stage === 'cross' && Boolean(rows[0].xxCross);
     const hasXCross = rows[0]?.stage === 'cross' && Boolean(rows[0].xCross);
     const has1LLL = rows.some(r => r.stage === 'oll' && Boolean(r.oneLook));
-    return joined - (hasXXCross ? 2.5 : hasXCross ? 0.5 : 0) - (has1LLL ? 2 : 0) + (hasTwoLookLL ? 4 : 0);
+    return joined - (hasXXCross ? 4.5 : hasXCross ? 0.5 : 0) - (has1LLL ? 3 : 0) + (hasTwoLookLL ? 4 : 0);
   };
 
   let best = route;
@@ -420,7 +406,7 @@ export function buildLivePlanWithAlts(
           }
         }
       }
-      if (!bestSuffix) {
+      if (!bestSuffix && stdVariants.length === 0) {
         const twoLook = planFrom(position.clone(), request);
         if (moveCount(twoLook) <= maxBudget) tryCandidate(twoLook);
       }
@@ -428,63 +414,20 @@ export function buildLivePlanWithAlts(
       return bestSuffix && bestLen <= maxBudget ? bestSuffix : null;
     }
 
-    // xxcross-1lll mode: probe up to 10 OLL/COLL/ZBLL-lite/Mirror variants for 1LLL or OLL+1-Look PLL
-    const variants = findOLLVariants(position, 10);
-    // First pass: ultra-fast scan for 1LLL (direct solved or AUF-only) without calling detectCFOPStage!
-    const afterCache: { variant: typeof variants[number]; after: Cube }[] = [];
-    for (const variant of variants) {
-      if (variant.moves.length >= bestLen) continue;
-      const after = position.clone().applyMoves(variant.moves);
-      if (isSolved(after.state, 3)) {
-        tryCandidate([{ stage: 'oll', llCaseId: variant.id, moves: variant.moves, oneLook: true }]);
-        continue;
-      }
-      // Quick AUF check: if every face has at least its 4 non-top stickers matching center, check 1 U-turn!
-      // More simply: check if applying U / U' / U2 solves the cube — only when variant.moves.length + 1 < bestLen.
-      let aufSolved = false;
-      if (variant.moves.length + 1 < bestLen) {
-        // Only check topFace turns (fast check via recognizePLL only when bars match)
-        const s = after.state;
-        // A cube with OLL solved is AUF-only iff all 4 faces adjacent to top have uniform top-row color!
-        // Check quick necessary condition: each side face has 3 equal stickers on one edge (or just call recognizePLL if needed).
-        // Even faster: check if at least 2 faces are completely solved (top + bottom are always solved after OLL!)
-        // and check if the 4 side faces each have uniform colors on all 3 stickers of their top row.
-        let crossFace = 0;
-        for (let f = 0; f < 6; f++) if (s[f * 9 + 4] === 0) { crossFace = f; break; }
-        const topFace = (crossFace + 3) % 6;
-        let allBars = true;
-        for (let f = 0; f < 6; f++) {
-          if (f === topFace || f === (topFace + 3) % 6) continue;
-          const base = f * 9;
-          const c = s[base + 4]!;
-          // On a valid AUF state, 6 stickers equal center and the 3 U-adjacent stickers are all equal to each other!
-          let diffColor = -1;
-          let diffCount = 0;
-          for (let k = 0; k < 9; k++) {
-            const v = s[base + k]!;
-            if (v !== c) {
-              diffCount++;
-              if (diffColor === -1) diffColor = v;
-              else if (diffColor !== v) { allBars = false; break; }
-            }
-          }
-          if (!allBars || (diffCount !== 0 && diffCount !== 3)) { allBars = false; break; }
-        }
-        if (allBars) {
-          const aufRow = nextRow(after, 'auf', request);
-          const combined = simplify([...variant.moves, ...aufRow.moves]);
-          if (combined.length < bestLen && position.clone().applyMoves(combined).isSolved()) {
-            tryCandidate([{ stage: 'oll', llCaseId: variant.id, moves: combined, oneLook: true }]);
-            aufSolved = true;
-          }
-        }
-      }
-      if (!aufSolved) afterCache.push({ variant, after });
+    // xxcross-1lll mode: O(1) direct 1LLL check first (single verified algorithm + AUF if needed).
+    // If a verified 1LLL fits budget, return immediately without scanning multi-step OLL+PLL combos!
+    const direct1LLL = findOneLLL(position);
+    if (direct1LLL) {
+      const row: PlanRow = { stage: 'oll', llCaseId: direct1LLL.id, moves: direct1LLL.moves, oneLook: true };
+      llSuffixCache.set(key, [row]);
+      return direct1LLL.moves.length <= maxBudget ? [row] : null;
     }
 
-    // Second pass: only evaluate OLL + 1-Look PLL when shortest possible PLL (>= 7 moves) can still beat bestLen!
-    for (const { variant, after } of afterCache) {
+    const variants = findOLLVariants(position, 3);
+    // Evaluate OLL + 1-Look PLL fallback only when no O(1) 1LLL was found
+    for (const variant of variants) {
       if (variant.moves.length + 7 > bestLen) continue;
+      const after = position.clone().applyMoves(variant.moves);
       const pllMatch = recognizeLLCase(after);
       if (pllMatch) {
         const pllMoves = simplify(pllMatch.moves);
@@ -497,8 +440,8 @@ export function buildLivePlanWithAlts(
       }
     }
 
-    // Fallback to 2-look OLL only if no 1-look solution beat budget (rare edge cases)
-    if (!bestSuffix) {
+    // Fallback to planFrom only if no OLL variant was recognized at all (never re-run on budget-pruned branches!)
+    if (!bestSuffix && variants.length === 0) {
       const twoLook = planFrom(position.clone(), request);
       if (moveCount(twoLook) <= maxBudget) tryCandidate(twoLook);
     }
@@ -526,13 +469,14 @@ export function buildLivePlanWithAlts(
     const cost = moveCount(rows);
     const f2l = preF2L ?? recognizeF2L(cube.state);
     const solved = f2l.solvedCount;
-    const slack = effectiveReq.full ? (profile === 'xxcross-1lll' ? 3 : 2) : 0;
+    const isXXBranch = profile === 'xxcross-1lll' && Boolean(rows[0]?.xxCross);
+    const slack = effectiveReq.full ? (isXXBranch ? 6 : profile === 'xxcross-1lll' ? 3 : 2) : 0;
     if (solved === 4) {
       const headKey = rows[0]?.moves.join(' ') ?? '';
       const needAltDiversity = altPool.size < 5 && headKey !== '' && !altPool.has(headKey);
       const limit = Math.max(bestCost + slack, needAltDiversity ? bestCost + 5 : bestCost);
       if (cost > limit) return;
-      const stateKey = cube.toString();
+      const stateKey = isXXBranch ? `xx:${cube.toString()}` : cube.toString();
       const prevBest = visitedCost.get(stateKey);
       if (prevBest !== undefined && cost >= prevBest) return;
       visitedCost.set(stateKey, cost);
@@ -554,19 +498,21 @@ export function buildLivePlanWithAlts(
       return;
     }
 
-    if (cost >= bestCost) return;
-    const stateKey = cube.toString();
+    const branchCap = bestCost + (isXXBranch ? 4 : 0);
+    if (cost >= branchCap) return;
+    const stateKey = isXXBranch ? `xx:${cube.toString()}` : cube.toString();
     const prevBest = visitedCost.get(stateKey);
     if (prevBest !== undefined && cost >= prevBest) return;
     visitedCost.set(stateKey, cost);
 
     // Admissible conservative lower bound for remaining pairs
     const openCount = 4 - solved;
-    if (cost + (openCount === 1 ? 3 : openCount * 2) >= bestCost) return;
+    if (cost + (openCount === 1 ? 3 : openCount * 2) >= branchCap) return;
 
     const topPaired = f2l.slots.filter(s => !s.solved && s.caseType === 'top_paired').length;
     const backSolved = f2l.slots.filter(s => s.solved && s.sides.includes('B')).length;
-    const score = cost - topPaired * 1.3 - backSolved * 0.25 - bonus;
+    const xxPriority = isXXBranch ? 3.5 : 0;
+    const score = cost - topPaired * 1.3 - backSolved * 0.25 - bonus - xxPriority;
 
     const bucket = layers[solved]!;
     const existing = bucket.get(stateKey);
@@ -585,7 +531,7 @@ export function buildLivePlanWithAlts(
         cross.xCross = true;
         cross.technique = 'xcross';
       }
-      if (solvedAfterCross >= 2) {
+      if (solvedAfterCross >= 2 && isGenuineSimultaneousXXCross(cube, cross.moves)) {
         cross.xxCross = true;
         cross.technique = 'xxcross';
       }
@@ -611,20 +557,38 @@ export function buildLivePlanWithAlts(
           addState(cube.clone().applyMoves(cand.moves), [row], false, 1.5);
         }
       } else if (profile === 'xxcross-1lll') {
+        // 1. Directed two-stage open-edge blockbuilder + reverse MITM for genuine simultaneous XX-Cross (<= 12 moves)
+        const xxBudget = options?.fastBeam ? 14 : 36;
+        for (const cand of findXXCrossPlans(cube, { maxMoves: 12, budgetMs: xxBudget, maxResults: 8 })) {
+          const key = cand.moves.join(' ');
+          if (seenCross.has(key) || cand.solvedPairs < 2) continue;
+          seenCross.add(key);
+          const row: PlanRow = {
+            stage: 'cross',
+            moves: cand.moves,
+            xCross: true,
+            xxCross: true,
+            technique: 'xxcross',
+          };
+          addState(cube.clone().applyMoves(cand.moves), [row], false, 2);
+        }
+        // 2. Keep fast X-Cross / short XX-Cross candidates as competitive fallbacks
         const allowXXExtra = cross.moves.length >= 3;
         const cap = Math.min(8, cross.moves.length + (allowXXExtra ? 3 : 2));
-        for (const cand of extendedCrossPlans(cube, cap, { maxResults: 8, budgetMs: 10, preferMinPairs: 2 })) {
+        for (const cand of extendedCrossPlans(cube, cap, { maxResults: 6, budgetMs: 6, preferMinPairs: 2 })) {
           const key = cand.moves.join(' ');
           if (seenCross.has(key)) continue;
+          const genuineXX = cand.solvedPairs >= 2 && isGenuineSimultaneousXXCross(cube, cand.moves);
+          if (cand.solvedPairs >= 2 && !genuineXX) continue;
           if (cand.solvedPairs === 1 && cand.moves.length > Math.min(8, cross.moves.length + 2)) continue;
           seenCross.add(key);
           const row: PlanRow = {
             stage: 'cross',
             moves: cand.moves,
             xCross: cand.solvedPairs >= 1,
-            ...(cand.solvedPairs >= 2 ? { xxCross: true, technique: 'xxcross' as const } : { technique: 'xcross' as const }),
+            ...(genuineXX ? { xxCross: true, technique: 'xxcross' as const } : { technique: 'xcross' as const }),
           };
-          addState(cube.clone().applyMoves(cand.moves), [row], false, cand.solvedPairs >= 2 ? 2.5 : 0.5);
+          addState(cube.clone().applyMoves(cand.moves), [row], false, genuineXX ? 3.5 : 0.5);
         }
       }
     }
@@ -638,20 +602,32 @@ export function buildLivePlanWithAlts(
     : (request.full ? [7, 28, 38, 60] : [4, 18, 22, 22]);
 
   for (let solved = 0; solved < 4; solved++) {
-    const states = [...layers[solved]!.values()]
-      .filter(st => st.cost < bestCost)
-      .sort((a, b) => a.score - b.score || a.cost - b.cost)
-      .slice(0, beamWidths[solved]!);
+    const capWidth = beamWidths[solved]!;
+    const allLayer = [...layers[solved]!.values()]
+      .filter(st => st.cost < bestCost + (profile === 'xxcross-1lll' && st.rows[0]?.xxCross ? 4 : 0))
+      .sort((a, b) => a.score - b.score || a.cost - b.cost);
+    let states: BeamState[];
+    if (profile === 'xxcross-1lll' && solved >= 2 && allLayer.length > capWidth) {
+      // Reserve up to half the beam for genuine XX-Cross branches while keeping strong X-Cross/Cross fallbacks.
+      const xxCap = Math.ceil(capWidth * 0.55);
+      const xxStates = allLayer.filter(st => Boolean(st.rows[0]?.xxCross)).slice(0, xxCap);
+      const nonXxStates = allLayer.filter(st => !st.rows[0]?.xxCross).slice(0, capWidth - xxStates.length);
+      states = [...xxStates, ...nonXxStates];
+    } else {
+      states = allLayer.slice(0, capWidth);
+    }
 
     for (const st of states) {
-      if (st.cost >= bestCost) continue;
+      const isXXBranch = profile === 'xxcross-1lll' && Boolean(st.rows[0]?.xxCross);
+      const branchCap = bestCost + (isXXBranch ? 4 : 0);
+      if (st.cost >= branchCap) continue;
       const open = st.f2l.slots.filter(slot => !slot.solved);
       if (!open.length) continue;
 
       // 1. Pseudoslotting (when >= 2 slots open)
       if (open.length >= 2) {
         for (const ps of findPseudoslotCandidates(st.cube, st.f2l, 2)) {
-          if (st.cost + ps.moves.length >= bestCost) continue;
+          if (st.cost + ps.moves.length >= branchCap) continue;
           const targetSlot = open.find(s => s.id === ps.goal) ?? open[0]!;
           const row: PlanRow = {
             stage: 'f2l',
@@ -670,7 +646,7 @@ export function buildLivePlanWithAlts(
       if (open.length === 1 && effectiveReq.full && profile === 'xxcross-1lll') {
         const lastSlot = open[0]!;
         for (const wv of findWinterVariationCandidates(st.cube, st.f2l, lastSlot)) {
-          if (st.cost + wv.moves.length >= bestCost) continue;
+          if (st.cost + wv.moves.length >= branchCap) continue;
           const row: PlanRow = {
             stage: 'f2l',
             goal: lastSlot.id,
@@ -687,18 +663,21 @@ export function buildLivePlanWithAlts(
       // 3. Per-slot F2L candidates (open-slot BFS + alternate angle + Keyhole + Sledgehammer)
       // Sort back slots first for Backslotting tie-breaks.
       open.sort((a, b) => Number(b.sides.includes('B')) - Number(a.sides.includes('B')));
-      const perSlotMax = open.length === 1 ? (request.full ? 4 : 2) : st.first ? 3 : 2;
+      const perSlotMax = isXXBranch
+        ? (open.length === 1 ? 8 : open.length === 2 ? 5 : 3)
+        : (open.length === 1 ? (request.full ? 4 : 2) : st.first ? 3 : 2);
       for (const slot of open) {
         const cands = planF2LCandidates(st.cube, st.f2l, slot, {
           useOpenSlots: true,
           includeSledge: true,
           includeKeyhole: open.length >= 2,
           maxCandidates: perSlotMax,
+          ...(isXXBranch && open.length <= 2 ? { wideDiversity: true } : {}),
         });
         const isBack = slot.sides.includes('B');
         for (const cand of cands) {
-          if (st.cost + cand.moves.length >= bestCost && open.length > 1) continue;
-          if (st.cost + cand.moves.length >= bestCost + 5) continue;
+          if (st.cost + cand.moves.length >= branchCap && open.length > 1) continue;
+          if (st.cost + cand.moves.length >= branchCap + 5) continue;
           const nextCube = st.cube.clone().applyMoves(cand.moves);
           const nextF2L = recognizeF2L(nextCube.state);
           const gained = nextF2L.solvedCount - solved;

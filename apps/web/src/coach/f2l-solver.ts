@@ -176,6 +176,7 @@ function searchFlat(
   omitSide: string | undefined,
   maxCost: number,
   maxSolutions: number,
+  wideDiversity = false,
 ): Trigger[][] {
   const cap = Math.min(F2L_MAX_MOVES, maxCost);
   const cTarget = pair.corner.targetStickers[0]!;
@@ -200,9 +201,11 @@ function searchFlat(
       }
     }
   }
-  // Never keep expanding past the maximum number of distinct insertion faces actually available
-  // (e.g. final F2L slot has at most 2 side faces; searching for a 3rd face would exhaust the BFS).
-  const targetSolutions = Math.min(maxSolutions, distinctInsertFaces);
+  // By default keep the classic distinct-insert-face cap so standard/2LLL searches
+  // remain completely unchanged. Only when `wideDiversity` is explicitly requested
+  // (used exclusively by xxcross-1lll branches to reach diverse LL/1LLL states)
+  // admit distinct insertion triggers/paths within +3 moves of the shortest solution.
+  const targetSolutions = wideDiversity ? maxSolutions : Math.min(maxSolutions, distinctInsertFaces);
   if (targetSolutions === 0) return [];
 
   if (++flatStamp === 0xffffffff) {
@@ -221,6 +224,8 @@ function searchFlat(
 
   const solutions: Trigger[][] = [];
   const usedInsertFaces = new Set<string>();
+  const usedFinalTrigCount = new Uint8Array(optLen);
+  const seenSeqs = new Set<string>();
   let bestCostFound = cap;
   let visits = 0;
 
@@ -258,11 +263,24 @@ function searchFlat(
         if (nc === cTarget && ne === eTarget) {
           if (isInsert[ti]) {
             const face = optFirstFace[ti]!;
-            if (!usedInsertFaces.has(face)) {
-              usedInsertFaces.add(face);
-              if (solutions.length === 0) bestCostFound = nextCost;
-              solutions.push(reconstruct(idx, ti));
-              if (solutions.length >= targetSolutions) return solutions;
+            if (!wideDiversity) {
+              if (!usedInsertFaces.has(face)) {
+                usedInsertFaces.add(face);
+                if (solutions.length === 0) bestCostFound = nextCost;
+                solutions.push(reconstruct(idx, ti));
+                if (solutions.length >= targetSolutions) return solutions;
+              }
+            } else if (usedFinalTrigCount[ti]! < 2) {
+              const path = reconstruct(idx, ti);
+              const seqKey = path.flatMap(t => t.moves).join(' ');
+              if (!seenSeqs.has(seqKey)) {
+                seenSeqs.add(seqKey);
+                usedFinalTrigCount[ti] = usedFinalTrigCount[ti]! + 1;
+                usedInsertFaces.add(face);
+                if (solutions.length === 0) bestCostFound = nextCost;
+                solutions.push(path);
+                if (solutions.length >= targetSolutions) return solutions;
+              }
             }
           }
           continue;
@@ -385,12 +403,13 @@ export function planF2LCandidates(
   cube: Cube,
   position: Position,
   pair: Pair,
-  options: { useOpenSlots?: boolean; includeSledge?: boolean; includeKeyhole?: boolean; maxCandidates?: number; budgetMs?: number } = {},
+  options: { useOpenSlots?: boolean; includeSledge?: boolean; includeKeyhole?: boolean; maxCandidates?: number; budgetMs?: number; wideDiversity?: boolean } = {},
 ): F2LCandidate[] {
   const useOpenSlots = options.useOpenSlots ?? true;
   const includeSledge = options.includeSledge ?? true;
   const includeKeyhole = options.includeKeyhole ?? true;
   const maxCandidates = options.maxCandidates ?? 4;
+  const wideDiversity = options.wideDiversity ?? false;
 
   let solvedMask = 0;
   for (const s of position.slots) {
@@ -398,7 +417,7 @@ export function planF2LCandidates(
   }
   const cStart = pair.corner.stickers[0]!;
   const eStart = pair.edge.stickers[0]!;
-  const memoKey = `${position.crossFace}|${solvedMask}|${pair.slot}|${cStart}|${eStart}|${useOpenSlots ? 1 : 0}|${includeSledge ? 1 : 0}|${includeKeyhole ? 1 : 0}|${maxCandidates}`;
+  const memoKey = `${position.crossFace}|${solvedMask}|${pair.slot}|${cStart}|${eStart}|${useOpenSlots ? 1 : 0}|${includeSledge ? 1 : 0}|${includeKeyhole ? 1 : 0}|${maxCandidates}|${wideDiversity ? 1 : 0}`;
   const cached = f2lCandMemo.get(memoKey);
   if (cached) {
     f2lCandMemo.delete(memoKey);
@@ -446,7 +465,16 @@ export function planF2LCandidates(
   let timedOut = false;
   try {
     const opts = triggers(position, pair, useOpenSlots, includeSledge);
-    const paths = searchFlat(position, pair, deadline, opts, undefined, F2L_MAX_MOVES, Math.min(3, maxCandidates));
+    const paths = searchFlat(
+      position,
+      pair,
+      deadline,
+      opts,
+      undefined,
+      F2L_MAX_MOVES,
+      wideDiversity ? maxCandidates : Math.min(3, maxCandidates),
+      wideDiversity,
+    );
     for (const path of paths) {
       const usedSledge = path.some(t => t.sledge);
       const flat = path.flatMap(t => t.moves);
