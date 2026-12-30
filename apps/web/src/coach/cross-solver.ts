@@ -330,6 +330,94 @@ export function shortestCross(cube:Cube) {
   return result.moves;
 }
 
+/**
+ * Collect up to `maxRoutes` optimal (or at most +1 move) Cross solutions with distinct
+ * first moves, reusing the already-built `reverse.paths` table with a tight time cap.
+ */
+export function shortestCrossPool(cube: Cube, maxRoutes = 5, budgetMs = 2): string[][] {
+  const crossFace = faceFor(cube, 0);
+  const edges = crossEdges(cube, crossFace);
+  if (edges.every(e => e.from === e.to)) return [];
+  const primary = shortestCross(cube);
+  const bestLen = primary.length;
+  if (bestLen <= 1) return [primary];
+  if (!reverse) return [primary];
+
+  const optimal: string[][] = [primary];
+  const near: string[][] = [];
+  const seenFirst = new Set<string>([primary[0]!]);
+  const seenSeq = new Set<string>([primary.join(' ')]);
+  const start = edges.map(e => e.from);
+
+  const tryAdd = (moves: string[]) => {
+    if (moves.length < bestLen || moves.length > bestLen + 1) return;
+    const first = moves[0]!;
+    if (seenFirst.has(first)) return;
+    const seq = moves.join(' ');
+    if (seenSeq.has(seq)) return;
+    const after = cube.clone().applyMoves(moves);
+    if (!crossSolved(after.state, faceFor(after, 0))) return;
+    seenFirst.add(first);
+    seenSeq.add(seq);
+    if (moves.length === bestLen) optimal.push(moves);
+    else near.push(moves);
+  };
+
+  // 1-ply probe directly into the 4-ply reverse table (~0.02 ms).
+  if (bestLen <= 5) {
+    for (const turn of turns) {
+      if (optimal.length >= maxRoutes) break;
+      if (seenFirst.has(turn.move)) continue;
+      const next = start.map(i => turn.permutation[i]!);
+      const id = edgeKey(next);
+      const tail = reverse.paths.get(id);
+      if (tail && 1 + tail.length <= bestLen + 1) {
+        tryAdd([turn.move, ...invert(tail)]);
+      }
+    }
+    if (optimal.length + near.length >= maxRoutes || bestLen <= 4) {
+      return [...optimal, ...near].slice(0, maxRoutes);
+    }
+  }
+
+  // Bounded BFS meeting `reverse.paths` (depth <= 4). Allow depth up to `bestLen - 3`
+  // when needed to discover distinct +1 alternatives for 5-move unique Crosses.
+  const maxDepth = Math.min(3, Math.max(1, bestLen - 4 + (optimal.length + near.length < 2 ? 1 : 0)));
+  const deadline = performance.now() + budgetMs;
+  const visited = new Map<string, number>();
+  const queue: { pos: number[]; path: string[] }[] = [{ pos: start, path: [] }];
+  let visits = 0;
+
+  for (let head = 0; head < queue.length && optimal.length < maxRoutes; head++) {
+    if ((++visits & 255) === 0 && performance.now() >= deadline) break;
+    const { pos, path } = queue[head]!;
+    if (path.length > 0 && seenFirst.has(path[0]!)) continue;
+    if (path.length >= maxDepth) continue;
+    const lastFace = path.at(-1)?.[0];
+    for (const turn of turns) {
+      if (turn.move[0] === lastFace) continue;
+      if (path.length === 0 && seenFirst.has(turn.move)) continue;
+      const next = pos.map(i => turn.permutation[i]!);
+      const nextDepth = path.length + 1;
+      const nextPath = [...path, turn.move];
+      const nextId = edgeKey(next);
+      const leafTail = reverse.paths.get(nextId);
+      if (leafTail && nextDepth + leafTail.length <= bestLen + 1) {
+        tryAdd([...nextPath, ...invert(leafTail)]);
+        if (optimal.length >= maxRoutes) break;
+        if (seenFirst.has(nextPath[0]!)) continue;
+      }
+      if (nextDepth >= maxDepth) continue;
+      const vKey = `${nextPath[0]}:${nextId}`;
+      const prevDepth = visited.get(vKey);
+      if (prevDepth !== undefined && prevDepth <= nextDepth) continue;
+      visited.set(vKey, nextDepth);
+      queue.push({ pos: next, path: nextPath });
+    }
+  }
+  return [...optimal, ...near].slice(0, maxRoutes);
+}
+
 const turnsByMove = new Map(turns.map(t => [t.move, t]));
 const inverseTurnPerm = new Map(turns.map(t => [t.move, compileMove(invert([t.move])[0]!, 3)]));
 

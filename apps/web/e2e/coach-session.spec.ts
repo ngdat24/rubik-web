@@ -196,4 +196,58 @@ test.describe('AI Coach real session journeys', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
     expect(errors).toEqual([]);
   });
+
+  test('switches routes seamlessly in real Worker on PLL and loads all 6 modes cleanly on desktop & mobile', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+
+    await seedDeterministicRng(page, 404);
+
+    // 1. PLL: switch seamlessly from alt (2/N) back to original (1/N) by playing original moves directly, then Undo.
+    await page.goto('/learn.html?lesson=pll&lang=vi');
+    await waitForCoachPlan(page);
+    const readTurns = () => page.locator('#plan-moves .plan-turn').allInnerTexts();
+    const origTurns = (await readTurns()).map(s => s.trim());
+    expect(origTurns.length).toBeGreaterThan(0);
+
+    await expect(page.locator('#coach-alt')).toBeVisible();
+    await page.locator('#coach-alt').click();
+    await expect(page.locator('#coach-alt')).toContainText('(2/');
+    const altTurns = (await readTurns()).map(s => s.trim());
+
+    let divergeAt = 0;
+    while (divergeAt < origTurns.length && origTurns[divergeAt] === altTurns[divergeAt]) divergeAt++;
+    expect(divergeAt).toBeLessThan(origTurns.length);
+
+    for (let i = 0; i <= divergeAt; i++) {
+      await pressNotation(page, origTurns[i]!);
+    }
+    await waitForCoachPlan(page);
+    await expect(page.locator('#plan-moves .plan-row').first()).toHaveAttribute('data-recovery', 'false');
+    if (divergeAt + 1 < origTurns.length) {
+      await expect(page.locator('#plan-moves .plan-turn.is-next')).toHaveText(origTurns[divergeAt + 1]!);
+    }
+
+    // Undo all played moves back to the start -> restores clean state with no errors.
+    for (let i = 0; i <= divergeAt; i++) {
+      await page.locator('#undo').click();
+    }
+    await expect(page.locator('#undo')).toBeHidden();
+    await waitForCoachPlan(page);
+
+    // 2. Smoke-check all 6 modes on desktop (1280x800) and narrow mobile (390x844).
+    const modes = ['cross', 'f2l', 'f2l-four', 'oll', 'pll', 'cfop'] as const;
+    for (const mode of modes) {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto(`/learn.html?lesson=${mode}&lang=vi`);
+      await waitForCoachPlan(page);
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
+        `${mode} mobile overflow`,
+      ).toBe(true);
+    }
+    expect(errors).toEqual([]);
+  });
 });

@@ -1,7 +1,4 @@
 import { crossSolved, Cube, FACE_NAMES, invert, isSolved, simplify } from '@rubik/engine';
-import { viewMove } from '@rubik/renderer';
-
-type FaceName = 'U' | 'R' | 'F' | 'D' | 'L' | 'B';
 import { slotCode } from './case-names';
 import { CFOP_STAGES, detectCFOPStage } from './cfop-run';
 import type { CFOPStage } from './cfop-run';
@@ -9,7 +6,7 @@ import { extendedCrossPlans, shortestCross } from './cross-solver';
 import { f2lNumber } from './f2l-cases';
 import { recognizeF2L } from './f2l-recognition';
 import { planF2L, planF2LCandidates } from './f2l-solver';
-import { findOLLVariants } from './ll-advanced';
+import { findOLLVariants, findPLLVariants } from './ll-advanced';
 import { recognizeLLCase } from './ll-trainer';
 import { buildLivePlanWithAlts } from './live-plan';
 import { joinFullRunTurns, moveCount } from './live-route';
@@ -31,40 +28,6 @@ const TICKET = {
 
 const FACE_TURNS = [...FACE_NAMES].flatMap(f => [f, f + "'", f + '2']);
 
-// Standard speedcubing 1-look PLL alternate algorithms (canonical U-top, F-front frame).
-// Every candidate is mapped to the cube's actual center frame and verified by Cube replay.
-const EXTRA_PLL_ALGS: readonly [string, string][] = [
-  ['PLL Ua', "M2 U M U2 M' U M2"],
-  ['PLL Ua', "R U' R U R U R U' R' U' R2"],
-  ['PLL Ua', "R2 U' R' U' R U R U R U' R"],
-  ['PLL Ub', "M2 U' M U2 M' U' M2"],
-  ['PLL Ub', "R2 U R U R' U' R' U' R' U R'"],
-  ['PLL Ub', "R' U R' U' R' U' R' U R U R2"],
-  ['PLL H', "M2 U M2 U2 M2 U M2"],
-  ['PLL H', "R2 U2 R U2 R2 U2 R2 U2 R U2 R2"],
-  ['PLL Z', "M' U' M2 U' M2 U' M' U2 M2"],
-  ['PLL Z', "M2 U M2 U M' U2 M2 U2 M'"],
-  ['PLL T', "R U R' U' R' F R2 U' R' U' R U R' F'"],
-  ['PLL T', "L' U' L U L F' L2 U L U L' U' L F"],
-  ['PLL Jb', "R U R' F' R U R' U' R' F R2 U' R'"],
-  ['PLL Ja', "L' U' L F L' U' L U L F' L2 U L"],
-  ['PLL Ja', "R' U L' U2 R U' R' U2 R L"],
-  ['PLL F', "R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R"],
-  ['PLL Y', "F R U' R' U' R U R' F' R U R' U' R' F R F'"],
-  ['PLL V', "R' U R' U' y R' F' R2 U' R' U R' F R F y'"],
-  ['PLL Aa', "R' F R' B2 R F' R' B2 R2"],
-  ['PLL Ab', "R B' R F2 R' B R F2 R2"],
-  ['PLL Ra', "R U' R' U' R U R D R' U' R D' R' U2 R'"],
-  ['PLL Rb', "R' U2 R U2 R' F R U R' U' R' F' R2"],
-  ['PLL Na', "R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'"],
-  ['PLL Nb', "R' U R U' R' F' U' F R U R' F R' F' R U' R"],
-];
-
-interface PLLVariant {
-  id: string;
-  moves: string[];
-}
-
 function rank(stage: CFOPStage): number {
   return stage === 'solved' ? CFOP_STAGES.length : CFOP_STAGES.indexOf(stage);
 }
@@ -84,78 +47,8 @@ function mapTwoLookPLLMove(move: string, frame: number[]): string {
   return 'LDF'.includes(left) ? slice + suffix : invert([slice + suffix])[0]!;
 }
 
-function mapAlgToFrame(alg: readonly string[], topFace: number, sides: readonly number[]): string[] {
-  const [front, right, back, left] = sides;
-  const faces: Record<FaceName, FaceName> = {
-    U: FACE_NAMES[topFace] as FaceName,
-    R: FACE_NAMES[right!] as FaceName,
-    F: FACE_NAMES[front!] as FaceName,
-    D: FACE_NAMES[(topFace + 3) % 6] as FaceName,
-    L: FACE_NAMES[left!] as FaceName,
-    B: FACE_NAMES[back!] as FaceName,
-  };
-  return alg.map(m => viewMove(m, faces));
-}
-
-function findExtraPLLVariants(cube: Cube): PLLVariant[] {
-  const rec = recognizePLL(cube.state, 0, 2);
-  if (!rec.f2lSolved || !rec.ollSolved || rec.phase === 'done') return [];
-  const found: PLLVariant[] = [];
-  const seen = new Set<string>();
-  const topName = FACE_NAMES[rec.topFace]!;
-  const direct = recognizeLLCase(cube);
-  if (direct && direct.item.kind === 'pll') {
-    const moves = simplify(direct.moves);
-    if (moves.length && cube.clone().applyMoves(moves).isSolved()) {
-      seen.add(moves.join(' '));
-      found.push({ id: direct.item.id, moves });
-    }
-  }
-  for (const [id, raw] of EXTRA_PLL_ALGS) {
-    const tokens = raw.split(' ');
-    for (let rot = 0; rot < 4; rot++) {
-      const rotatedSides = [
-        rec.sides[rot]!,
-        rec.sides[(rot + 1) % 4]!,
-        rec.sides[(rot + 2) % 4]!,
-        rec.sides[(rot + 3) % 4]!,
-      ];
-      let mapped: string[];
-      try {
-        mapped = mapAlgToFrame(tokens, rec.topFace, rotatedSides);
-      } catch {
-        continue;
-      }
-      for (let pre = 0; pre < 4; pre++) {
-        const preMoves = topTurn(topName, pre);
-        const mid = cube.clone().applyMoves([...preMoves, ...mapped]);
-        if (isSolved(mid.state, 3)) {
-          const moves = simplify([...preMoves, ...mapped]);
-          const key = moves.join(' ');
-          if (moves.length && !seen.has(key) && cube.clone().applyMoves(moves).isSolved()) {
-            seen.add(key);
-            found.push({ id, moves });
-          }
-          continue;
-        }
-        // Check 1-turn AUF suffix
-        for (let post = 1; post < 4; post++) {
-          const postMoves = topTurn(topName, post);
-          if (mid.clone().applyMoves(postMoves).isSolved()) {
-            const moves = simplify([...preMoves, ...mapped, ...postMoves]);
-            const key = moves.join(' ');
-            if (moves.length && !seen.has(key) && cube.clone().applyMoves(moves).isSolved()) {
-              seen.add(key);
-              found.push({ id, moves });
-            }
-            break;
-          }
-        }
-      }
-    }
-  }
-  found.sort((a, b) => a.moves.length - b.moves.length);
-  return found;
+function findExtraPLLVariants(cube: Cube) {
+  return findPLLVariants(cube);
 }
 
 function twoLookOLLSteps(cube: Cube): PlanRow[] {

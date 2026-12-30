@@ -60,7 +60,12 @@ self.onmessage = ({ data }: MessageEvent<WorkerInbound>) => {
         if (oldest !== undefined) planCache.delete(oldest);
       }
     }
-    self.postMessage({ id: data.id, kind: 'plan', rows: cloneRows(entry.rows) });
+    self.postMessage({
+      id: data.id,
+      kind: 'plan',
+      rows: cloneRows(entry.rows),
+      pool: entry.pool.map(cloneRows),
+    });
   } catch {
     self.postMessage({ id: data.id, kind: 'plan', rows: null });
   }

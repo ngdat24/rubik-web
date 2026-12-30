@@ -262,3 +262,101 @@ export function cheaperRoute(fresh:PlanRow[], previous:PlanRow[], move:string | 
   }
   return moveCount(repaired) < moveCount(fresh) ? repaired : fresh;
 }
+
+export interface KnownRoute {
+  rows: PlanRow[];
+  played: string[];
+  /** True when the learner already loaded this route via Cách khác for the current state. */
+  fromAltRing?: boolean;
+  /** True when this entry is index 0 (the original optimal route) in the active altRing. */
+  isOriginal?: boolean;
+}
+
+export interface AdvancedKnownRoute extends KnownRoute {
+  /** Head row completed by the just-applied move, if the move crossed a row boundary. */
+  completedHead?: PlanRow;
+}
+
+/**
+ * Advance every verified backup route from `beforeState` across `move` -> `afterState`.
+ * Only routes that actually match the post-turn Cube state (supporting exact head,
+ * half-turn splits, and commuting opposite-face reordering via `followRoute`) survive.
+ */
+export function advanceKnownRoutes(
+  beforeState: string,
+  routes: readonly KnownRoute[],
+  move: string,
+  afterState: string,
+): AdvancedKnownRoute[] {
+  if (!beforeState || !routes.length) return [];
+  const next: AdvancedKnownRoute[] = [];
+  const seen = new Map<string, number>();
+
+  for (const route of routes) {
+    const head = route.rows[0];
+    if (!head || head.recovery) continue;
+    const tail = followRoute(beforeState, route.rows, move, afterState);
+    if (!tail || !tail.length) continue;
+    const crossed = tail.length < route.rows.length;
+    const nextPlayed = crossed ? [] : [...route.played, move];
+    const key = `${tail.map(r => `${r.stage}:${r.goal ?? ''}:${r.moves.join(' ')}`).join('|')}`;
+    const existingIdx = seen.get(key);
+    if (existingIdx !== undefined) {
+      // Preserve stronger provenance flags if the same remaining route appears twice.
+      const prev = next[existingIdx]!;
+      if (route.fromAltRing) prev.fromAltRing = true;
+      if (route.isOriginal) prev.isOriginal = true;
+      continue;
+    }
+    seen.set(key, next.length);
+    next.push({
+      rows: tail,
+      played: nextPlayed,
+      ...(route.fromAltRing ? { fromAltRing: true } : {}),
+      ...(route.isOriginal ? { isOriginal: true } : {}),
+      ...(crossed ? { completedHead: head } : {}),
+    });
+  }
+  return next;
+}
+
+/**
+ * Pick the best already-verified backup route after the learner diverges from `currentRows`.
+ * Enforces strict length bounds so a lucky 1-move prefix match never drags the learner
+ * into a significantly longer route instead of letting the worker replan.
+ */
+export function pickMatchedKnownRoute(
+  currentRows: readonly PlanRow[],
+  advanced: readonly AdvancedKnownRoute[],
+): AdvancedKnownRoute | undefined {
+  if (!advanced.length) return undefined;
+  const curLen = moveCount(currentRows as PlanRow[]);
+  // Auto-switch from background pool never allows more remaining moves than the current
+  // route had before the turn (i.e. at most +1 total move over the selected route).
+  const autoMaxRemaining = curLen;
+  const ringMaxRemaining = curLen + 2;
+
+  let best: AdvancedKnownRoute | undefined;
+  let bestLen = Infinity;
+
+  for (const cand of advanced) {
+    if (!cand.rows.length || cand.rows[0]?.recovery) continue;
+    const len = moveCount(cand.rows);
+    const allowed = cand.isOriginal
+      ? true
+      : cand.fromAltRing
+        ? len <= ringMaxRemaining
+        : len <= autoMaxRemaining;
+    if (!allowed) continue;
+    if (
+      !best
+      || len < bestLen
+      || (len === bestLen && cand.rows.length < best.rows.length)
+      || (len === bestLen && cand.rows.length === best.rows.length && Boolean(cand.isOriginal) && !best.isOriginal)
+    ) {
+      best = cand;
+      bestLen = len;
+    }
+  }
+  return best;
+}

@@ -6,8 +6,17 @@ import type { CFOPStep } from './cfop-run';
 import { f2lCaseLabel, ollCaseName, pllCaseName, slotIdToName } from './copy';
 import type { CoachLang } from './copy';
 import type { OLLCase, PLLCase } from './protocol';
-import { cheaperRoute, followRoute, isPureRotationDetour, joinFullRunTurns, madeRealProgress, moveCount } from './live-route';
-import type { LiveRequest, PlanRow } from './live-route';
+import {
+  advanceKnownRoutes,
+  cheaperRoute,
+  followRoute,
+  isPureRotationDetour,
+  joinFullRunTurns,
+  madeRealProgress,
+  moveCount,
+  pickMatchedKnownRoute,
+} from './live-route';
+import type { KnownRoute, LiveRequest, PlanRow } from './live-route';
 import { formatViewMove, viewFacesKey } from './view-notation';
 import type { ViewFaces } from './view-notation';
 
@@ -34,16 +43,26 @@ function cloneAnchors(anchors: readonly Anchor[]): Anchor[] {
   return anchors.map(a => ({state: a.state, rows: a.rows, movesSince: a.movesSince.slice(), scope: a.scope}));
 }
 
+function cloneKnownRoutes(routes: readonly KnownRoute[]): KnownRoute[] {
+  return routes.map(r => ({
+    rows: cloneRows(r.rows),
+    played: r.played.slice(),
+    ...(r.fromAltRing ? { fromAltRing: true } : {}),
+    ...(r.isOriginal ? { isOriginal: true } : {}),
+  }));
+}
+
 export type AltNotice = 'none' | 'mid_sequence' | 'failed';
 
 type WorkerJob =
-  | { id: number; kind: 'plan'; request: LiveRequest; apply: (rows: PlanRow[] | null) => void }
+  | { id: number; kind: 'plan'; request: LiveRequest; apply: (rows: PlanRow[] | null, pool?: PlanRow[][]) => void }
   | { id: number; kind: 'alternatives'; request: LiveRequest; currentRows: PlanRow[]; apply: (alts: PlanRow[][] | null) => void };
 
 type WorkerOutbound = {
   id: number;
   kind?: 'plan' | 'alternatives';
   rows?: PlanRow[] | null;
+  pool?: PlanRow[][] | null;
   alternatives?: PlanRow[][] | null;
 };
 
@@ -107,6 +126,9 @@ export class LiveGuide {
     altState:string;
     altScope:string;
     altLoaded:boolean;
+    knownRoutes:KnownRoute[];
+    knownState:string;
+    knownScope:string;
   }[] = [];
   private played:string[] = [];
   private continued = false;
@@ -118,6 +140,9 @@ export class LiveGuide {
   private altLoaded = false;
   private altLoading = false;
   private altNotice: AltNotice | undefined;
+  private knownRoutes:KnownRoute[] = [];
+  private knownState = '';
+  private knownScope = '';
 
   get following() { return this.played.length > 0; }
 
@@ -160,6 +185,36 @@ export class LiveGuide {
     this.altLoaded = false;
     this.altLoading = false;
     this.altNotice = undefined;
+  }
+
+  private clearKnownRoutes() {
+    this.knownRoutes = [];
+    this.knownState = '';
+    this.knownScope = '';
+  }
+
+  private storeKnownPool(state: string, scope: string, request: LiveRequest, candidates: readonly PlanRow[][], join: boolean) {
+    if (!state || !scope || !candidates.length || this.rows[0]?.recovery) {
+      this.clearKnownRoutes();
+      return;
+    }
+    const currentKey = this.rows.map(r => `${r.stage}:${r.goal ?? ''}:${r.moves.join(' ')}`).join('|');
+    const seen = new Set<string>([currentKey]);
+    const list: KnownRoute[] = [];
+    for (const raw of candidates) {
+      const norm = join ? joinFullRunTurns(raw) : cloneRows(raw);
+      if (!norm.length || norm[0]?.recovery) continue;
+      if (request.explicitSlot && request.slot && (norm[0]?.stage !== 'f2l' || norm[0]?.goal !== request.slot)) continue;
+      if (request.slot && !request.full && !request.fourPairs && norm[0]?.stage === 'f2l' && norm[0]?.goal !== request.slot) continue;
+      const k = norm.map(r => `${r.stage}:${r.goal ?? ''}:${r.moves.join(' ')}`).join('|');
+      if (seen.has(k)) continue;
+      seen.add(k);
+      list.push({ rows: norm, played: [] });
+      if (list.length >= 8) break;
+    }
+    this.knownRoutes = list;
+    this.knownState = list.length ? state : '';
+    this.knownScope = list.length ? scope : '';
   }
 
   /** Cancel any in-flight alternative search (e.g., when switching to Try Solo / Spot Piece). */
@@ -216,7 +271,7 @@ export class LiveGuide {
           if (finished.kind === 'alternatives') {
             finished.apply(data.alternatives ?? null);
           } else {
-            finished.apply(data.rows ?? null);
+            finished.apply(data.rows ?? null, data.pool ?? undefined);
           }
         }
         // Drain at most ONE latest pending job (prevents FIFO backlog during rapid bursts).
@@ -340,6 +395,7 @@ export class LiveGuide {
     this.continued = false;
     this.failed = false;
     this.clearAlternatives();
+    this.clearKnownRoutes();
   }
 
   clearAnchors() {
@@ -365,8 +421,47 @@ export class LiveGuide {
     const prevAltState = this.altState;
     const prevAltScope = this.altScope;
     const prevAltLoaded = this.altLoaded;
+    const prevKnownRoutes = cloneKnownRoutes(this.knownRoutes);
+    const prevKnownState = this.knownState;
+    const prevKnownScope = this.knownScope;
+
+    // Collect verified backup routes valid for this exact (before, prevScope) state:
+    // both the worker-supplied pool (with any shared-prefix progression) and any loaded Cách khác ring.
+    const backupCandidates: KnownRoute[] = [];
+    if (before && prevScope) {
+      if (prevKnownState === before && prevKnownScope === prevScope) {
+        backupCandidates.push(...prevKnownRoutes);
+      }
+      if (prevAltLoaded && prevAltState === before && prevAltScope === prevScope && prevAltRing.length > 1) {
+        for (let i = 0; i < prevAltRing.length; i++) {
+          if (i === prevAltIndex) continue;
+          backupCandidates.push({
+            rows: prevAltRing[i]!,
+            played: [],
+            fromAltRing: true,
+            ...(i === 0 ? { isOriginal: true } : {}),
+          });
+        }
+      }
+    }
+
+    // 1) Always prioritize the currently selected route if it still matches.
     const tail = before && rows.length ? followRoute(before,rows,move,after) : undefined;
-    const completedSlot = tail && tail.length < rows.length && head?.stage === 'f2l' ? head.goal : undefined;
+    // 2) Advance backup routes across the same verified move so shared prefixes stay alive
+    //    and an unprompted switch to another valid known route can follow immediately.
+    const advancedBackups = before && backupCandidates.length
+      ? advanceKnownRoutes(before, backupCandidates, move, after)
+      : [];
+    const switched = !tail && rows.length > 0 && !head?.recovery
+      ? pickMatchedKnownRoute(rows, advancedBackups)
+      : undefined;
+
+    const completedSlot = tail && tail.length < rows.length && head?.stage === 'f2l'
+      ? head.goal
+      : switched?.completedHead?.stage === 'f2l'
+        ? switched.completedHead.goal
+        : undefined;
+
     this.past.push({
       played,
       state: before,
@@ -381,6 +476,9 @@ export class LiveGuide {
       altState: prevAltState,
       altScope: prevAltScope,
       altLoaded: prevAltLoaded,
+      knownRoutes: prevKnownRoutes,
+      knownState: prevKnownState,
+      knownScope: prevKnownScope,
     });
 
     const legal = Boolean(before && Cube.fromString(before).applyMove(move).toString() === after);
@@ -389,7 +487,7 @@ export class LiveGuide {
       const movesSince = simplify([...anchor.movesSince, move]);
       if (movesSince.length <= 8) nextAnchors.push({...anchor, movesSince});
     }
-    if (!tail && legal && head && prevGoalScope && !nextAnchors.some(a => a.state === before && a.scope === prevGoalScope)) {
+    if (!tail && !switched && legal && head && prevGoalScope && !nextAnchors.some(a => a.state === before && a.scope === prevGoalScope)) {
       nextAnchors.push({state: before, rows, movesSince: simplify([move]), scope: prevGoalScope});
     }
 
@@ -398,12 +496,47 @@ export class LiveGuide {
     this.goalScope = prevGoalScope;
     this.anchors = nextAnchors.slice(-8);
 
+    const storeSurvivingBackups = (activeRows: PlanRow[], exclude?: unknown) => {
+      if (!activeRows.length || !prevScope) return;
+      const activeKey = activeRows.map(r => `${r.stage}:${r.goal ?? ''}:${r.moves.join(' ')}`).join('|');
+      const surviving: KnownRoute[] = [];
+      for (const item of advancedBackups) {
+        if (item === exclude) continue;
+        const k = item.rows.map(r => `${r.stage}:${r.goal ?? ''}:${r.moves.join(' ')}`).join('|');
+        if (k === activeKey) continue;
+        surviving.push({
+          rows: item.rows,
+          played: item.played,
+          ...(item.fromAltRing ? { fromAltRing: true } : {}),
+          ...(item.isOriginal ? { isOriginal: true } : {}),
+        });
+        if (surviving.length >= 8) break;
+      }
+      this.knownRoutes = surviving;
+      this.knownState = surviving.length ? after : '';
+      this.knownScope = surviving.length ? prevScope : '';
+    };
+
     if (tail) {
       this.rows = tail;
       this.state = after;
       if (tail.length === rows.length) this.played = [...played,move];
       this.continued = Boolean(tail.length < rows.length && (head?.recovery || head?.joinsNext) && tail.length > 0);
-      if (tail.length) this.rememberAnchor(after, tail, prevGoalScope);
+      if (tail.length) {
+        this.rememberAnchor(after, tail, prevGoalScope);
+        storeSurvivingBackups(tail);
+      }
+    } else if (switched) {
+      this.rows = switched.rows;
+      this.state = after;
+      this.played = switched.played;
+      this.continued = Boolean(
+        switched.completedHead
+        && (switched.completedHead.recovery || switched.completedHead.joinsNext)
+        && switched.rows.length > 0,
+      );
+      this.rememberAnchor(after, switched.rows, prevGoalScope);
+      storeSurvivingBackups(switched.rows, switched);
     } else if (prevGoalScope) {
       const returned = [...this.anchors].reverse().find(a =>
         a.scope === prevGoalScope && a.movesSince.length === 0 && a.state === after && a.rows.length > 0);
@@ -433,6 +566,9 @@ export class LiveGuide {
       this.altState = old.altState;
       this.altScope = old.altScope;
       this.altLoaded = old.altLoaded;
+      this.knownRoutes = cloneKnownRoutes(old.knownRoutes);
+      this.knownState = old.knownState;
+      this.knownScope = old.knownScope;
     } else {
       this.anchors = [];
     }
@@ -470,6 +606,7 @@ export class LiveGuide {
     this.failed = false;
     this.pendingJob = undefined;
     this.clearAlternatives();
+    this.clearKnownRoutes();
     const id = ++this.seq;
     const candidateAnchors = cloneAnchors(this.anchors);
     // Fresh lesson/slot load has no rapid-turn burst to coalesce; dispatch immediately.
@@ -485,15 +622,15 @@ export class LiveGuide {
         .filter(slotId => recNow.slots.some(s => !s.solved && s.id === slotId));
       const payload: LiveRequest = activeRestore.length ? {...baseReq, restoreSlots: activeRestore} : baseReq;
 
-      const apply = (rows: PlanRow[] | null) => {
-        if (id !== this.seq) return;
+      const apply = (rows: PlanRow[] | null, pool?: PlanRow[][]) => {
+        if (id !== this.seq || this.state !== request.state || this.scope !== scope) return;
         if (!rows) {
           this.terminateWorker();
           this.failed = true;
           this.onChange();
           return;
         }
-        const join = request.full && !request.prefix && !request.explicitSlot;
+        const join = Boolean(request.full && !request.prefix && !request.explicitSlot);
         const fresh = join ? joinFullRunTurns(rows) : rows;
         let chosen = fresh;
         if (!request.prefix) {
@@ -517,6 +654,11 @@ export class LiveGuide {
         this.rows = join && chosen !== fresh ? joinFullRunTurns(chosen) : chosen;
         if (this.rows.length && (!this.rows[0]?.recovery || chosen === fresh)) {
           this.rememberAnchor(request.state, this.rows, gScope);
+        }
+        if (chosen === fresh && !this.rows[0]?.recovery && pool?.length) {
+          this.storeKnownPool(request.state, scope, request, pool, join);
+        } else {
+          this.clearKnownRoutes();
         }
         this.onChange();
       };

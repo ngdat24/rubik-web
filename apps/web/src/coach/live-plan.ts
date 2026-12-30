@@ -1,15 +1,16 @@
-import { Cube, isSolved, simplify } from '@rubik/engine';
+import { crossSolved, Cube, isSolved, simplify } from '@rubik/engine';
 import { detectCFOPStage, CFOP_STAGES } from './cfop-run';
 import type { CFOPStage, CFOPStep } from './cfop-run';
 import { slotCode } from './case-names';
 import { f2lNumber } from './f2l-cases';
-import { extendedCrossPlans, shortestCross } from './cross-solver';
+import { extendedCrossPlans, shortestCross, shortestCrossPool } from './cross-solver';
 import { recognizeF2L } from './f2l-recognition';
 import { planF2L, planF2LCandidates } from './f2l-solver';
 import { findPseudoslotCandidates } from './pseudoslot';
 import { findWinterVariationCandidates } from './winter-variation';
-import { findOLLVariants } from './ll-advanced';
+import { findOLLVariants, findPLLVariants } from './ll-advanced';
 import { recognizeLLCase } from './ll-trainer';
+import { recognizeOLL } from './oll';
 import { planOLL } from './oll-solver';
 import { planPLL } from './pll-solver';
 import { joinFullRunTurns, moveCount, type LiveRequest, type PlanRow } from './live-route';
@@ -73,8 +74,12 @@ export function buildLivePlanWithAlts(
     ? { ...baseReq, restoreSlots: activeRestoreSlots }
     : baseReq;
   const route = planFrom(cube.clone(), effectiveReq);
-  if ((!effectiveReq.full && !effectiveReq.fourPairs) || effectiveReq.slot || effectiveReq.prefix ||
-      activeRestoreSlots.length || effectiveReq.trainer) return { best: route, pool: [] };
+  if (effectiveReq.prefix || activeRestoreSlots.length || effectiveReq.trainer) {
+    return { best: route, pool: [] };
+  }
+  if ((!effectiveReq.full && !effectiveReq.fourPairs) || effectiveReq.slot) {
+    return { best: route, pool: safeFocusedPool(cube, effectiveReq, route) };
+  }
 
   let best = route;
   let bestCost = moveCount(route);
@@ -428,11 +433,249 @@ export function buildLivePlanWithAlts(
       }
     }
   }
-  const pool = [...altPool.values()]
+  let pool = [...altPool.values()]
     .sort((a, b) => a.joined - b.joined || a.cost - b.cost)
     .slice(0, 6)
     .map(entry => entry.rows);
+  if (effectiveReq.full && rec0.crossSolved && rec0.solvedCount === 4 && pool.length < 3) {
+    const extra = safeFocusedPool(cube, effectiveReq, best);
+    const seen = new Set(pool.map(r => r[0]?.moves.join(' ') ?? ''));
+    for (const cand of extra) {
+      const hk = cand[0]?.moves.join(' ') ?? '';
+      if (!hk || seen.has(hk)) continue;
+      seen.add(hk);
+      pool.push(cand);
+      if (pool.length >= 6) break;
+    }
+    pool = pool.slice(0, 6);
+  }
   return { best, pool };
+}
+
+function safeFocusedPool(cube: Cube, request: LiveRequest, best: PlanRow[]): PlanRow[][] {
+  try {
+    return buildFocusedPool(cube, request, best);
+  } catch {
+    return [];
+  }
+}
+
+function reachesRequestGoal(
+  cube: Cube,
+  request: LiveRequest,
+  rows: readonly PlanRow[],
+  solvedBefore?: readonly string[],
+): boolean {
+  if (!rows.length || rows[0]?.recovery) return false;
+  for (const row of rows) {
+    if (!row.moves.length) return false;
+  }
+  if (request.slot && rows[0]?.stage === 'f2l' && rows[0]?.goal !== request.slot) return false;
+  const endCube = cube.clone().applyMoves(rows.flatMap(r => r.moves));
+  if (request.full || request.goal === 'pll') {
+    return endCube.isSolved();
+  }
+  if (request.goal === 'oll') {
+    const ollEnd = recognizeOLL(endCube.state, 0, 2);
+    return ollEnd.f2lSolved && ollEnd.ollSolved;
+  }
+  if (request.goal === 'f2l') {
+    const f2lEnd = recognizeF2L(endCube.state);
+    if (!f2lEnd.crossSolved || !f2lEnd.f2lSolved) return false;
+    if (solvedBefore) {
+      for (const id of solvedBefore) {
+        if (!f2lEnd.slots.find(s => s.id === id)?.solved) return false;
+      }
+    }
+    return true;
+  }
+  const whiteFace = [0, 1, 2, 3, 4, 5].find(f => endCube.state[f * 9 + 4] === 0) ?? -1;
+  return whiteFace >= 0 && crossSolved(endCube.state, whiteFace);
+}
+
+/**
+ * Lightweight replay-verified backup route pool for focused lessons
+ * (Cross, single-pair / explicit-slot F2L, OLL, PLL) and full CFOP already in LL.
+ * Strictly honors `explicitSlot` / `slot`, verifies full lesson goal completion
+ * (including full `f2lSolved` even when multiple slots are open), and keeps routes
+ * close in length to `best`.
+ */
+function buildFocusedPool(cube: Cube, request: LiveRequest, best: PlanRow[]): PlanRow[][] {
+  if (!best.length || best[0]?.recovery) return [];
+  const startStage = detectCFOPStage(cube.state);
+  if (startStage === 'solved' || startStage === 'auf') return [];
+
+  const rec0 = recognizeF2L(cube.state);
+  const solvedBefore = rec0.crossSolved ? rec0.slots.filter(s => s.solved).map(s => s.id) : undefined;
+  const bestLen = moveCount(best);
+  const pool: PlanRow[][] = reachesRequestGoal(cube, request, best, solvedBefore) ? [best] : [];
+  const seenHead = new Set<string>(pool.length ? [best[0]!.moves.join(' ')] : []);
+  const seenFull = new Set<string>(pool.length ? [best.flatMap(r => r.moves).join(' ')] : []);
+
+  const tryAdd = (rows: PlanRow[], maxExtra = 2) => {
+    if (!rows.length || rows[0]?.recovery || pool.length >= 6) return;
+    if (moveCount(rows) > bestLen + maxExtra) return;
+    const headKey = rows[0]!.moves.join(' ');
+    const fullKey = rows.flatMap(r => r.moves).join(' ');
+    if (!headKey || seenHead.has(headKey) || seenFull.has(fullKey)) return;
+    if (!reachesRequestGoal(cube, request, rows, solvedBefore)) return;
+    seenHead.add(headKey);
+    seenFull.add(fullKey);
+    pool.push(rows);
+  };
+
+  if (startStage === 'cross' && request.goal === 'cross' && !request.full) {
+    for (const moves of shortestCrossPool(cube, 5, 2)) {
+      tryAdd([{ stage: 'cross', moves }], 1);
+    }
+    return pool;
+  }
+
+  if (startStage === 'f2l' && (request.goal === 'f2l' || request.slot)) {
+    if (!rec0.crossSolved) return pool;
+    const targetId = request.slot ?? best[0]?.goal;
+    const targetSlot = rec0.slots.find(s => !s.solved && s.id === targetId);
+    if (!targetSlot) return pool;
+    const open = rec0.slots.filter(s => !s.solved);
+
+    const buildF2LRoute = (row: PlanRow, slotId: string): PlanRow[] | undefined => {
+      const after = cube.clone().applyMoves(row.moves);
+      const afterRec = recognizeF2L(after.state);
+      if (!afterRec.crossSolved) return undefined;
+      if (!afterRec.slots.find(s => s.id === slotId)?.solved) return undefined;
+      if (solvedBefore) {
+        for (const id of solvedBefore) {
+          if (!afterRec.slots.find(s => s.id === id)?.solved) return undefined;
+        }
+      }
+      if (afterRec.f2lSolved && !request.full) return [row];
+      try {
+        const suffixReq: LiveRequest = {
+          state: after.toString(),
+          goal: request.goal,
+          trainer: false,
+          full: request.full,
+          ...(request.fourPairs ? { fourPairs: true } : {}),
+        };
+        const suffix = planFrom(after.clone(), suffixReq);
+        return [row, ...suffix];
+      } catch {
+        return undefined;
+      }
+    };
+
+    const collectSlotCandidates = (slot: typeof targetSlot, maxCandidates: number) => {
+      const cands = planF2LCandidates(cube, rec0, slot, {
+        useOpenSlots: open.length >= 2,
+        includeSledge: true,
+        includeKeyhole: open.length >= 2,
+        maxCandidates,
+      });
+      for (const cand of cands) {
+        if (pool.length >= 6) break;
+        const after = cube.clone().applyMoves(cand.moves);
+        const gained = recognizeF2L(after.state).solvedCount - rec0.solvedCount;
+        const technique = gained >= 2 ? 'multislot' as const : cand.technique;
+        const row: PlanRow = {
+          stage: 'f2l',
+          goal: slot.id,
+          slotCode: slotCode(slot.sides),
+          f2lCase: f2lNumber(slot),
+          pattern: slot.caseType,
+          moves: cand.moves,
+          ...(technique ? { technique } : {}),
+        };
+        const built = buildF2LRoute(row, slot.id);
+        if (built) tryAdd(built, 2);
+      }
+
+      const altReply = planF2L(cube, { ...ticket, intent: 'alternative', stage: 'f2l', preferredGoal: slot.id });
+      if (altReply.status === 'ready' && altReply.alternative && altReply.alternative.goal === slot.id) {
+        const row: PlanRow = {
+          stage: 'f2l',
+          goal: slot.id,
+          slotCode: slotCode(slot.sides),
+          f2lCase: f2lNumber(slot),
+          pattern: slot.caseType,
+          moves: simplify(altReply.alternative.moves),
+        };
+        const built = buildF2LRoute(row, slot.id);
+        if (built) tryAdd(built, 2);
+      }
+    };
+
+    collectSlotCandidates(targetSlot, 5);
+    if (!request.explicitSlot && !request.slot && open.length >= 2) {
+      for (const other of open) {
+        if (other.id === targetSlot.id || pool.length >= 6) continue;
+        collectSlotCandidates(other, 2);
+      }
+    }
+    return pool;
+  }
+
+  if (startStage === 'oll') {
+    const ollReply = planOLL(cube, { ...ticket, intent: 'alternative', stage: 'oll' });
+    if (ollReply.status === 'ready' && ollReply.alternative) {
+      const altRow: PlanRow = { stage: 'oll', pattern: ollReply.alternative.caseId, moves: ollReply.alternative.moves };
+      try {
+        const after = cube.clone().applyMoves(altRow.moves);
+        const suffix = planFrom(after, request);
+        tryAdd([altRow, ...suffix], 2);
+      } catch { /* skip */ }
+    }
+    for (const v of findOLLVariants(cube, 6)) {
+      if (pool.length >= 6) break;
+      const after = cube.clone().applyMoves(v.moves);
+      const ollAfter = recognizeOLL(after.state, 0, 2);
+      if (!ollAfter.f2lSolved || !ollAfter.ollSolved) continue;
+      if (!request.full) {
+        const solvedAll = isSolved(after.state, 3);
+        tryAdd([{
+          stage: 'oll',
+          llCaseId: v.id,
+          moves: v.moves,
+          ...(solvedAll ? { oneLook: true } : { technique: 'oll1' as const }),
+        }], 2);
+      } else {
+        if (isSolved(after.state, 3)) {
+          tryAdd([{ stage: 'oll', llCaseId: v.id, moves: v.moves, oneLook: true }], 2);
+          continue;
+        }
+        const pllMatch = recognizeLLCase(after);
+        if (pllMatch && pllMatch.item.kind === 'pll') {
+          const pllMoves = simplify(pllMatch.moves);
+          if (pllMoves.length && after.clone().applyMoves(pllMoves).isSolved()) {
+            tryAdd([
+              { stage: 'oll', llCaseId: v.id, moves: v.moves, technique: 'oll1' },
+              { stage: 'pll', llCaseId: pllMatch.item.id, moves: pllMoves, oneLook: true },
+            ], 2);
+          }
+        }
+      }
+    }
+    return pool;
+  }
+
+  if (startStage === 'pll') {
+    const pllReply = planPLL(cube, { ...ticket, intent: 'alternative', stage: 'pll' });
+    if (pllReply.status === 'ready' && pllReply.alternative) {
+      const altRow: PlanRow = { stage: 'pll', pattern: pllReply.alternative.caseId, moves: pllReply.alternative.moves };
+      try {
+        const after = cube.clone().applyMoves(altRow.moves);
+        const suffix = planFrom(after, request);
+        tryAdd([altRow, ...suffix], 2);
+      } catch { /* skip */ }
+    }
+    const direct = recognizeLLCase(cube);
+    const filterCaseId = direct && direct.item.kind === 'pll' ? direct.item.id : undefined;
+    for (const v of findPLLVariants(cube, { ...(filterCaseId ? { filterCaseId } : {}), maxResults: 5 })) {
+      tryAdd([{ stage: 'pll', llCaseId: v.id, moves: v.moves, oneLook: true }], 2);
+    }
+    return pool;
+  }
+
+  return pool;
 }
 
 function planFrom(cube:Cube, request:LiveRequest):PlanRow[] {

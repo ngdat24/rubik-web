@@ -340,11 +340,47 @@ Sau 5 đợt nâng cấp liên tiếp (#157–#161), đã chạy kiểm tra đ�
 - Suite E2E [`coach-session.spec.ts`](../apps/web/e2e/coach-session.spec.ts) chạy trên system Chrome máy phát triển (`PLAYWRIGHT_CHANNEL=chrome` qua `vite preview`); chưa chạy tự động trên trình duyệt di động thật (iOS Safari / Android Chrome cảm ứng thật) hay kéo lớp bằng thao tác touch trực tiếp.
 - Kịch bản giải trọn bài CFOP từ Cross đến Solve chưa đưa vào test E2E mặc định để giữ thời gian chạy suite E2E gọn (~16 s), mà bao phủ đầy đủ qua tổ hợp unit/integration test (`coach-live-plan`, `coach-cfop-advanced`, `coach-guidance-sync`, `coach-live-alternatives`, `coach-live-latency`) cộng hành trình reload/Xóa tiến độ/mobile của CFOP trong `coach-session.spec.ts`.
 
-### 5.6. Đang theo dõi
+### 5.6. Đã làm (Đợt 7 — Theo kịp đường giải hợp lệ khác theo thời gian thực, nhánh `feat/coach-route-switch`)
+Mục tiêu của đợt này là giúp AI Coach theo kịp ngay lập tức (không tốn nhịp chờ Worker và tránh khôi phục vô ích) khi người học tự đi theo một đường giải hợp lệ khác đã biết — **kể cả khi chưa bấm `Cách khác`** — mà không chạy thuật toán tìm kiếm trên luồng UI và hạn chế kéo dài lời giải:
+
+1. **Khớp tuyến dự phòng thuần túy, chặt chẽ trên luồng UI ([`live-route.ts`](../apps/web/src/coach/live-route.ts), [`live-guide.ts`](../apps/web/src/coach/live-guide.ts)):**
+   - Thêm `advanceKnownRoutes()` và `pickMatchedKnownRoute()` chạy `followRoute()` trên danh sách nhỏ ($\le 8$) các tuyến đã được Worker xác minh cho đúng cặp `(state, scope)` (hợp nhất từ `pool` của `live-worker` và vòng xoay `altRing` đã tải khi bấm `Cách khác`, đo trên tập mẫu ở máy phát triển khoảng `0.02–0.07 ms`/lần).
+   - **Ưu tiên tuyến đang chọn:** luôn thử `followRoute()` trên tuyến hiện tại trước; đồng thời đẩy tiến song song các tuyến chia sẻ tiền tố (hỗ trợ tách nửa vòng `U2` $\rightarrow$ `U` + `U` và giao hoán mặt đối diện `U↔D`/`R↔L`/`F↔B`) để khi người học rẽ nhánh ở bước thứ 2+, Coach chuyển mượt kèm đúng lịch sử `played`.
+   - **Ngưỡng hạn chế kéo dài lời giải:** tự động chuyển từ `pool` chỉ chấp nhận tuyến có số nước còn lại `tailLen <= curLen` (tổng tuyến dự phòng tối đa dài hơn tuyến đang chọn 1 nước, tránh bám vào đường quá dài chỉ vì trùng 1 nước đầu); với `altRing` mà người học đã chủ động mở `Cách khác`, cho phép quay về tuyến gốc `1/N` (`isOriginal`) hoặc tuyến trong vòng xoay có `tailLen <= curLen + 2`. Không nhảy sang tuyến `recovery` và không bỏ qua khóa khe cố định (`explicitSlot`).
+   - **An toàn trạng thái đầy đủ:** lưu/khôi phục `knownRoutes` qua `undo()`, dọn sạch khi `reset()` / đổi mục tiêu / đổi khe cố định, chống ghi đè bởi kết quả Worker cũ (`id === this.seq && this.state === request.state && this.scope === scope`), giữ kín hoàn toàn ở `Tự thử (level-0)`, và fallback gọi Worker tính lại bình thường khi nước đi không khớp tuyến nào đã biết.
+2. **Tái sử dụng pool Worker cho cả 6 chế độ học ([`live-worker.ts`](../apps/web/src/coach/live-worker.ts), [`live-plan.ts`](../apps/web/src/coach/live-plan.ts), [`cross-solver.ts`](../apps/web/src/coach/cross-solver.ts), [`ll-advanced.ts`](../apps/web/src/coach/ll-advanced.ts), [`live-alternatives.ts`](../apps/web/src/coach/live-alternatives.ts)):**
+   - `live-worker.ts` gửi kèm `pool` đã có sẵn từ `buildLivePlanWithAlts` trong bản tin `kind: 'plan'` (với `f2l-four` và `cfop` tái sử dụng trực tiếp pool beam search).
+   - Bổ sung `safeFocusedPool()` / `buildFocusedPool()` (đo trên tập mẫu ở máy phát triển đạt `0.29–1.34 ms` cho các bài đơn, bọc `try/catch` để lỗi tìm pool không làm mất `best` hợp lệ) cho các chế độ đơn (`cross` qua `shortestCrossPool()` dùng lại bảng `reverse.paths`, `f2l` 1 cặp / `explicitSlot` tôn trọng khe cố định và luôn xây đủ hậu tố đạt trọn `f2lSolved` kể cả khi có từ 2 khe mở trở lên, `oll` từ 2-look + `findOLLVariants`, `pll` từ 2-look + `findPLLVariants` lọc đúng case chia sẻ giữa `ll-advanced.ts` và `live-alternatives.ts`, và `cfop` đang ở chặng `oll`/`pll`). Mọi ứng viên trong pool đều đi qua `reachesRequestGoal()` xác minh đúng mục tiêu hoàn thành đầy đủ (`crossSolved` / `f2lSolved` / `ollSolved` / `isSolved`) trước khi lưu.
+3. **Kiểm thử hồi quy & xác minh đa màn hình:**
+   - Thêm [`apps/web/test/coach-route-switch.test.ts`](../apps/web/test/coach-route-switch.test.ts) (11 test hồi quy dùng `Cube` thật: ngưỡng hạn chế kéo dài, tiền tố trùng + tách nửa vòng + mặt đối diện giao hoán, pool đạt đích đầy đủ qua 6 chế độ, F2L 1 cặp có $\ge 2$ khe mở cả có khóa lẫn không khóa khe đều đạt đủ `f2lSolved` và giữ đúng khe chỉ định sau dòng đầu, khóa `explicitSlot` trên F2L4, bảo toàn `best` khi không có ứng viên pool, chuyển tuyến không cần bấm `Cách khác`, chuyển từ `altRing` về gốc `1/N`, bước nhanh + `Undo`, đổi mục tiêu + Worker cũ + `Tự thử`, và fallback Worker khi đi nước lạ).
+   - Bổ sung ca E2E chuyển tuyến thực trên Worker thật ở PLL + Undo và kiểm tra cả 6 chế độ học trên desktop (`1280×800`) + mobile (`390×844`) vào [`apps/web/e2e/coach-session.spec.ts`](../apps/web/e2e/coach-session.spec.ts).
+   - Kết quả xác minh: `git diff --check`, `npm.cmd run check:ui` (20 paths, 0 warnings), `lint`, `build`, `VITEST_MAX_WORKERS=2 npm.cmd test --workspace=@rubik/web` (**38/38 file, 236/236 tests PASS**), `PLAYWRIGHT_CHANNEL=chrome npm.cmd run test:e2e --workspace=@rubik/web -- e2e/coach-session.spec.ts --repeat-each=2` (**8/8 lượt PASS trong 42.0s, 0 flake**).
+
+#### Số liệu đo trước / sau trên tập seed cố định (138 mẫu / 392 tình huống rẽ đường giải thực qua 6 chế độ)
+*(Trước sửa trên `main @ 0d627b5`: tỉ lệ chuyển tuyến tức thì không cần gọi Worker = **0 / 392 (0.0%)** trên mọi chế độ vì `LiveGuide.advance()` chỉ kiểm tra duy nhất `this.rows`. Mọi mẫu đều kiểm chứng đạt trọn đích bài học gồm đủ `f2lSolved` 4/4 khe cho bài `f2l`.)*
+
+| Chế độ | Mẫu / Tình huống rẽ | `planMs` TB (Worker) | Pool TB | Theo kịp tức thì từ `pool` *(chưa bấm `Cách khác`)* | Theo kịp từ `altRing` *(đã mở `Cách khác`)* | Đạt trọn đích `Cube` replay | Thời gian khớp UI | Tiết kiệm Worker TB | Chênh số nước vs replan tươi (TB / max) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `cross` | 20 / 60 | 0.81 ms | 4.40 | **55 / 60 (91.7%)** | **60 / 60 (100.0%)** | 55 / 55 (100%) | 0.065 ms | 0.34 ms | **0.00 / 0** |
+| `f2l` (1 cặp) | 20 / 45 | 1.34 ms | 2.10 | **19 / 45 (42.2%)** | **29 / 45 (64.4%)** | 19 / 19 (100%) | 0.019 ms | 1.12 ms | **-3.89 / 0** *(tránh khôi phục Cross)* |
+| `f2l-four` | 30 / 90 | 7.71 ms | 3.77 | **16 / 90 (17.8%)** | **56 / 90 (62.2%)** | 16 / 16 (100%) | 0.041 ms | 4.78 ms | **-0.06 / +3** |
+| `oll` | 20 / 54 | 0.29 ms | 4.40 | **52 / 54 (96.3%)** | **54 / 54 (100.0%)** | 52 / 52 (100%) | 0.036 ms | 0.25 ms | **-4.52 / 0** *(tránh khôi phục F2L)* |
+| `pll` | 18 / 53 | 0.63 ms | 5.33 | **46 / 53 (86.8%)** | **53 / 53 (100.0%)** | 46 / 46 (100%) | 0.041 ms | 0.96 ms | **-5.76 / 0** *(tránh khôi phục F2L)* |
+| `cfop` (trọn khối) | 30 / 90 | 60.07 ms | 4.27 | **8 / 90 (8.9%)** | **33 / 90 (36.7%)** | 8 / 8 (100%) | 0.047 ms | **52.48 ms** *(+20 ms debounce)* | +2.13 / +5 |
+
+#### Giới hạn thực tế của Đợt 7
+- Trên `cfop` (toàn khối ~38 nước) và `f2l-four`, tỉ lệ tự động chuyển từ `pool` khi chưa bấm `Cách khác` đạt **8.9%** và **17.8%** (tăng lên **36.7%** và **62.2%** sau khi mở `Cách khác`) do hai nguyên nhân có chủ đích: (1) ngưỡng `tailLen <= curLen` chủ động chặn các tuyến dài hơn so với tuyến đang chọn trước bước xoay để hạn chế kéo dài lời giải chỉ vì trùng 1 nước đầu, và (2) `pool` chỉ giữ tối đa 6 lộ trình tiêu biểu từ beam search chứ không vét cạn mọi cách xoay. Các tình huống còn lại rơi an toàn về Worker tính lại như cũ.
+- Tuy ngưỡng `tailLen <= curLen` chặn bám vào tuyến dài hơn tuyến ban đầu, trên một số ca `f2l-four` / `cfop`, nước đầu của tuyến dự phòng có thể tình cờ mở ra một thế X-Cross/Multislot sâu hơn mà chỉ lượt Beam Search mới từ trạng thái sau bước đi mới phát hiện ra — vì vậy tuyến chuyển tức thì thực tế vẫn có thể dài hơn một lượt replan tươi tối đa `+3` nước ở `f2l-four` và `+5` nước ở `cfop` (TB `+2.13` trên 8 ca hit), đổi lại phản hồi tức thì (~0.05 ms thay vì chờ ~72 ms Worker + debounce).
+- Các con số thời gian (`0.29–1.34 ms` cho `buildFocusedPool`, `0.02–0.07 ms` khớp trên UI) là số đo trên tập mẫu ở máy phát triển Windows, chưa đo trên phần cứng điện thoại yếu.
+- Chế độ chuyển tuyến hiện khớp ở mức trạng thái `Cube` của tập tuyến dự phòng đã biết; chưa nhận diện tự động các thuật toán người học tự sáng tạo hoàn toàn nằm ngoài kho `pool` và `altRing` (những ca đó vẫn được Worker tính lại ngay ở nhịp tiếp theo).
+
+### 5.7. Đang làm & Đang theo dõi
+- Theo dõi trải nghiệm chuyển tuyến tức thì và tỉ lệ khớp tự động trên phiên luyện thật của người học (đặc biệt ở các bài `f2l`, `oll`, `pll` và `cfop`), cân bằng giữa ngưỡng chặt chống kéo dài lời giải và độ bao phủ của `pool`.
 - Theo dõi độ trễ thực tế và tỉ lệ X-Cross của AI Coach trên điện thoại cấu hình thấp / máy CPU chậm, đặc biệt ở lần mở trang đầu tiên (cold start) và thao tác gõ nhanh liên tiếp trên bài CFOP trọn khối.
 - Theo dõi sự cân bằng giữa số nước tối ưu (HTM) và độ dễ bấm công thái học (`<R, U, F, L>`) trong các lộ trình CFOP và `Cách khác`.
 
-### 5.7. Sẽ làm (các đợt tiếp theo)
-1. **Chế độ luyện chuyên đề & mô hình công thái học (Speed-Optimal vs Move-Optimal):** Bổ sung drill cho Keyhole / Pseudoslot / Backslot / X-Cross / WV và điểm công thái học ưu tiên `<R, U, F, L>` song song với tối ưu số nước HTM.
-2. **Nâng cấp tầng cuối & X-Cross sâu hơn:** Mở rộng bộ COLL/ZBLL (nhóm T/U/L/H/Pi), VLS rộng hơn và Pseudo-X-Cross theo lộ trình ở Mục 4.
-3. **Tối ưu thêm cold start nếu cần trên thiết bị yếu:** Đánh giá tách tải / khởi tạo lười bảng tra cứu khi có số liệu đo thực tế trên phần cứng di động yếu.
+### 5.8. Sẽ làm (các đợt tiếp theo)
+1. **Mở rộng nhận diện đường giải tự do theo từng chặng:** Nghiên cứu mở rộng pool đa dạng hơn ở tầng Cross/F2L đầu tiên (nhiều khe mở đầu ngang điểm) và phát hiện chuyển đổi giữa các công thức F2L/LL cùng độ dài khi người học đi nước thiết lập `U/U'/U2`.
+2. **Chế độ luyện chuyên đề & mô hình công thái học (Speed-Optimal vs Move-Optimal):** Bổ sung drill cho Keyhole / Pseudoslot / Backslot / X-Cross / WV và điểm công thái học ưu tiên `<R, U, F, L>` song song với tối ưu số nước HTM.
+3. **Nâng cấp tầng cuối & X-Cross sâu hơn:** Mở rộng bộ COLL/ZBLL (nhóm T/U/L/H/Pi), VLS rộng hơn và Pseudo-X-Cross theo lộ trình ở Mục 4.
+4. **Tối ưu thêm cold start nếu cần trên thiết bị yếu:** Đánh giá tách tải / khởi tạo lười bảng tra cứu khi có số liệu đo thực tế trên phần cứng di động yếu.
