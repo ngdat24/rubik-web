@@ -6,7 +6,6 @@ import { f2lNumber } from './f2l-cases';
 import { extendedCrossPlans, shortestCross } from './cross-solver';
 import { recognizeF2L } from './f2l-recognition';
 import { planF2L, planF2LCandidates } from './f2l-solver';
-import type { F2LCandidate } from './f2l-solver';
 import { findPseudoslotCandidates } from './pseudoslot';
 import { findWinterVariationCandidates } from './winter-variation';
 import { findOLLVariants } from './ll-advanced';
@@ -50,9 +49,22 @@ function nextRow(cube:Cube, stage:CFOPStep, request:LiveRequest):PlanRow {
   throw new Error('No verified step');
 }
 
+export interface LivePlanResult {
+  best: PlanRow[];
+  /** Distinct complete routes discovered during the same beam search (for fast Cách khác reuse). */
+  pool: PlanRow[][];
+}
+
 // Re-evaluate after every cluster: an insertion can also finish another pair,
 // skip OLL, or leave only AUF. Never stop at the first broken prerequisite.
 export function buildLivePlan(request:LiveRequest):PlanRow[] {
+  return buildLivePlanWithAlts(request).best;
+}
+
+export function buildLivePlanWithAlts(
+  request:LiveRequest,
+  options?: { fastBeam?: boolean },
+):LivePlanResult {
   const cube = Cube.fromString(request.state);
   const rec0 = recognizeF2L(cube.state);
   const activeRestoreSlots = request.restoreSlots?.filter(id => rec0.slots.some(s => !s.solved && s.id === id)) ?? [];
@@ -62,16 +74,30 @@ export function buildLivePlan(request:LiveRequest):PlanRow[] {
     : baseReq;
   const route = planFrom(cube.clone(), effectiveReq);
   if ((!effectiveReq.full && !effectiveReq.fourPairs) || effectiveReq.slot || effectiveReq.prefix ||
-      activeRestoreSlots.length || effectiveReq.trainer) return route;
+      activeRestoreSlots.length || effectiveReq.trainer) return { best: route, pool: [] };
 
   let best = route;
   let bestCost = moveCount(route);
   let bestJoined = request.full ? moveCount(joinFullRunTurns(route)) : bestCost;
+  const altPool = new Map<string, { rows: PlanRow[]; cost: number; joined: number }>();
+
+  const recordAlt = (rows: PlanRow[], cost: number, joined: number) => {
+    const headKey = rows[0]?.moves.join(' ');
+    if (!headKey) return;
+    const prev = altPool.get(headKey);
+    if (!prev || joined < prev.joined || (joined === prev.joined && cost < prev.cost)) {
+      altPool.set(headKey, { rows, cost, joined });
+    }
+  };
+  recordAlt(route, bestCost, bestJoined);
 
   const consider = (rows:PlanRow[]) => {
     const cost = moveCount(rows);
-    if (cost > bestCost) return;
     const joined = request.full ? moveCount(joinFullRunTurns(rows)) : cost;
+    if (cost <= bestCost + 6) {
+      recordAlt(rows, cost, joined);
+    }
+    if (cost > bestCost) return;
     if (
       cost < bestCost ||
       (cost === bestCost && joined < bestJoined) ||
@@ -83,8 +109,7 @@ export function buildLivePlan(request:LiveRequest):PlanRow[] {
     }
   };
 
-  // Per-plan memoization tables: eliminate repeated F2L/LL evaluations across branches.
-  const f2lCandCache = new Map<string, F2LCandidate[]>();
+  // Per-plan memoization tables: eliminate repeated LL evaluations across branches.
   const llSuffixCache = new Map<string, PlanRow[] | null>();
   const visitedCost = new Map<string, number>();
 
@@ -232,18 +257,20 @@ export function buildLivePlan(request:LiveRequest):PlanRow[] {
 
   const addState = (cube: Cube, rows: PlanRow[], first: boolean, bonus = 0, preF2L?: ReturnType<typeof recognizeF2L>) => {
     const cost = moveCount(rows);
-    if (cost >= bestCost) return;
-    const stateKey = cube.toString();
-    const prevBest = visitedCost.get(stateKey);
-    if (prevBest !== undefined && cost >= prevBest) return;
-    visitedCost.set(stateKey, cost);
-
     const f2l = preF2L ?? recognizeF2L(cube.state);
     const solved = f2l.solvedCount;
     if (solved === 4) {
+      const headKey = rows[0]?.moves.join(' ') ?? '';
+      const needAltDiversity = altPool.size < 5 && headKey !== '' && !altPool.has(headKey);
+      const limit = needAltDiversity ? bestCost + 5 : bestCost;
+      if (cost >= limit) return;
+      const stateKey = cube.toString();
+      const prevBest = visitedCost.get(stateKey);
+      if (prevBest !== undefined && cost >= prevBest) return;
+      visitedCost.set(stateKey, cost);
       if (!request.full) consider(rows);
       else {
-        const budget = bestCost - cost;
+        const budget = limit - cost;
         // Fast 9-byte OLL check: if top face is not uniform (not OLL-solved), OLL needs >= 6 moves!
         const s = cube.state;
         const tBase = f2l.topFace * 9;
@@ -258,6 +285,12 @@ export function buildLivePlan(request:LiveRequest):PlanRow[] {
       }
       return;
     }
+
+    if (cost >= bestCost) return;
+    const stateKey = cube.toString();
+    const prevBest = visitedCost.get(stateKey);
+    if (prevBest !== undefined && cost >= prevBest) return;
+    visitedCost.set(stateKey, cost);
 
     // Admissible conservative lower bound for remaining pairs
     const openCount = 4 - solved;
@@ -311,7 +344,9 @@ export function buildLivePlan(request:LiveRequest):PlanRow[] {
   }
 
   // Layer-by-layer beam expansion (flat-array F2L BFS + budget-pruned LL makes wide beams blazing fast!)
-  const beamWidths = request.full ? [7, 28, 38, 60] : [4, 18, 22, 22];
+  const beamWidths = options?.fastBeam
+    ? (request.full ? [4, 14, 18, 26] : [3, 10, 12, 14])
+    : (request.full ? [7, 28, 38, 60] : [4, 18, 22, 22]);
 
   for (let solved = 0; solved < 4; solved++) {
     const states = [...layers[solved]!.values()]
@@ -365,20 +400,16 @@ export function buildLivePlan(request:LiveRequest):PlanRow[] {
       open.sort((a, b) => Number(b.sides.includes('B')) - Number(a.sides.includes('B')));
       const perSlotMax = open.length === 1 ? (request.full ? 4 : 2) : st.first ? 3 : 2;
       for (const slot of open) {
-        const cacheKey = `${st.stateKey}|${slot.id}|${perSlotMax}`;
-        let cands = f2lCandCache.get(cacheKey);
-        if (!cands) {
-          cands = planF2LCandidates(st.cube, st.f2l, slot, {
-            useOpenSlots: true,
-            includeSledge: true,
-            includeKeyhole: open.length >= 2,
-            maxCandidates: perSlotMax,
-          });
-          f2lCandCache.set(cacheKey, cands);
-        }
+        const cands = planF2LCandidates(st.cube, st.f2l, slot, {
+          useOpenSlots: true,
+          includeSledge: true,
+          includeKeyhole: open.length >= 2,
+          maxCandidates: perSlotMax,
+        });
         const isBack = slot.sides.includes('B');
         for (const cand of cands) {
-          if (st.cost + cand.moves.length >= bestCost) continue;
+          if (st.cost + cand.moves.length >= bestCost && open.length > 1) continue;
+          if (st.cost + cand.moves.length >= bestCost + 5) continue;
           const nextCube = st.cube.clone().applyMoves(cand.moves);
           const nextF2L = recognizeF2L(nextCube.state);
           const gained = nextF2L.solvedCount - solved;
@@ -397,7 +428,11 @@ export function buildLivePlan(request:LiveRequest):PlanRow[] {
       }
     }
   }
-  return best;
+  const pool = [...altPool.values()]
+    .sort((a, b) => a.joined - b.joined || a.cost - b.cost)
+    .slice(0, 6)
+    .map(entry => entry.rows);
+  return { best, pool };
 }
 
 function planFrom(cube:Cube, request:LiveRequest):PlanRow[] {

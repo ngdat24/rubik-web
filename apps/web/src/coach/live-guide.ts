@@ -472,7 +472,8 @@ export class LiveGuide {
     this.clearAlternatives();
     const id = ++this.seq;
     const candidateAnchors = cloneAnchors(this.anchors);
-    const delay = request.full || request.fourPairs ? 25 : 15;
+    // Fresh lesson/slot load has no rapid-turn burst to coalesce; dispatch immediately.
+    const delay = this.past.length === 0 ? 0 : (request.full || request.fourPairs ? 20 : 15);
     this.timer = window.setTimeout(()=>{
       if (id !== this.seq) return;
       const { restoreSlots: _prevRestore, ...baseReq } = request;
