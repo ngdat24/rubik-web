@@ -1,4 +1,5 @@
 import { compileMove, Cube, parseMove } from '@rubik/engine';
+import { consumeStepMove } from './live-route.js';
 import { pllPreset, recognizePLL } from './pll.js';
 import { PLL_CASES } from './protocol.js';
 import type { PLLCase, PLLStep } from './protocol.js';
@@ -133,37 +134,16 @@ function advanceStickers(stickers: readonly number[], move: string): number[] {
  * and returns undefined on deviation.
  */
 export function advancePLLPlan(plan: PLLPlanState, appliedMove: string, nowCube: Cube): PLLPlanState | undefined {
-  const expected = plan.remaining[0];
-  if (!expected) return undefined;
-
-  if (plan.expectedFromCube.clone().applyMove(expected).equals(nowCube)) {
-    return {
-      step: plan.step,
-      remaining: plan.remaining.slice(1),
-      completedCount: plan.completedCount + 1,
-      focus: advanceStickers(plan.focus, appliedMove),
-      target: plan.target.slice(),
-      expectedFromCube: nowCube.clone(),
-    };
-  }
-
-  if (expected.endsWith('2')) {
-    const face = expected[0]!;
-    for (const half of [face, face + "'"]) {
-      if (plan.expectedFromCube.clone().applyMove(half).equals(nowCube)) {
-        return {
-          step: plan.step,
-          remaining: [half, ...plan.remaining.slice(1)],
-          completedCount: plan.completedCount,
-          focus: advanceStickers(plan.focus, appliedMove),
-          target: plan.target.slice(),
-          expectedFromCube: nowCube.clone(),
-        };
-      }
-    }
-  }
-
-  return undefined;
+  const consumed = consumeStepMove(plan.expectedFromCube, plan.remaining, appliedMove, nowCube);
+  if (!consumed) return undefined;
+  return {
+    step: plan.step,
+    remaining: consumed.remaining,
+    completedCount: plan.completedCount + (consumed.completed ? 1 : 0),
+    focus: advanceStickers(plan.focus, appliedMove),
+    target: plan.target.slice(),
+    expectedFromCube: nowCube.clone(),
+  };
 }
 
 /** Compute 3D highlight & arrow sticker sets for a PLL step. */

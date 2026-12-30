@@ -54,9 +54,15 @@ function nextRow(cube:Cube, stage:CFOPStep, request:LiveRequest):PlanRow {
 // skip OLL, or leave only AUF. Never stop at the first broken prerequisite.
 export function buildLivePlan(request:LiveRequest):PlanRow[] {
   const cube = Cube.fromString(request.state);
-  const route = planFrom(cube.clone(),request);
-  if ((!request.full && !request.fourPairs) || request.slot || request.prefix ||
-      request.restoreSlots?.length || request.trainer) return route;
+  const rec0 = recognizeF2L(cube.state);
+  const activeRestoreSlots = request.restoreSlots?.filter(id => rec0.slots.some(s => !s.solved && s.id === id)) ?? [];
+  const { restoreSlots: _dropRestore, ...baseReq } = request;
+  const effectiveReq: LiveRequest = activeRestoreSlots.length
+    ? { ...baseReq, restoreSlots: activeRestoreSlots }
+    : baseReq;
+  const route = planFrom(cube.clone(), effectiveReq);
+  if ((!effectiveReq.full && !effectiveReq.fourPairs) || effectiveReq.slot || effectiveReq.prefix ||
+      activeRestoreSlots.length || effectiveReq.trainer) return route;
 
   let best = route;
   let bestCost = moveCount(route);
