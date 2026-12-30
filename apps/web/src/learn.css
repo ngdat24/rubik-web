@@ -970,11 +970,32 @@ html[data-theme="christmas"] .panel {
 }
 .assist-tools {
   display: flex;
+  flex-wrap: nowrap;
   gap: 6px;
 }
 .panel .assist-tools button {
+  width: auto;
+  flex: 1 1 auto;
+  min-width: 0;
   min-height: 36px;
-  font-size: 12.5px;
+  padding: 0 8px;
+  gap: 5px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.panel .assist-tools button svg {
+  width: 15px;
+  height: 15px;
+}
+.panel .assist-tools .btn-shorter {
+  border-color: var(--aurora-teal);
+  color: var(--aurora-teal);
+  white-space: nowrap;
+}
+.panel .assist-tools .btn-shorter[aria-pressed="true"] {
+  background: var(--panel-hover);
+  border-color: var(--line);
+  color: var(--text-soft);
 }
 
 .btn-outline { background: transparent }
@@ -1093,6 +1114,7 @@ kbd {
 
 @media (max-width: 440px) {
   .learn-main { padding: 14px 10px 24px }
+  .assist-tools { flex-wrap: wrap }
   .legend, .orbit { padding: 4px 8px; font-size: 10.5px; line-height: 1.2 }
   .legend { gap: 2px 10px }
   .legend span::before { width: 8px; height: 8px; margin-right: 4px }
