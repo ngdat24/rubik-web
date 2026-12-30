@@ -4,6 +4,17 @@ import type { CFOPStep } from './cfop-run';
 
 const stepRank = (stage:CFOPStep) => CFOP_STAGES.indexOf(stage);
 
+export type CoachTechnique =
+  | 'xcross'
+  | 'xxcross'
+  | 'keyhole'
+  | 'pseudo'
+  | 'multislot'
+  | 'sledge'
+  | 'wv'
+  | 'ollSkip'
+  | 'oll1';
+
 export interface PlanRow {
   stage:CFOPStep;
   moves:string[];
@@ -16,7 +27,9 @@ export interface PlanRow {
   /** Last turn also starts the next row in a continuous full solve. */
   joinsNext?:boolean;
   xCross?:boolean;
+  xxCross?:boolean;
   oneLook?:boolean;
+  technique?:CoachTechnique;
 }
 export interface LiveRequest {
   state:string;

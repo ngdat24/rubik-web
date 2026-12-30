@@ -280,27 +280,38 @@ export function solveCross(request:CoachRequest,budgetMs=1500):CoachReply {
 // turns out from the goal once, then meet that frontier from the live state.
 // Each face turn (including a half-turn) costs one. No user history is needed.
 const edgeKey = (positions:number[]) => positions.reduce((n,i)=>n*54+i,0);
-let reverse: {goal:number; paths:Map<number,string[]>} | undefined;
+let reverse: {goal:number; paths:Map<number,string[]>; multi:Map<number,string[][]>} | undefined;
 
 function expand(start:number[], stop?:Map<number,string[]>) {
   const paths = new Map<number,string[]>([[edgeKey(start), []]]);
+  const multi = !stop ? new Map<number,string[][]>([[edgeKey(start), [[]]]]) : undefined;
   const queue = [start];
   for (const current of queue) {
     const key = edgeKey(current);
     const path = paths.get(key)!;
     const tail = stop?.get(key);
-    if (tail) return {paths, moves:[...path, ...invert(tail)]};
+    if (tail) return {paths, multi, moves:[...path, ...invert(tail)]};
     if (!stop && path.length === 4) continue;
     for (const turn of turns) {
       if (turn.move[0] === path.at(-1)?.[0]) continue;
       const next = current.map(i=>turn.permutation[i]!);
       const id = edgeKey(next);
-      if (paths.has(id)) continue;
-      paths.set(id,[...path,turn.move]);
+      const existing = paths.get(id);
+      if (existing) {
+        // Keep up to 3 distinct shortest Cross tails at depth <= 3 to unlock more XX-Crosses!
+        if (multi && path.length + 1 <= 3 && existing.length === path.length + 1) {
+          const list = multi.get(id)!;
+          if (list.length < 3) list.push([...path, turn.move]);
+        }
+        continue;
+      }
+      const nextPath = [...path, turn.move];
+      paths.set(id, nextPath);
+      if (multi && nextPath.length <= 3) multi.set(id, [nextPath]);
       queue.push(next);
     }
   }
-  return {paths};
+  return {paths, multi};
 }
 
 export function shortestCross(cube:Cube) {
@@ -310,37 +321,170 @@ export function shortestCross(cube:Cube) {
   if (single) return [single.move];
   const target = edges.map(e=>e.to);
   const goal = edgeKey(target);
-  if (reverse?.goal !== goal) reverse = {goal, paths:expand(target).paths};
+  if (reverse?.goal !== goal) {
+    const built = expand(target);
+    reverse = {goal, paths:built.paths, multi:built.multi!};
+  }
   const result = expand(edges.map(e=>e.from),reverse.paths);
   if (!result.moves) throw new Error('No Cross path');
   return result.moves;
 }
 
-// Meet the cached four-turn frontier after a short setup. Only return
-// paths which actually solve a pair as well as the Cross.
-export function extendedCross(cube:Cube, max:number) {
-  const edges = crossEdges(cube,faceFor(cube,0));
-  const goal = edgeKey(edges.map(e=>e.to));
-  if (reverse?.goal !== goal) reverse = {goal, paths:expand(edges.map(e=>e.to)).paths};
+const turnsByMove = new Map(turns.map(t => [t.move, t]));
+const inverseTurnPerm = new Map(turns.map(t => [t.move, compileMove(invert([t.move])[0]!, 3)]));
+
+export interface CrossPlanCandidate {
+  moves: string[];
+  solvedPairs: number;
+}
+
+// Fast BFS over prefix moves meeting the cached 4-turn reverse Cross frontier
+// (with up to 3 distinct shortest tails for depth <= 3).
+// Tracks all 4 Cross edges + 4 F2L corners + 4 F2L edges as 12 sticker indices
+// so we can scan thousands of Cross completions for X-Cross and XX-Cross in ~3-5ms.
+export function extendedCrossPlans(
+  cube: Cube,
+  max: number,
+  options: { maxResults?: number; budgetMs?: number; includeZeroPair?: boolean } = {},
+): CrossPlanCandidate[] {
+  const cap = Math.min(8, max);
+  const maxResults = options.maxResults ?? 6;
+  const budgetMs = options.budgetMs ?? 8;
+  const crossFace = faceFor(cube, 0);
+  const edgesList = crossEdges(cube, crossFace);
+  const goal = edgeKey(edgesList.map(e => e.to));
+  if (reverse?.goal !== goal) {
+    const built = expand(edgesList.map(e => e.to));
+    reverse = { goal, paths: built.paths, multi: built.multi! };
+  }
   const paths = reverse.paths;
-  const results:string[][] = [];
-  let checks = 0;
-  function visit(pos:number[], prefix:string[]) {
-    const tail = paths.get(edgeKey(pos));
-    if (tail && prefix.length + tail.length <= max) {
-      const moves = simplify([...prefix,...invert(tail)]);
-      if (moves.length && !results.some(r=>r.join() === moves.join())) {
-        checks++;
-        const state = recognizeF2L(cube.clone().applyMoves(moves).state);
-        if (state.crossSolved && state.slots.some(s=>s.solved)) results.push(moves);
+  const multi = reverse.multi;
+
+  const initialF2L = recognizeF2L(cube.state, 0);
+  const cTarget = initialF2L.slots.map(s => s.corner.targetStickers[0]!);
+  const eTarget = initialF2L.slots.map(s => s.edge.targetStickers[0]!);
+  const startState = [
+    ...edgesList.map(e => e.from),
+    ...initialF2L.slots.map(s => s.corner.stickers[0]!),
+    ...initialF2L.slots.map(s => s.edge.stickers[0]!),
+  ];
+
+  const found = new Map<string, CrossPlanCandidate>();
+  const deadline = performance.now() + budgetMs;
+
+  function evaluate(state: number[], prefix: string[], tail: string[]) {
+    let c0 = state[4]!, c1 = state[5]!, c2 = state[6]!, c3 = state[7]!;
+    let e0 = state[8]!, e1 = state[9]!, e2 = state[10]!, e3 = state[11]!;
+    for (let i = tail.length - 1; i >= 0; i--) {
+      const perm = inverseTurnPerm.get(tail[i]!)!;
+      c0 = perm[c0]!; c1 = perm[c1]!; c2 = perm[c2]!; c3 = perm[c3]!;
+      e0 = perm[e0]!; e1 = perm[e1]!; e2 = perm[e2]!; e3 = perm[e3]!;
+    }
+    const solvedPairs =
+      Number(c0 === cTarget[0] && e0 === eTarget[0]) +
+      Number(c1 === cTarget[1] && e1 === eTarget[1]) +
+      Number(c2 === cTarget[2] && e2 === eTarget[2]) +
+      Number(c3 === cTarget[3] && e3 === eTarget[3]);
+    if (solvedPairs === 0 && !options.includeZeroPair) return;
+    const moves = simplify([...prefix, ...invert(tail)]);
+    if (!moves.length || moves.length > cap) return;
+    const key = moves.join(' ');
+    if (found.has(key)) return;
+    found.set(key, { moves, solvedPairs });
+  }
+
+  function evaluateAllTails(state: number[], prefix: string[], eKey: number, depth: number) {
+    const alts = multi.get(eKey);
+    if (alts) {
+      if (depth + alts[0]!.length <= cap) {
+        for (let i = 0; i < alts.length; i++) evaluate(state, prefix, alts[i]!);
+      }
+      return;
+    }
+    const tail = paths.get(eKey);
+    if (tail && depth + tail.length <= cap) evaluate(state, prefix, tail);
+  }
+
+  interface Node { state: number[]; prefix: string[]; lastFace: number }
+  let frontier: Node[] = [{ state: startState, prefix: [], lastFace: -1 }];
+  const maxPrefix = Math.min(4, cap);
+  let visits = 0;
+
+  for (let depth = 0; depth <= maxPrefix; depth++) {
+    const nextFrontier: Node[] = [];
+    const atPenultimate = depth === maxPrefix - 1;
+    for (const node of frontier) {
+      if ((++visits & 1023) === 0 && performance.now() >= deadline) break;
+      const s = node.state;
+      const eKey = ((s[0]! * 54 + s[1]!) * 54 + s[2]!) * 54 + s[3]!;
+      evaluateAllTails(s, node.prefix, eKey, depth);
+      if (depth === maxPrefix) continue;
+      for (const turn of turns) {
+        if (turn.face === node.lastFace) continue;
+        // Commutative opposite faces (U/D, R/L, F/B): canonicalize order to avoid duplicate states.
+        if (node.lastFace >= 0 && turn.face === opposite(node.lastFace) && turn.face < node.lastFace) continue;
+        const perm = turn.permutation;
+        const n0 = perm[s[0]!]!, n1 = perm[s[1]!]!, n2 = perm[s[2]!]!, n3 = perm[s[3]!]!;
+        if (atPenultimate) {
+          // Zero-allocation leaf probe at depth = maxPrefix: only evaluate when Cross hits reverse frontier!
+          const leafKey = ((n0 * 54 + n1) * 54 + n2) * 54 + n3;
+          const leafAlts = multi.get(leafKey);
+          const leafTail = leafAlts ? leafAlts[0] : paths.get(leafKey);
+          if (leafTail && maxPrefix + leafTail.length <= cap) {
+            const leafState = [
+              n0, n1, n2, n3,
+              perm[s[4]!]!, perm[s[5]!]!, perm[s[6]!]!, perm[s[7]!]!,
+              perm[s[8]!]!, perm[s[9]!]!, perm[s[10]!]!, perm[s[11]!]!,
+            ];
+            const leafPrefix = [...node.prefix, turn.move];
+            if (leafAlts) {
+              for (let i = 0; i < leafAlts.length; i++) evaluate(leafState, leafPrefix, leafAlts[i]!);
+            } else {
+              evaluate(leafState, leafPrefix, leafTail);
+            }
+          }
+          continue;
+        }
+        const nextState = [
+          n0, n1, n2, n3,
+          perm[s[4]!]!, perm[s[5]!]!, perm[s[6]!]!, perm[s[7]!]!,
+          perm[s[8]!]!, perm[s[9]!]!, perm[s[10]!]!, perm[s[11]!]!,
+        ];
+        nextFrontier.push({ state: nextState, prefix: [...node.prefix, turn.move], lastFace: turn.face });
       }
     }
-    if (prefix.length >= Math.min(4,max)) return;
-    for (const turn of turns) {
-      if (results.length >= 2 || checks >= 128) return;
-      if (turn.move[0] !== prefix.at(-1)?.[0]) visit(pos.map(i=>turn.permutation[i]!),[...prefix,turn.move]);
-    }
+    if (atPenultimate || performance.now() >= deadline) break;
+    frontier = nextFrontier;
   }
-  visit(edges.map(e=>e.from),[]);
-  return results;
+
+  // Score: each solved pair is worth ~5.5 moves saved on average.
+  const ranked = [...found.values()].sort((a, b) =>
+    (a.moves.length - a.solvedPairs * 5.5) - (b.moves.length - b.solvedPairs * 5.5) ||
+    b.solvedPairs - a.solvedPairs ||
+    a.moves.length - b.moves.length);
+
+  // Verify top candidates on the real Cube and keep diverse results.
+  const verified: CrossPlanCandidate[] = [];
+  const seenAfter = new Set<string>();
+  for (const cand of ranked) {
+    if (verified.length >= maxResults) break;
+    const afterCube = cube.clone().applyMoves(cand.moves);
+    const rec = recognizeF2L(afterCube.state, 0);
+    if (!rec.crossSolved || rec.solvedCount !== cand.solvedPairs) continue;
+    const afterKey = afterCube.toString();
+    if (seenAfter.has(afterKey)) continue;
+    seenAfter.add(afterKey);
+    verified.push(cand);
+  }
+  return verified;
 }
+
+// Meet the cached four-turn frontier after a short setup. Only return
+// paths which actually solve a pair as well as the Cross.
+export function extendedCross(cube: Cube, max: number) {
+  return extendedCrossPlans(cube, max, { maxResults: 4, budgetMs: 8 })
+    .filter(c => c.solvedPairs >= 1)
+    .map(c => c.moves);
+}
+
+void turnsByMove;

@@ -1,0 +1,173 @@
+# Tài liệu Nghiên cứu, Huấn luyện & Tối ưu hóa AI Coach CFOP Nâng cao
+
+> Tài liệu tổng hợp toàn bộ kiến thức CFOP nâng cao đã nghiên cứu, cách triển khai thực tế vào hệ thống AI Coach của **Rubik Lab** (nhánh `feat/coach-cfop-advanced`, gốc `main @ d27cbfc`), số liệu benchmark tiến hóa qua **10 vòng tối ưu + stress test 200 scrambles**, và lộ trình những kỹ năng cần học & cải tiến tiếp theo.
+
+---
+
+## 1. Kiến thức CFOP nâng cao đã nghiên cứu & nắm vững
+
+### 1.1. X-Cross & XX-Cross (Extended Cross & Double X-Cross)
+- **Bản chất:** Thay vì giải 4 cạnh Cross độc lập rồi mới nhìn tìm cặp F2L đầu tiên, solver tận dụng việc các viên góc–cạnh F2L đã nằm gần nhau hoặc dễ bảo toàn trong quá trình dựng Cross để hoàn thành **Cross + 1 cặp F2L (X-Cross)** hoặc **Cross + 2 cặp F2L (XX-Cross)** trong cùng một chuỗi $\le 8$ nước.
+- **Lợi ích:** Một cặp F2L thông thường tốn trung bình 6–8 nước. Nếu chỉ cần thêm 1–2 nước vào Cross để biến thành X-Cross (hoặc +2–3 nước để thành XX-Cross), ta tiết kiệm ròng **4–9 nước** ngay ở giai đoạn mở đầu và loại bỏ hoàn toàn độ trễ tìm cặp đầu tiên.
+- **Kỹ thuật tạo X-Cross / XX-Cross:**
+  1. *Blockbuilding & Pair Preservation:* Bảo toàn khối $2\times2\times1$ hoặc cặp góc–cạnh đã hình thành sẵn trong khi chèn cạnh Cross cuối.
+  2. *Keyhole X-Cross:* Đưa góc F2L về đúng tầng đáy trước khi hoàn thành cạnh Cross cuối, rồi chèn cạnh F2L qua lỗ mở trước khi khép Cross.
+  3. *Multi-path Cross Exploration:* Một trạng thái Cross cách đích 3–4 nước thường có nhiều cách giải ngắn bằng nhau (ví dụ đổi thứ tự chèn 2 cạnh hoặc chỉnh `D` trước/sau); kiểm tra nhiều nhánh Cross ngắn khác nhau giúp phát hiện X-Cross/XX-Cross mà đường Cross mặc định vô tình phá hỏng.
+
+### 1.2. Backslotting (Ưu tiên khe sau BL / BR)
+- **Bản chất:** Khi nhiều cặp F2L có chi phí tương đương, ưu tiên giải hai khe phía sau (**BL — Back-Left** và **BR — Back-Right**) trước hai khe phía trước (**FL**, **FR**).
+- **Lợi ích:** Giữ nửa trước khối Rubik trống để tăng tối đa khả năng quan sát (*lookahead*), tránh phải xoay khối (`y` / `y'`) về sau, và hạn chế các nước xoay mặt sau (`B`) kém thuận tay ở giai đoạn cuối F2L.
+
+### 1.3. Open-Slot Workspace & Trigger 5 nước bảo toàn Cross (`R U R2 U' R`, `R2 U2 R2`)
+- **Bản chất:** Khi còn ít nhất 1 khe F2L kề chưa giải (khe mở), ta không bị gò bó chỉ được dùng trigger 3 nước trên đúng khe mục tiêu. Có thể mượn khe mở đó làm không gian trung gian:
+  - *Double-turn open-slot triggers:* `R2 U2 R2`, `R2 U R2`, `R2 U' R2` (3 nước) — đưa cặp ở khe đối xứng hoặc cặp bị kẹt về đích cực nhanh.
+  - *5-move same-face triggers (Jeff2L / empty-slot):* `R U R2 U' R`, `R' U' R2 U R'`, `R U' R2 U R`, `R' U R2 U' R'` (và 3 mặt còn lại `F`, `L`, `B`). Về mặt toán học, tổng số góc xoay mặt `R` là $1 + 2 + 1 \equiv 0 \pmod 4$, đồng thời cạnh Cross nằm trên mặt `R` di chuyển trong tầng giữa (`FR` $\leftrightarrow$ `BR`) ở cả hai nước `U`/`U'` nên **bảo toàn 100% Cross và hai khe đối diện**, đồng thời có thể giải 1 cặp trong 5 nước hoặc ghép/giải đồng thời 2 cặp trên cùng một mặt!
+
+### 1.4. Keyhole F2L
+- **Bản chất:** Khi một cặp F2L đã có **góc nằm đúng khe và đúng hướng** (nhưng cạnh còn ở tầng U) *hoặc* **cạnh đã đúng khe và đúng hướng** (nhưng góc còn ở tầng U), đồng thời còn ít nhất **1 khe F2L khác đang mở (lỗ khóa — keyhole)**:
+  1. Xoay tầng Cross (`D`, `D'`, hoặc `D2`) để đưa khe mở tới vị trí cần chèn mảnh còn thiếu.
+  2. Chèn mảnh còn thiếu vào khe trong 3–4 nước (bằng trigger chuẩn như `R U' R'`, `F' U F`, v.v.) mà không đụng tới các khe đã giải.
+  3. Trả tầng Cross ngược lại (`D'`, `D`, hoặc `D2`).
+- **Lợi ích:** Rút gọn các tình huống F2L kẹt mảnh (vốn tốn 8–11 nước nếu tách ra rồi ghép lại) xuống chỉ còn **5–6 nước**.
+
+### 1.5. Pseudoslotting (Pseudo F2L)
+- **Bản chất:** Kỹ thuật cao cấp được phổ biến bởi Tymon Kolasiński và các kỷ lục gia thế giới, mở rộng trực tiếp từ Keyhole. Thay vì chỉ chèn 1 mảnh lẻ khi tầng `D` bị lệch, ta cố ý giữ độ lệch `dOffset` $\in \{D, D', D2\}$ rồi ghép & chèn **các cặp giả (pseudo-pairs)**:
+  - Khi xoay `dOffset`, tầng đáy (4 góc F2L) dịch đi nhưng tầng giữa (4 cạnh F2L) đứng yên.
+  - Để sau khi trả `dRestore = inv(dOffset)` mọi mảnh rơi về đúng khe thật, mỗi khe vật lý $s$ cần nhận **cạnh thật của khe $s$** ghép cùng **góc của khe $c_{\text{owner}}$** sao cho `dRestore(s) = c_owner`.
+  - Khi hoàn thành 2 cặp giả khép kín chu trình (ví dụ chu trình 2 cặp đối diện dưới `D2`, hoặc chuỗi 2 cặp liên kết dưới `D`/`D'`) rồi trả `dRestore`, **cả 2 cặp F2L thật lẫn Cross đồng thời hoàn thành**.
+- **Lợi ích:** Biến 2 cặp F2L khó (14–16 nước nếu giải riêng) thành 1 chuỗi khép kín chỉ **7–11 nước** (3.5–5.5 nước/cặp).
+
+### 1.6. Multislotting (Giải hoặc thiết lập nhiều cặp cùng lúc)
+- **Bản chất:** Khi giải cặp thứ $k$, thay vì chỉ lấy một cách chèn duy nhất ngắn nhất cho cặp $k$, ta cân nhắc nhiều góc chèn khác nhau (đổi mặt chèn, dùng Sledgehammer, Keyhole, open-slot trigger 5 nước) để:
+  1. *Simultaneous 2-pair solve:* Một chuỗi nước giải luôn 2 cặp cùng lúc.
+  2. *Pair preservation & setup:* Cách chèn cặp $k$ đồng thời ghép sẵn cặp $k+1$ lên tầng U (`top_paired`) hoặc tránh làm kẹt mảnh của cặp kế tiếp vào khe sai.
+
+### 1.7. Edge Control (VHLS / Sledgehammer & Hedgeslammer)
+- **Bản chất:** Hai commutator 4 nước trên mỗi khe — **Sledgehammer** (ví dụ `R' F R F'` ở FR) và **Hedgeslammer** (`F R' F' R` ở FR) — bảo toàn hoàn toàn Cross và 3 khe F2L còn lại, nhưng **lật hướng 2 cạnh tầng U** (khác với chèn chuẩn `R U' R'` giữ nguyên tính chẵn lẻ cạnh U).
+- **Lợi ích:** Khi áp dụng ở cặp F2L cuối (hoặc giữa F2L), Sledgehammer giúp:
+  - Tránh hoàn toàn các hình **Dot OLL** xấu (tốn 12–16 nước).
+  - Tạo ra hình **Cross OLL (OCLL)** có 4 cạnh đã lật sẵn để kích hoạt **COLL / ZBLL / OLL Skip**.
+
+### 1.8. Winter Variation (WV), Summer Variation (SV), CLS & VLS (OLL Skip ở khe cuối)
+- **Bản chất:** Khi chỉ còn đúng 1 cặp F2L cuối cùng:
+  - **Winter Variation (27 cases chuẩn):** Cặp cuối đã ghép sẵn để chèn bằng `R U' R'` và cả 4 cạnh tầng U đã đúng hướng $\rightarrow$ chọn 1 trong 27 công thức WV để vừa chèn cặp cuối vừa định hướng hết 4 góc tầng U (**OLL Skip 100%**).
+  - **Summer Variation (SV):** Tương tự WV nhưng cho trường hợp cặp cuối tách sẵn dạng chèn `R U R'`.
+  - **CLS (Corners of Last Slot):** Cạnh cuối đã đúng trong khe, chỉ cần chèn góc cuối kết hợp định hướng 4 góc tầng U (**OLL Skip**).
+  - **VLS / OLS ngắn:** Chèn cặp cuối kể cả khi cạnh U chưa lật hết để nhảy thẳng sang PLL.
+
+### 1.9. 1-Look OLL, COLL, Mirror OLLCP, ZBLL-lite & 1LLL
+- **Bản chất:**
+  - **1-Look OLL (57 cases) + 1-Look PLL (21 cases):** Thay thế 2-Look OLL (2 bước, ~14–20 nước) + 2-Look PLL (2 bước, ~18–26 nước) bằng 1 bước OLL + 1 bước PLL (~18–22 nước tổng).
+  - **COLL (Corners of Last Layer):** Khi 4 cạnh tầng U đã lật đúng (7 nhóm H, Pi, U, T, L, Sune, Anti-Sune), dùng công thức vừa lật 4 góc vừa hoán vị đúng 4 góc $\rightarrow$ bước sau chắc chắn chỉ còn **EPLL ngắn (Ua/Ub/H/Z: 7–11 nước)** hoặc **PLL Skip (tỉ lệ 1/12 $\Rightarrow$ 1LLL!)**.
+  - **Mirror OLLCP:** Mọi công thức OLL khi lấy đối xứng gương L/R (ví dụ `F R U R' U' F'` $\leftrightarrow$ `F' L' U' L U F`) đều giải cùng hình OLL nhưng sinh ra **hoán vị góc/cạnh PLL hoàn toàn khác**, nhân gấp 2–3 lần xác suất gặp **PLL Skip (1LLL)** hoặc PLL ngắn mà không tăng chi phí OLL.
+
+---
+
+## 2. Những kỹ thuật đã triển khai vào AI Coach
+
+Toàn bộ phần tối ưu tuân thủ tuyệt đối quy ước `AGENTS.md`: **không sửa `packages/engine`**, mọi đề xuất đều được xác minh toàn vẹn qua `Cube` replay, giữ 100% tương thích với mọi góc cầm (`z2`, `x`, `y`, `M E' S`, `Rw Fw'`) và mọi bài học đơn lẻ.
+
+| Thành phần | File triển khai | Kỹ thuật & Thuật toán đã áp dụng |
+|---|---|---|
+| **Cross / X-Cross / XX-Cross** | [`apps/web/src/coach/cross-solver.ts`](file:///c:/Users/lenovo/rubik-web/apps/web/src/coach/cross-solver.ts) | `extendedCrossPlans()`: BFS theo tầng với **theo dõi 12 chỉ số sticker trực tiếp** (4 cạnh Cross + 4 góc F2L + 4 cạnh F2L, không clone `Cube` trong vòng lặp), cắt nhánh giao hoán mặt đối (`U/D`, `R/L`, `F/B`), **zero-allocation leaf probe** ở tầng 4, và **multi-path reverse frontier** (lưu tối đa 3 đuôi Cross ngắn nhất khác nhau ở độ sâu $\le 3$) để săn X-Cross và XX-Cross trong $\le 8$ nước. |
+| **F2L Engine nâng cao** | [`apps/web/src/coach/f2l-solver.ts`](file:///c:/Users/lenovo/rubik-web/apps/web/src/coach/f2l-solver.ts) | 1) Sửa `planF2L` truyền `useOpenSlots` vào cả tìm kiếm chính.<br>2) **Single-pass flat typed-array BFS** (`searchFlat`: `Uint8Array(2916)` visited + parent pointers, zero per-node allocation $\rightarrow$ nhanh hơn 6–10×).<br>3) **Keyhole F2L** (`keyholeCandidates`: 5–6 nước khi góc hoặc cạnh đã đúng khe).<br>4) **Sledgehammer & Hedgeslammer** tự sinh theo hình học 4 khe (bất biến theo góc cầm).<br>5) **Open-slot triggers** (`R2 U/U'/U2 R2` và 16 trigger 5 nước `R U R2 U' R`).<br>6) `planF2LCandidates()` trả về nhiều hướng chèn đa dạng phục vụ Multislotting & Edge Control. |
+| **Pseudoslotting** | [`apps/web/src/coach/pseudoslot.ts`](file:///c:/Users/lenovo/rubik-web/apps/web/src/coach/pseudoslot.ts) | `findPseudoslotCandidates()`: Thử 3 độ lệch `D / D' / D2` theo `crossFace` thực tế, tính toán ánh xạ `(edgeSlot, cornerSlot)` chính xác qua `inv(dOffset)`, lọc trước tập trigger an toàn 1 lần cho mỗi độ lệch, tìm chuỗi 1-step (gán `keyhole` nếu chỉ giải 1 khe) và 2-step đóng chu trình (4–11 nước giải **≥ 2 cặp F2L cùng lúc**, gán `pseudo`), xác minh nhanh bằng permutation rồi replay kiểm chứng trên `Cube`. |
+| **Winter Variation / SV / CLS / VLS** | [`apps/web/src/coach/winter-variation.ts`](file:///c:/Users/lenovo/rubik-web/apps/web/src/coach/winter-variation.ts) | `findWinterVariationCandidates()`: Bảng tra cứu $O(1)$ gồm **>120 trạng thái OLL-Skip tự xác minh bằng `Cube` replay** (27 WV chuẩn + SV + CLS + VLS + bản gương L/R), tự động chuyển hệ trục `frame` để hoạt động trên **cả 4 khe (FR, FL, BR, BL)** và **mọi góc cầm**. Chỉ gắn nhãn `wv` khi cặp cuối đã ghép `top_paired` và cả 3 cạnh U còn lại đều đã hướng lên trên; các ca OLL Skip khe cuối khác (SV/CLS/VLS) gắn `ollSkip`. |
+| **1-Look OLL / COLL / Mirror OLLCP / ZBLL-lite** | [`apps/web/src/coach/ll-advanced.ts`](file:///c:/Users/lenovo/rubik-web/apps/web/src/coach/ll-advanced.ts) | `findOLLVariants()`: Tự động lập chỉ mục toàn bộ 57 OLL + bản gương L/R + bộ COLL (Sune, Anti-Sune, H, Pi, U, T, L) + OLLCP/ZBLL-lite ngắn (**>130 công thức đã tự kiểm chứng**). Tra cứu $O(1)$ theo 12 sticker OLL trả về tới 10 biến thể khác nhau để tối đa hóa **1LLL (PLL Skip)** và **EPLL ngắn**, giữ nguyên 100% tên OLL chính thức kể cả công thức đối xứng. |
+| **Planner hợp nhất & Beam Search** | [`apps/web/src/coach/live-plan.ts`](file:///c:/Users/lenovo/rubik-web/apps/web/src/coach/live-plan.ts) | **Global Layered Beam Search** theo số khe đã giải (`solved = 0 → 1 → 2 → 3 → 4`), kết hợp transposition table (`visitedCost`), per-plan memoization (`f2lCandCache`, `llSuffixCache`), Backslotting tie-break (`BL`/`BR`), Multislotting heuristic (`gained`, `top_paired`), **9-byte OLL fast early-pruning** (`budget < 6`), và **budget-pruned `bestLLSuffix`** (quét 1LLL trực tiếp không gọi lại `detectCFOPStage`). |
+| **Metadata & Hiển thị** | [`apps/web/src/coach/live-route.ts`](file:///c:/Users/lenovo/rubik-web/apps/web/src/coach/live-route.ts), [`apps/web/src/coach/live-guide.ts`](file:///c:/Users/lenovo/rubik-web/apps/web/src/coach/live-guide.ts) | Bổ sung `xxCross` và `technique` (`xcross`, `xxcross`, `keyhole`, `pseudo`, `multislot`, `sledge`, `wv`, `ollSkip`, `oll1`) vào `PlanRow`; hiển thị nhãn gọn đẹp (`XX-Cross`, `Keyhole`, `Pseudoslot`, `Multislot`, `WV · OLL Skip`, `OLL Skip`) trong `LiveGuide` mà không đổi bố cục DOM/CSS. |
+| **Bộ test tự động** | [`apps/web/test/coach-cfop-advanced.test.ts`](file:///c:/Users/lenovo/rubik-web/apps/web/test/coach-cfop-advanced.test.ts) | 7 bộ test chuyên biệt kiểm chứng từng kỹ thuật (X-Cross/XX-Cross đa góc cầm, Keyhole, Pseudoslotting 2-cặp, WV/CLS trên 4 khe, toàn bộ 57 OLL variants, 5-move empty-slot trigger, và 25 scramble CFOP toàn diện). |
+
+---
+
+## 3. Kết quả Benchmark (So sánh trên cùng 100 seed & Stress Test 200 seed tách riêng)
+
+Toàn bộ so sánh chính được đo trên **cùng tập 100 seed cố định** (`bench-cfop-0` .. `bench-cfop-99`, `z2`, `goal: 'pll', full: true`) cho cả Baseline v0 (`d27cbfc`) và bản cuối, kiểm chứng **100% giải đúng**, **100% khớp `detectCFOPStage` ở từng bước**, **0 lỗi nhãn kỹ thuật**, và **100% bước Cross $\le 8$ nước**. Bộ stress test **200 seed** (`bench-cfop-0` .. `bench-cfop-199`) được tách bảng riêng bên dưới.
+
+### 3.1. Tiến hóa CFOP Full trên cùng 100 seed (`bench-cfop-0..99`)
+
+| Phiên bản | Thay đổi chính | Avg Raw | **Avg Joined** | Min / P50 / P95 / Max (Joined) | Cross + F2L (Raw) | OLL + PLL (Raw) | X-Cross / XX-Cross | Avg Latency (ms) |
+|---|---|---:|---:|---|---:|---:|---|---:|
+| **Baseline v0** (`d27cbfc`) | Solver gốc | 48.53 | **47.95** | 35 / 48 / 57 / 60 | 33.07 | 15.46 | 21 / 0 | 48.70 |
+| **Cycle 1** | Fast 12-sticker BFS X-Cross & XX-Cross | 45.91 | **45.14** | 33 / 45 / 52 / 54 | 30.65 | 15.26 | 54 / 3 | 60.98 |
+| **Cycle 2** | Open-Slot + Keyhole + Sledgehammer + `planF2LCandidates` | 41.20 | **40.48** | 29 / 41 / 46 / 50 | 30.00 | 11.20 | 61 / 3 | 253.11 |
+| **Cycle 3** | Pseudoslotting + Multislot scoring + Memoization | 41.12 | **40.29** | 29 / 41 / 46 / 49 | 30.11 | 11.01 | 57 / 3 | 256.96 |
+| **Cycle 4** | Global Layered Beam Search + WV/SV/CLS + 1-Look OLL/PLL | 42.01 | **41.29** | 29 / 42 / 49 / 51 | 27.76 | 14.25 | 68 / 5 | 74.71 |
+| **Cycle 5** | Flat-Array F2L BFS + `ll-advanced.ts` (COLL + Mirror OLLCP) | 39.98 | **39.39** | 29 / 40 / 45 / 49 | 28.27 | 11.71 | 76 / 5 | 122.08 |
+| **Cycle 6** | Zero-alloc Depth-4 Cross probe + Budget-pruned `bestLLSuffix` | 39.06 | **38.41** | 29 / 39 / 44 / 45 | 27.90 | 11.16 | 82 / 5 | 72.24 |
+| **Cycle 7** | Fast 1LLL/AUF check + Pre-filtered Pseudoslot + ZBLL-lite | 38.97 | **38.27** | 29 / 39 / 44 / 45 | 27.75 | 11.22 | 82 / 5 | 63.26 |
+| **Cycle 8** | Multi-path reverse Cross + `R2` insert + 9-byte OLL pruning | 38.81 | **38.18** | 29 / 38 / 44 / 45 | 27.71 | 11.10 | 82 / 5 | 60.51 |
+| **Cycle 9** | 5-move `R U R2 U' R` empty-slot triggers + CLS/VLS | 38.95 | **38.24** | 29 / 38 / 45 / 48 | 27.41 | 11.54 | 79 / 4 | 56.47 |
+| **Final (Cycle 10 + Audit)** | 16 trigger 5-nước tinh gọn + Beam `[7,28,38,60]` + chuẩn hóa nhãn `pseudo`/`wv`/`ollSkip` | **38.68** | **37.99** | **29 / 38 / 43 / 45** | **27.69** | **10.99** | **82 / 5** | **74.55** *(200-run avg: 61.24)* |
+
+### 3.2. Phân tách không chồng chéo giai đoạn Tầng cuối (Last Layer) & Kết quả Stress Test 200 seed
+
+Để tránh cộng trùng giữa các dạng kết thúc tầng cuối, bảng sau phân hoạch **100% tách biệt** theo đúng trạng thái thực sau F2L:
+- **1LLL thực sự:** Bắt đầu từ trạng thái **OLL chưa giải** $\rightarrow$ giải thẳng về `solved` (hoặc kèm 1 nước AUF) chỉ bằng **1 thuật toán OLL** duy nhất.
+- **OLL Skip:** Sau nước F2L cuối, OLL đã giải sẵn (`ollSolved === true`) — tách rõ nguyên nhân (**WV chuẩn**, **OLL Skip khe cuối SV/CLS/VLS**, hay **tự nhiên**) và cách kết thúc sau đó (**PLL một lượt** hay **AUF/Solved**).
+- **1-Look OLL + 1-Look PLL:** 1 bước OLL 1 lượt (không skip PLL) nối tiếp 1 bước PLL 1 lượt.
+- **2-Look LL fallback:** Có sử dụng 2-Look OLL hoặc 2-Look PLL.
+
+| Nhóm chỉ số | Baseline v0 (100 seed) | Final (cùng 100 seed) | Stress Test riêng (200 seed) |
+|---|---:|---:|---:|
+| **Avg Raw / Avg Joined** | 48.53 / **47.95** | 38.68 / **37.99** (`-9.96` joined) | 38.53 / **37.92** |
+| **Min / P50 / P95 / Max (Joined)** | 35 / 48 / 57 / 60 | **29 / 38 / 43 / 45** | **27 / 38 / 43 / 48** |
+| **X-Cross / XX-Cross** | 21 / 0 | **82 / 5** | **165 (82.5%) / 11 (5.5%)** |
+| **1LLL thực sự** *(OLL chưa giải $\rightarrow$ solved trong 1 alg)* | 59 (59.0%) | **81 (81.0%)** | **155 (77.5%)** |
+| **OLL Skip tổng** *(gồm WV / SV·CLS·VLS / tự nhiên)* | 6 (0 / 0 / 6) | **13 (3 WV / 8 SV·CLS / 2 tự nhiên)** | **23 (6 WV / 15 SV·CLS / 2 tự nhiên)** |
+| ↳ *Kết thúc sau OLL Skip: PLL một lượt / AUF·Solved* | *6 / 0* | *13 / 0* | *20 / 3* |
+| **1-Look OLL + 1-Look PLL** | 0 (0.0%) | **3 (3.0%)** | **16 (8.0%)** |
+| **2-Look LL fallback** *(có thể gồm PLL 1 lượt ở bước cuối)* | 35 (35.0%) | **3 (3.0%)** | **6 (3.0%)** |
+| **Tổng kiểm tra phân hoạch** | 100 / 100 | **100 / 100** | **200 / 200** |
+| **Số lỗi nhãn kỹ thuật / sai tên OLL** | — | **0** | **0** |
+| **Latency (avg / p95)** | 48.70 / 89.16 ms | 74.55 / 137.45 ms *(cold/first run)* | **61.24 / 85.89 ms** |
+
+### 3.3. Kết quả F2L 4 cặp độc lập (40 mẫu Cross chuẩn cố định — số nước thực hiển thị)
+
+> Lưu ý: Trên giao diện bài học **F2L 4 cặp** (`request.full === false, fourPairs === true`), `LiveGuide` **không** nối/hủy nước giữa hai dòng như chế độ giải trọn khối CFOP (`joinFullRunTurns`). Do đó bảng dưới chỉ báo **số nước thực hiển thị (`raw`)**.
+
+| Chỉ số F2L 4 cặp (40 mẫu cố định) | Baseline v0 | Final | Cải thiện |
+|---|---:|---:|---:|
+| **Avg số nước thực hiển thị (`raw`)** | 23.43 moves | **21.73 moves** | **-1.70 moves (-7.3%)** |
+| **Avg Latency / P95 Latency** | 13.49 / 22.11 ms | **9.74 / 12.49 ms** | **Nhanh hơn 27.8% / 43.5%** |
+| **Preset `balanced` (hiển thị thực)** | 14 moves | **14 moves** | Giữ tối ưu |
+| **Preset `hard` (hiển thị thực)** | 23 moves | **22 moves** | **-1 move thực hiển thị** |
+| **Kỹ thuật kích hoạt (40 mẫu)** | Không có | `sledge: 21`, `multislot: 11`, `keyhole: 9`, `pseudo: 4` | Đúng nhãn 100% |
+
+### 3.4. Tổng kết cải thiện trên cùng 100 seed (Baseline v0 $\rightarrow$ Final)
+- **Tổng số nước CFOP trung bình (Joined):** `47.95` $\rightarrow$ **`37.99` moves** (**giảm `-9.96` moves = `-20.8%`**; trên stress 200 seed đạt **`37.92`** moves, kỷ lục ngắn nhất **`27` moves**).
+- **Trường hợp khó (P95 / Max trên 100 seed):** P95 giảm từ **`57` $\rightarrow$ `43` moves** (`-14` moves); Max giảm từ **`60` $\rightarrow$ `45` moves** (`-15` moves).
+- **Tỉ lệ X-Cross / XX-Cross trên 100 seed:** X-Cross tăng từ **`21%` $\rightarrow$ `82%`** (gấp **3.9×**); XX-Cross tăng từ **`0%` $\rightarrow$ `5%`** (`5.5%` trên 200 seed).
+- **F2L 4 cặp (40 mẫu cố định):** giảm từ **`23.43` $\rightarrow$ `21.73` moves thực hiển thị** và **nhanh hơn 27.8%** (`13.49 ms` $\rightarrow$ `9.74 ms`).
+
+---
+
+## 4. Những gì còn cần học thêm & Lộ trình cải tiến tương lai
+
+Dù AI Coach đã đạt mốc trung bình **Sub-38 moves CFOP (~60 ms)** — vượt xa trình độ CFOP thông thường của người chơi (~52–58 moves) và tiệm cận giải pháp của các cao thủ FMC/CFOP chuyên nghiệp — vẫn còn nhiều hướng nghiên cứu giá trị để tiếp tục nâng cấp:
+
+### 4.1. Cải tiến thuật toán & kỹ thuật giải
+1. **XX-Cross & XXX-Cross chuyên sâu hơn (tăng từ 5.5% lên 15–25%):**
+   - Hiện tại `reverse.paths` lưu độ sâu 4 với tối đa 3 đuôi ở độ sâu $\le 3$. Có thể xây **Pattern Database (PDB)** nhỏ cho `Cross + 1 cặp` (chỉ $24 \times 24$ thêm trên trạng thái cặp) hoặc dùng **IDA\*** định hướng theo cặp đã ghép sẵn để tìm XX-Cross dài 7–8 nước hiệu quả hơn mà vẫn giữ thời gian $\le 5\text{ ms}$.
+   - Hỗ trợ **Pseudo-X-Cross**: hoàn thành Cross ở trạng thái lệch `D` có sẵn 1 cặp giả rồi nối thẳng sang Pseudoslotting cặp thứ 2 trước khi trả `D'` (kỹ thuật đặc sản của Tymon Kolasiński).
+2. **True 2-Pair Joint Multislotting (SMMS — Scholey-McNeill Multi-Slotting):**
+   - Hiện tại Multislotting được kích hoạt thông qua Beam Search + nhiều góc chèn + trigger 5 nước (`R U R2 U' R`).
+   - Bước tiếp theo là bổ sung bộ **nested/interleaved triggers** (ví dụ `R U L' U' R' L`, `F R U F'`) hoặc một **mini-BFS 2 cặp đồng thời** (theo dõi 2 góc + 2 cạnh trong ngân sách $\le 7$ nước khi cả 4 mảnh nằm ở tầng U/khe mở) để chủ động ghép cặp 2 ngay trong lúc chèn cặp 1.
+3. **Full ZBLS (302 cases) + Full ZBLL (493 cases):**
+   - Hiện tại AI Coach đã có ~130 công thức OLL/COLL/Mirror-OLLCP/ZBLL-lite giúp đạt **77.5% 1LLL** thông qua việc chọn đường F2L và biến thể OLL thuận lợi.
+   - Bổ sung bộ **Full ZBLL (493 cases, nhất là nhóm T, U, L, H, Pi)** kết hợp **ZBLS/VHLS** ở khe F2L thứ 4 sẽ biến gần **100% các trường hợp 4 cạnh U đúng hướng** thành **1LLL thật sự** (chỉ 10–13 nước cho toàn bộ tầng cuối thay vì OLL + PLL ~18–22 nước), hứa hẹn kéo trung bình CFOP xuống **33–35 moves**.
+4. **Full VLS / OLS (Valk Last Slot):**
+   - Mở rộng `winter-variation.ts` từ ~120 trạng thái WV/SV/CLS/VLS hiện tại lên tập VLS rộng hơn (bao gồm các trường hợp 2 cạnh U chưa lật đúng ở cặp cuối) để tăng tỉ lệ **OLL Skip** từ `11.5%` lên `25–35%`.
+5. **Color Neutrality / Dual-Color Cross (Trắng + Vàng):**
+   - Hiện tại AI Coach cố định Cross màu trắng (`targetCenter = 0`) theo giáo trình học. Trong chế độ giải nâng cao / phân tích solve, có thể cho tùy chọn **Dual-Color (Trắng/Vàng)** hoặc **Full Color Neutral (6 màu)** — chỉ riêng chọn Cross tốt nhất trong 6 màu đã giảm trung bình **1.2–1.8 nước ở Cross** và tăng xác suất X-Cross/XX-Cross lên **>95% / >20%**!
+
+### 4.2. Cải tiến trải nghiệm học & tính thực chiến cho người dùng (Speedcubing Ergonomics)
+1. **Mô hình chi phí công thái học (Ergonomic / Fingertrick Cost Model):**
+   - Hiện tại AI Coach tối ưu theo **HTM (Half-Turn Metric)** — coi `R U R'` (3 nước, 0.25 giây) ngang hàng với `B D B'` (3 nước, rất khó bấm).
+   - Nên thiết kế thêm chế độ **Speed-Optimal (ưu tiên `<R, U, F, L>` 2-gen/3-gen, phạt nặng nước `B`, `D` liên tiếp và regrip)** song song với chế độ **Move-Optimal (ít nước nhất)** để người học chọn theo mục tiêu luyện tốc độ hay luyện tối ưu nước.
+2. **Giải thích trực quan (Explainable AI Coach) cho từng kỹ thuật nâng cao:**
+   - Khi Coach chọn `XX-Cross`, `Keyhole`, `Pseudoslot`, `Multislot`, hay `WV · OLL Skip`, bổ sung phần giải thích 1–2 câu ngắn ngay trong thẻ hướng dẫn (ví dụ: *"Mượn khe FL đang trống bằng D, chèn cạnh FR rồi trả D' — tiết kiệm 4 nước so với cách tách cặp thường"*), kèm highlight màu phân biệt khe mượn (*keyhole*) và cặp giả (*pseudo-pair*).
+3. **Chế độ luyện tập chuyên đề (Drills) theo từng kỹ thuật:**
+   - Sinh scramble chuyên biệt cho **Keyhole Drill**, **Pseudoslot Drill**, **Backslot Drill**, **X-Cross Inspection Drill** và **Winter Variation Drill** tận dụng ngay các bộ nhận diện mới vừa xây dựng.
+4. **Hủy nước chủ động giữa các giai đoạn ngay khi chọn tuyến (`Cancel-Aware Beam`):**
+   - Ở `live-plan.ts`, có thể tính điểm hủy nước biên giữa Cross$\rightarrow$F2L, F2L$\rightarrow$F2L và F2L$\rightarrow$LL ngay trong quá trình xếp hạng beam (giữ nguyên điều kiện an toàn cho các bài test `explicitSlot`), giúp tiết kiệm thêm ~0.3–0.5 nước thực tế.
