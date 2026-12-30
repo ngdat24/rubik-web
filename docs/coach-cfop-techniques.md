@@ -320,11 +320,31 @@ Mục tiêu của đợt này là đo điểm chậm thực tế sau Đợt 4 b�
 - Toàn bộ số liệu microbenchmark và Chrome E2E ở trên được đo trên máy phát triển Windows; **chưa đo thực tế trên điện thoại cấu hình thấp hoặc CPU bị throttle 4×–6×**.
 - Trên thiết bị di động yếu, cần theo dõi riêng: (1) thời gian cold start Worker khi mở bài CFOP lần đầu, (2) mức sử dụng RAM với `f2lCandMemo` (1024 mục) + `planCache` (64 mục) khi luyện nhiều phiên liên tục, và (3) liệu `budgetMs: 6` của `extendedCrossPlans` có quá chật trên CPU chậm làm giảm tỉ lệ X-Cross hay không.
 
-### 5.5. Đang theo dõi
+### 5.5. Đã làm (Đợt 6 — Kiểm tra xuyên suốt phiên học thực tế & vá lỗi tích hợp, nhánh `fix/coach-session-audit`)
+Sau 5 đợt nâng cấp liên tiếp (#157–#161), đã chạy kiểm tra độc lập xuyên suốt các hành trình học thật trên Chrome production build (desktop `1280×800` và mobile `390×844`, context riêng) qua cả 6 chế độ học (giải đến hoàn thành, Hoàn tác kể cả từ màn hình hoàn thành, Làm mẫu trên `Cách khác` và từ `Tự thử`, đổi mức `Tự thử / Tìm viên / Chỉ nước` giữa công thức, khôi phục sau nước sai, tải lại trang, `Xóa tiến độ`, race condition khi Worker đang chờ, xoay khối `y` & Orbit) và khắc phục 4 lỗi thật có bằng chứng tái hiện:
+
+1. **Thông báo trạng thái treo *"Đang tính lại…"* khi chuyển sang `Tự thử`/`Tìm viên` giữa công thức ([`learn.ts`](../apps/web/src/learn.ts), [`copy.ts`](../apps/web/src/coach/copy.ts)):**
+   - Khi đang đi dở công thức `F2L`, `OLL`, `PLL` (tầng dưới tạm mở) rồi chuyển sang `Tự thử (level-0)` hoặc `Tìm viên (level-1)`, `renderState()` chỉ kiểm tra biến `f2lPlan`/`ollPlan`/`pllPlan` cũ thay vì `guide.following`, nên rơi vào nhánh cảnh báo `warn` hiển thị mãi dòng *"Đang tính lại đường khôi phục…"* dù không có tiến trình khôi phục hiển thị.
+   - Đã bổ sung kiểm tra `guide.following`, thêm `f2lStatusMidClusterSolo` (VI/EN) đồng bộ với OLL/PLL, và sửa các chuỗi `f2lStatusCrossBroken` / `ollStatusF2LBroken` / `pllStatusBlocked` sang thông báo trung thực rằng tầng dưới đang tạm mở (hoàn tất chuỗi hoặc bật Chỉ nước để khôi phục).
+2. **`Làm lại` và `Đề mới` làm bật lộ lại `Chỉ nước` khi người học đang ở `Tự thử` ([`learn.ts`](../apps/web/src/learn.ts)):**
+   - `setAssistanceLevel(0)` trước đây không đồng bộ `selfPractice = true`, còn `button('restart')` và `button('new-scramble')` truyền cứng `selfPractice` cũ / `false`, khiến người học đang tự giải ở `Tự thử (level-0)` bấm `Làm lại` bị bật ngược lại `Chỉ nước (level-2)` lộ toàn bộ lời giải.
+   - Đã đồng bộ `selfPractice = level === 0` trong `setAssistanceLevel()`, giữ nguyên `keepSolo = !showPlan && assistance === 0` khi bấm `Làm lại` hoặc `Đề mới`, đồng thời thêm guard chống click `Đề mới` khi đang animation/Demo.
+3. **Phòng vệ kẹt `lastStatus === 'loading'` khi hủy `Tìm viên` chuyển nhanh sang `Tự thử` ([`learn.ts`](../apps/web/src/learn.ts)):**
+   - `setAssistanceLevel(0)` gọi `client.cancel()` nhưng trước đây không đặt lại `lastStatus = 'idle'`, có thể để lại trạng thái `"Đang tính đường giải…"` hoặc lỗi cũ của `CoachClient` khi `AbortError` bị bỏ qua. Đã đặt `lastStatus = 'idle'` trong nhánh `level === 0`.
+4. **Cố định đồng hồ cho test latency trong [`coach-live-latency.test.ts`](../apps/web/test/coach-live-latency.test.ts) và bổ sung bộ kiểm thử tích hợp xác định:**
+   - Trong quá trình chạy Vitest toàn bộ, phát hiện test so sánh `buildLivePlanWithAlts` vs `buildLivePlan` trên scramble 9 nước bị dao động `40` vs `11` moves giữa lần gọi cold JIT và warm JIT do ngân sách thời gian thực `budgetMs: 6` của `extendedCrossPlans`. Đã giữ nguyên so sánh bằng nhau chặt (`expect(moveCount(best)).toBe(moveCount(plain))` và khớp toàn chuỗi nước) bằng cách khóa đồng hồ trong chính bài test (`vi.spyOn(performance, 'now').mockReturnValue(0)` trong khối `try/finally`) mà không sửa mã bộ giải thật.
+   - Thêm unit test [`apps/web/test/coach-session-audit.test.ts`](../apps/web/test/coach-session-audit.test.ts) (2 test) và lần đầu bổ sung Playwright E2E xác định cho AI Coach vào suite có sẵn tại [`apps/web/e2e/coach-session.spec.ts`](../apps/web/e2e/coach-session.spec.ts) (3 hành trình thực tế dùng web-first assertions không timing cứng, seed PRNG trình duyệt xác định cho `Math.random`/`crypto.randomUUID` và chọn mẫu OLL `Sune` cố định cho ca giữa công thức và khôi phục nước sai `L` $\rightarrow$ `L'`).
+   - Kết quả xác minh: `git diff --check`, `npm.cmd run check:ui` (0 warnings), `lint`, `build`, 3 vòng liên tiếp `coach-live-latency.test.ts` (5/5 mỗi vòng), `VITEST_MAX_WORKERS=2 npm.cmd test --workspace=@rubik/web` (**37/37 file, 225/225 tests PASS**), `PLAYWRIGHT_CHANNEL=chrome npm.cmd run test:e2e --workspace=@rubik/web -- e2e/coach-session.spec.ts --repeat-each=3` (**9/9 lượt PASS, 0 flake**), và audit 7 hành trình Chrome đạt **0 lỗi / 0 phát hiện**.
+
+#### Giới hạn thực tế của Đợt 6
+- Suite E2E [`coach-session.spec.ts`](../apps/web/e2e/coach-session.spec.ts) chạy trên system Chrome máy phát triển (`PLAYWRIGHT_CHANNEL=chrome` qua `vite preview`); chưa chạy tự động trên trình duyệt di động thật (iOS Safari / Android Chrome cảm ứng thật) hay kéo lớp bằng thao tác touch trực tiếp.
+- Kịch bản giải trọn bài CFOP từ Cross đến Solve chưa đưa vào test E2E mặc định để giữ thời gian chạy suite E2E gọn (~16 s), mà bao phủ đầy đủ qua tổ hợp unit/integration test (`coach-live-plan`, `coach-cfop-advanced`, `coach-guidance-sync`, `coach-live-alternatives`, `coach-live-latency`) cộng hành trình reload/Xóa tiến độ/mobile của CFOP trong `coach-session.spec.ts`.
+
+### 5.6. Đang theo dõi
 - Theo dõi độ trễ thực tế và tỉ lệ X-Cross của AI Coach trên điện thoại cấu hình thấp / máy CPU chậm, đặc biệt ở lần mở trang đầu tiên (cold start) và thao tác gõ nhanh liên tiếp trên bài CFOP trọn khối.
 - Theo dõi sự cân bằng giữa số nước tối ưu (HTM) và độ dễ bấm công thái học (`<R, U, F, L>`) trong các lộ trình CFOP và `Cách khác`.
 
-### 5.6. Sẽ làm (các đợt tiếp theo)
+### 5.7. Sẽ làm (các đợt tiếp theo)
 1. **Chế độ luyện chuyên đề & mô hình công thái học (Speed-Optimal vs Move-Optimal):** Bổ sung drill cho Keyhole / Pseudoslot / Backslot / X-Cross / WV và điểm công thái học ưu tiên `<R, U, F, L>` song song với tối ưu số nước HTM.
 2. **Nâng cấp tầng cuối & X-Cross sâu hơn:** Mở rộng bộ COLL/ZBLL (nhóm T/U/L/H/Pi), VLS rộng hơn và Pseudo-X-Cross theo lộ trình ở Mục 4.
 3. **Tối ưu thêm cold start nếu cần trên thiết bị yếu:** Đánh giá tách tải / khởi tạo lười bảng tra cứu khi có số liệu đo thực tế trên phần cứng di động yếu.

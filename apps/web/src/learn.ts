@@ -1595,8 +1595,9 @@ function renderState(): void {
   } else if (isPLL) {
     const activeCase = pllPlan?.step.caseId ?? pllRec?.caseId;
     const activeName = activeCase ? pllCaseName(activeCase, lang) : '';
-    if (pllPlan && pllPlan.completedCount > 0 && !pllReady) {
-      statusText = assistance === 0
+    const midPLL = Boolean((pllPlan && pllPlan.completedCount > 0) || guide.following);
+    if (midPLL && !pllReady) {
+      statusText = assistance === 0 || !pllPlan
         ? c.pllStatusMidClusterSolo
         : c.pllStatusMidCluster(activeName, pllPlan.remaining.length);
     } else if (!pllReady) {
@@ -1616,8 +1617,9 @@ function renderState(): void {
   } else if (isOLL) {
     const activeCase = ollPlan?.step.caseId ?? ollRec?.caseId;
     const activeName = activeCase ? ollCaseName(activeCase, lang) : '';
-    if (ollPlan && ollPlan.completedCount > 0 && !f2lDone) {
-      statusText = assistance === 0
+    const midOLL = Boolean((ollPlan && ollPlan.completedCount > 0) || guide.following);
+    if (midOLL && !f2lDone) {
+      statusText = assistance === 0 || !ollPlan
         ? c.ollStatusMidClusterSolo
         : c.ollStatusMidCluster(activeName, ollPlan.remaining.length);
     } else if (!f2lDone) {
@@ -1635,8 +1637,11 @@ function renderState(): void {
   } else if (isF2L) {
     const slot = pickF2LSlot(f2lRec!, selectedF2LSlotId);
     const pairLabel = slotIdToName(f2lPlan?.step.goal ?? slot?.id ?? '', lang);
-    if (f2lPlan && f2lPlan.completedCount > 0 && !crossDone) {
-      statusText = c.f2lStatusMidCluster(pairLabel, f2lPlan.remaining.length);
+    const midF2L = Boolean((f2lPlan && f2lPlan.completedCount > 0) || guide.following);
+    if (midF2L && !crossDone) {
+      statusText = assistance === 0 || !f2lPlan
+        ? c.f2lStatusMidClusterSolo
+        : c.f2lStatusMidCluster(pairLabel, f2lPlan.remaining.length);
     } else if (!crossDone) {
       statusText = c.f2lStatusCrossBroken;
       statusBox.dataset.tone = 'warn';
@@ -2573,9 +2578,11 @@ async function setAssistanceLevel(level: 0 | 1 | 2): Promise<void> {
   if (demo || renderer.isAnimating || !controller.inputEnabled) return;
   showPlan = level === 2;
   assistance = level;
+  selfPractice = level === 0;
   if (level === 0) {
     client.cancel();
     guide.cancelAlternatives();
+    lastStatus = 'idle';
     explicitAltActive = false;
     noAltNotice = false;
     renderState();
@@ -2993,21 +3000,23 @@ button('start-from-current').onclick = () => {
 };
 
 button('new-scramble').onclick = () => {
+  if (demo || renderer.isAnimating || !controller.inputEnabled) return;
+  const keepSolo = !showPlan && assistance === 0;
   if (fullRun) {
-    startFreshCFOPRun();
+    startFreshCFOPRun(undefined, keepSolo);
     return;
   }
   if (lessonKind === 'pll') {
     const picked = generateLivePLLPracticeScramble(scrambleMoves);
     lastPLLPracticeCase = undefined;
-    startFreshPLLLesson(picked.scramble, false);
+    startFreshPLLLesson(picked.scramble, keepSolo);
   } else if (lessonKind === 'oll') {
     const picked = generateLiveOLLPracticeScramble(scrambleMoves, lastOLLPracticeCase);
     lastOLLPracticeCase = { caseId: picked.caseId, auf: picked.auf };
-    startFreshOLLLesson(picked.scramble, false);
-  } else if (lessonKind === 'f2l-four') startFreshF2LFourLesson(generateLiveF2LFourScramble(scrambleMoves), false);
-  else if (lessonKind === 'f2l') startFreshF2LLesson(generateLiveF2LPracticeScramble(scrambleMoves), false);
-  else startFreshLesson(generateLiveCrossScramble(scrambleMoves), false);
+    startFreshOLLLesson(picked.scramble, keepSolo);
+  } else if (lessonKind === 'f2l-four') startFreshF2LFourLesson(generateLiveF2LFourScramble(scrambleMoves), keepSolo);
+  else if (lessonKind === 'f2l') startFreshF2LLesson(generateLiveF2LPracticeScramble(scrambleMoves), keepSolo);
+  else startFreshLesson(generateLiveCrossScramble(scrambleMoves), keepSolo);
 };
 button('coach-next-f2l').onclick = () => enterF2LFourLesson(true);
 button('coach-next-oll').onclick = () => {
@@ -3187,13 +3196,14 @@ button('restart').onclick = () => {
     renderState();
     return;
   }
+  const keepSolo = !showPlan && assistance === 0;
   if (fullRun) {
     applySessionState({
       fullRun: true,
       sessionId,
       scramble: scrambleMoves,
       moves: f2lRestartMoves(scrambleMoves, userMoves, targetCenter),
-      selfPractice,
+      selfPractice: keepSolo,
       maxAssist: maxAssistanceUsed,
       completed,
     });
@@ -3210,7 +3220,7 @@ button('restart').onclick = () => {
     moves: lessonKind === 'oll' || lessonKind === 'pll'
       ? []
       : isF2L ? f2lRestartMoves(scrambleMoves, userMoves, targetCenter) : crossRestartMoves,
-    selfPractice,
+    selfPractice: keepSolo,
     preferredSlotId: isF2L ? selectedF2LSlotId : undefined,
     drillSlotId,
   });

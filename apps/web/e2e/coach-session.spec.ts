@@ -1,0 +1,199 @@
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+
+/**
+ * Make browser Math.random and crypto.randomUUID deterministic within each test
+ * so generated live scrambles are reproducible and never flake across runs.
+ */
+async function seedDeterministicRng(page: Page, seed: number) {
+  await page.addInitScript((initialSeed: number) => {
+    let state = initialSeed >>> 0;
+    const next = () => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    Math.random = next;
+    const hex = (n: number) => {
+      let out = '';
+      for (let i = 0; i < n; i++) out += Math.floor(next() * 16).toString(16);
+      return out;
+    };
+    const fakeUuid = () => `${hex(8)}-${hex(4)}-4${hex(3)}-a${hex(3)}-${hex(12)}`;
+    try {
+      Object.defineProperty(globalThis.crypto, 'randomUUID', {
+        configurable: true,
+        value: fakeUuid,
+      });
+    } catch {
+      // Fallback if crypto.randomUUID is non-configurable.
+    }
+  }, seed);
+}
+
+async function waitForCoachPlan(page: Page) {
+  await expect(page.locator('#plan-moves .plan-turn.is-next')).toBeVisible({ timeout: 15000 });
+  await expect(page.locator('#coach-status')).not.toContainText(/Đang tính|Planning/i);
+}
+
+async function pressNotation(page: Page, token: string) {
+  const m = token.match(/^([URFDLBMESxyz])(w)?(['2])?$/);
+  if (!m) throw new Error(`Unsupported notation token: ${token}`);
+  const [, face, wide, suf = ''] = m;
+  const key = face!.toLowerCase();
+  if (wide) await page.keyboard.down('KeyW');
+  try {
+    if (suf === "'") await page.keyboard.press(`Shift+${face!.toUpperCase()}`);
+    else if (suf === '2') await page.keyboard.press(`Alt+${key}`);
+    else await page.keyboard.press(key);
+  } finally {
+    if (wide) await page.keyboard.up('KeyW');
+  }
+  await expect(page.locator('#restart')).toBeEnabled({ timeout: 8000 });
+}
+
+test.describe('AI Coach real session journeys', () => {
+  test('solves Cross to completion and cleanly resumes after Undo from completion', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+
+    await seedDeterministicRng(page, 101);
+    await page.goto('/learn.html?lesson=cross&lang=vi');
+    await waitForCoachPlan(page);
+
+    for (let i = 0; i < 20; i++) {
+      if (await page.locator('#completion-card').isVisible()) break;
+      const next = (await page.locator('#plan-moves .plan-turn.is-next').innerText()).trim();
+      await pressNotation(page, next);
+      await expect.poll(
+        async () =>
+          (await page.locator('#completion-card').isVisible())
+          || (await page.locator('#plan-moves .plan-turn.is-next').isVisible()),
+        { timeout: 10000 },
+      ).toBe(true);
+    }
+
+    await expect(page.locator('#completion-card')).toBeVisible();
+    await expect(page.locator('#coach-plan')).toBeHidden();
+    await expect(page.locator('#coach-alt')).toBeHidden();
+    await expect(page.locator('#coach-demo')).toBeDisabled();
+    await expect(page.locator('#key-hint')).toHaveText('Hoàn tất');
+
+    // Undo from completion returns to the pre-final step with live plan restored.
+    await page.locator('#undo').click();
+    await expect(page.locator('#completion-card')).toBeHidden();
+    await waitForCoachPlan(page);
+    expect(errors).toEqual([]);
+  });
+
+  test('Try Solo mid-algorithm never shows hanging replanning text, and Restart/New Scramble preserve Try Solo', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+
+    await seedDeterministicRng(page, 202);
+    await page.goto('/learn.html?lesson=oll&lang=vi');
+    await waitForCoachPlan(page);
+
+    // Select a deterministic OLL corner case (Sune) so the first non-U move always opens F2L.
+    await page.locator('#oll-corner-cases').getByRole('button', { name: 'Sune', exact: true }).click();
+    await waitForCoachPlan(page);
+
+    // Step into the middle of the OLL trigger so F2L is temporarily open.
+    let next = (await page.locator('#plan-moves .plan-turn.is-next').innerText()).trim();
+    if (/^U/.test(next)) {
+      await pressNotation(page, next);
+      await waitForCoachPlan(page);
+      next = (await page.locator('#plan-moves .plan-turn.is-next').innerText()).trim();
+    }
+    await pressNotation(page, next);
+
+    // Switch to Try Solo mid-algorithm: must seal hints and never display hanging "Đang tính lại..."
+    await page.locator('#level-0').click();
+    await expect(page.locator('#level-0')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#coach-plan')).toBeHidden();
+    await expect(page.locator('#coach-alt')).toBeHidden();
+    await expect(page.locator('#peek')).toBeHidden();
+    await expect(page.locator('#key-hint')).toHaveText('Tự thử');
+    await expect(page.locator('#coach-status')).not.toContainText(/Đang tính lại|Đang tính đường giải/i);
+    await expect(page.locator('#oll-section button[aria-pressed="true"]')).toHaveCount(0);
+
+    // Restart while in Try Solo must keep Try Solo (never flip back to Show Moves).
+    await page.locator('#restart').click();
+    await expect(page.locator('#level-0')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#level-2')).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('#coach-plan')).toBeHidden();
+    await expect(page.locator('#key-hint')).toHaveText('Tự thử');
+
+    // New Scramble while in Try Solo must also preserve Try Solo.
+    await page.locator('#new-scramble').click();
+    await expect(page.locator('#level-0')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#coach-plan')).toBeHidden();
+
+    // Quick Spot Piece -> Try Solo switch must never stick on "Đang tính đường giải…".
+    await page.locator('#level-1').click();
+    await page.locator('#level-0').click();
+    await expect(page.locator('#level-0')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#coach-status')).not.toContainText(/Đang tính đường giải/i);
+    expect(errors).toEqual([]);
+  });
+
+  test('Cách khác + Demo restore state, recovery unblocks cleanly, reload & clear-progress work, and mobile fits cleanly', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+
+    await seedDeterministicRng(page, 303);
+
+    // 1. F2L-Four: deterministic scramble -> Cách khác + Demo -> stop Demo preserves exact alternative route.
+    await page.goto('/learn.html?lesson=f2l-four&lang=vi');
+    await waitForCoachPlan(page);
+    await expect(page.locator('#coach-alt')).toBeVisible();
+    await page.locator('#coach-alt').click();
+    await expect(page.locator('#coach-alt')).toContainText('(2/');
+    const altMovesBefore = await page.locator('#plan-moves .plan-row').first().innerText();
+    await page.locator('#coach-demo').click();
+    await expect(page.locator('#coach-demo')).toHaveAttribute('data-running', 'true');
+    await page.locator('#coach-demo').click();
+    await expect(page.locator('#coach-demo')).toHaveAttribute('data-running', 'false');
+    await expect(page.locator('#plan-moves .plan-row').first()).toHaveText(altMovesBefore);
+
+    // 2. Deterministic OLL case (Sune): wrong L move always breaks left F2L slot -> recovery L' unblocks cleanly.
+    await page.goto('/learn.html?lesson=oll&lang=vi');
+    await waitForCoachPlan(page);
+    await page.locator('#oll-corner-cases').getByRole('button', { name: 'Sune', exact: true }).click();
+    await waitForCoachPlan(page);
+    await pressNotation(page, 'L');
+    await expect(page.locator('#plan-moves .plan-row').first()).toHaveAttribute('data-recovery', 'true');
+    const recMove = (await page.locator('#plan-moves .plan-turn.is-next').innerText()).trim();
+    await pressNotation(page, recMove);
+    await expect(page.locator('#plan-moves .plan-row').first()).toHaveAttribute('data-recovery', 'false');
+    await waitForCoachPlan(page);
+
+    // 3. Reload mid-CFOP preserves scramble & real moves; Clear Progress + reload does not resurrect old session.
+    await page.goto('/learn.html?lesson=cfop&lang=vi');
+    await waitForCoachPlan(page);
+    const scramble = (await page.locator('#scramble-display').innerText()).trim();
+    const firstTurn = (await page.locator('#plan-moves .plan-turn.is-next').innerText()).trim();
+    await pressNotation(page, firstTurn);
+    await expect(page.locator('#undo')).toBeVisible();
+    await page.reload();
+    await waitForCoachPlan(page);
+    await expect(page.locator('#scramble-display')).toHaveText(scramble);
+    await expect(page.locator('#undo')).toBeVisible();
+
+    await page.locator('#hub-summary').click();
+    await page.locator('#coach-clear-progress').click();
+    await expect(page.locator('#coach-storage-notice')).toContainText('Đã xóa tiến độ');
+    await page.reload();
+    await waitForCoachPlan(page);
+    await expect(page.locator('#undo')).toBeHidden();
+
+    // 4. Narrow mobile 390x844 has zero horizontal overflow.
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    expect(errors).toEqual([]);
+  });
+});
