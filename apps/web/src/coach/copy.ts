@@ -467,14 +467,6 @@ export const LEARNING_TRACKS: readonly LessonTrack[] = [
     meta: { vi: 'CFOP', en: 'CFOP' },
     subtitle: { vi: 'Tự giải trọn khối CFOP', en: 'Full CFOP solo solve' },
   },
-  {
-    id: 'cfop-ll-trainer',
-    group: 'practice',
-    active: true,
-    title: { vi: 'Luyện tầng cuối', en: 'Last Layer Trainer' },
-    meta: { vi: '57 OLL · 21 PLL', en: '57 OLL · 21 PLL' },
-    subtitle: { vi: '57 OLL · 21 PLL', en: '57 OLL · 21 PLL' },
-  },
 ];
 
 export const UI_COPY = {
@@ -564,7 +556,7 @@ export const UI_COPY = {
     f2lDrillHardTag: 'Ca khó',
     f2lDrillMoves: (n: number) => `${n} nước`,
     f2lStatusReadyLevel0: (pair: string, stateText: string) => `Khe ${pair} (${stateText}).`,
-    f2lStatusReadyLevel1: (pair: string, stateText: string) => `Cặp ${pair} (viền ngọc) → khe đích (viền vàng) · ${stateText}.`,
+    f2lStatusReadyLevel1: (pair: string, stateText: string) => `Cặp ${pair} (viền cam) → khe đích (viền xanh dương) · ${stateText}.`,
     f2lStatusReadyLevel2: (pair: string, moves: string) => `Cặp ${pair}: ${moves}.`,
     f2lStatusMidCluster: (pair: string, left: number) => `Đang ghép ${pair} (còn ${left} nước) — Cross tự khôi phục khi xong.`,
     f2lStatusCrossBroken: 'Đang tính lại đường khôi phục Cross và F2L.',
@@ -708,7 +700,7 @@ export const UI_COPY = {
     f2lFourTryNewBlindBtn: 'Đề 4 cặp mới',
     backToCrossBtn: 'Quay lại Cross',
     legendF2LPiece: 'Góc & cạnh mục tiêu',
-    legendF2LSlot: 'Khe đích / điểm đến',
+    legendF2LSlot: 'Vị trí đích',
   },
   en: {
     pageTitle: 'AI Coach · Learning Hub · Rubik Lab',
@@ -796,7 +788,7 @@ export const UI_COPY = {
     f2lDrillHardTag: 'Tough',
     f2lDrillMoves: (n: number) => `${n} moves`,
     f2lStatusReadyLevel0: (pair: string, stateText: string) => `${pair} slot (${stateText}).`,
-    f2lStatusReadyLevel1: (pair: string, stateText: string) => `${pair} pair (cyan) → target slot (amber) · ${stateText}.`,
+    f2lStatusReadyLevel1: (pair: string, stateText: string) => `${pair} pair (orange) → target slot (blue) · ${stateText}.`,
     f2lStatusReadyLevel2: (pair: string, moves: string) => `${pair} pair: ${moves}.`,
     f2lStatusMidCluster: (pair: string, left: number) => `Continuing ${pair} (${left} left) — Cross restores at the end.`,
     f2lStatusCrossBroken: 'Replanning Cross and F2L pairs.',
@@ -940,6 +932,6 @@ export const UI_COPY = {
     f2lFourTryNewBlindBtn: 'New 4-pair scramble',
     backToCrossBtn: 'Back to Cross',
     legendF2LPiece: 'Target corner & edge',
-    legendF2LSlot: 'Target slot / landing',
+    legendF2LSlot: 'Target slot',
   },
 } as const;

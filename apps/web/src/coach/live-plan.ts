@@ -3,7 +3,7 @@ import { detectCFOPStage, CFOP_STAGES } from './cfop-run';
 import type { CFOPStage, CFOPStep } from './cfop-run';
 import { slotCode } from './case-names';
 import { f2lNumber } from './f2l-cases';
-import { shortestCross } from './cross-solver';
+import { extendedCross, shortestCross } from './cross-solver';
 import { recognizeF2L } from './f2l-recognition';
 import { planF2L } from './f2l-solver';
 import { recognizeLLCase } from './ll-trainer';
@@ -51,20 +51,69 @@ function nextRow(cube:Cube, stage:CFOPStep, request:LiveRequest):PlanRow {
 export function buildLivePlan(request:LiveRequest):PlanRow[] {
   const cube = Cube.fromString(request.state);
   const route = planFrom(cube.clone(),request);
-  // In a full solve, the quickest first pair can leave a much longer last
-  // layer. Compare at most three other first slots, reusing the same Cross.
-  // Keep each row independently playable and respect manual choices.
-  if (!request.full || request.slot || request.prefix || request.restoreSlots?.length) return route;
-  const index = route.findIndex(row => row.stage === 'f2l');
-  if (index < 0 || route[index+1]?.stage !== 'f2l') return route;
-  const cross = route.slice(0,index);
-  for (const row of cross) cube.applyMoves(row.moves);
+  if ((!request.full && !request.fourPairs) || request.slot || request.prefix ||
+      request.restoreSlots?.length || request.trainer) return route;
   let best = route;
-  for (const slot of recognizeF2L(cube.state).slots) {
-    if (slot.solved || slot.id === route[index]!.goal) continue;
-    const candidate = [...cross,...planFrom(cube.clone(),{...request,slot:slot.id})];
-    if (moveCount(candidate) < moveCount(best)) best = candidate;
+  const consider = (rows:PlanRow[]) => {
+    const cost = moveCount(rows);
+    if (cost < moveCount(best) || (cost === moveCount(best) && rows.length < best.length)) best = rows;
+  };
+
+  // Explore every remaining pair order. Also compare a different insertion
+  // on the first pair: its effect on the other slots can save a later setup.
+  function explore(position:Cube, rows:PlanRow[], first:boolean) {
+    if (moveCount(rows) >= moveCount(best)) return;
+    const open = recognizeF2L(position.state).slots.filter(slot=>!slot.solved);
+    if (!open.length) {
+      if (!request.full) return consider(rows);
+      const suffix = planFrom(position.clone(),request);
+      consider([...rows,...suffix]);
+      const cursor = position.clone();
+      for (const [i,row] of suffix.entries()) {
+        if (row.stage === 'oll' || row.stage === 'pll') {
+          const match = recognizeLLCase(cursor);
+          if (match) {
+            const end = cursor.clone().applyMoves(match.moves);
+            const stage = detectCFOPStage(end.state);
+            if (stage === 'solved' || stage === 'auf') {
+              const moves = simplify([...match.moves,...(stage === 'auf' ? nextRow(end,stage,request).moves : [])]);
+              if (cursor.clone().applyMoves(moves).isSolved()) {
+                consider([...rows,...suffix.slice(0,i),{stage:row.stage,llCaseId:match.item.id,moves,oneLook:true}]);
+              }
+            }
+          }
+        }
+        cursor.applyMoves(row.moves);
+      }
+      return;
+    }
+    // Try back slots first to leave the front visible when costs tie.
+    open.sort((a,b)=>Number(b.sides.includes('B'))-Number(a.sides.includes('B')));
+    for (const slot of open) {
+      const reply = planF2L(position,{...ticket,stage:'f2l',preferredGoal:slot.id,
+        intent:first ? 'alternative' : 'hint'},1500,first);
+      if (reply.status !== 'ready') continue;
+      for (const step of [reply.step,reply.alternative]) {
+        if (!step) continue;
+        const moves = simplify(step.moves);
+        const row:PlanRow = {stage:'f2l',goal:slot.id,slotCode:slotCode(slot.sides),
+          f2lCase:f2lNumber(slot),pattern:slot.caseType,moves};
+        explore(position.clone().applyMoves(moves),[...rows,row],false);
+      }
+    }
   }
+  const cross = route[0]?.stage === 'cross' ? route[0] : undefined;
+  if (cross) {
+    const after = cube.clone().applyMoves(cross.moves);
+    if (recognizeF2L(after.state).slots.some(s=>s.solved)) cross.xCross = true;
+    explore(after,[cross],true);
+    if (request.full) {
+      for (const moves of extendedCross(cube,cross.moves.length+2)) {
+        if (moves.join() !== cross.moves.join()) explore(cube.clone().applyMoves(moves),
+          [{stage:'cross',moves,xCross:true}],false);
+      }
+    }
+  } else explore(cube,[],true);
   return best;
 }
 

@@ -1,11 +1,11 @@
 import { expect, it } from 'vitest';
 import { Cube, invert } from '@rubik/engine';
-import { explainF2LStep, f2lCaseLabel, LEARNING_TRACKS, slotIdToName } from '../src/coach/copy';
+import { explainF2LStep, f2lCaseLabel, LEARNING_TRACKS, slotIdToName, UI_COPY } from '../src/coach/copy';
 import { recognizeF2L } from '../src/coach/f2l-recognition';
 import { solveF2L } from '../src/coach/f2l-solver';
 import {
   activeEvidenceIndex, advanceF2LPlan, canProceedToOll, createF2LPlanState, extractF2LPairCheckpoints,
-  F2L_FOUR_PRESETS, F2L_PRESETS, f2lCarryOverHistory, f2lMoveHighlights, f2lNeedsInitialZ2,
+  F2L_FOUR_PRESETS, F2L_PRESETS, f2lCarryOverHistory, f2lMoveHighlights, f2lNeedsInitialZ2, f2lPieceCues,
   f2lRestartMoves, generateF2LFourPairsMoves, generateF2LPracticeMoves, isHardF2LCase, pickF2LSlot,
 } from '../src/coach/f2l-ui';
 import { cfopMoves } from '../src/coach/handoff';
@@ -21,7 +21,6 @@ it('unlocks all CFOP tracks (Cross, F2L, OLL, PLL) in Learning Hub', () => {
     'cfop-oll': true,
     'cfop-pll': true,
     'cfop-run': true,
-    'cfop-ll-trainer': true,
   });
 });
 
@@ -313,4 +312,59 @@ it('solves all 4 pairs in arbitrary order with deviation recovery, tough-pair dr
   const afterUndo = recognizeF2L(cube.state, 0);
   expect(canProceedToOll(afterUndo)).toBe(false);
   expect(afterUndo.f2lSolved).toBe(false);
+});
+
+it('evaluates F2L corner and edge cues independently for placed-oriented, placed-misoriented and unplaced states', () => {
+  const destCorner = [29, 15, 24];
+  const destEdge = [12, 23];
+
+  // 1. Both unplaced: glow on both pieces + blue dot on both targets, no twist icon.
+  const bothOut = f2lPieceCues([2, 11, 20], [5, 10], destCorner, destEdge);
+  expect(bothOut).toEqual({
+    highlight: [2, 11, 20, 5, 10],
+    target: [...destCorner, ...destEdge],
+    twist: [],
+  });
+
+  // 2. Corner placed & oriented, edge unplaced: corner cues turned completely off.
+  const cornerSolved = f2lPieceCues(destCorner, [5, 10], destCorner, destEdge);
+  expect(cornerSolved).toEqual({
+    highlight: [5, 10],
+    target: destEdge,
+    twist: [],
+  });
+
+  // 3. Edge placed & oriented, corner unplaced: edge cues turned completely off.
+  const edgeSolved = f2lPieceCues([2, 11, 20], destEdge, destCorner, destEdge);
+  expect(edgeSolved).toEqual({
+    highlight: [2, 11, 20],
+    target: destCorner,
+    twist: [],
+  });
+
+  // 4. Corner placed but twisted, edge placed & oriented: corner gets orange glow + blue twist icon (no dot).
+  const cornerTwisted = f2lPieceCues([15, 24, 29], destEdge, destCorner, destEdge);
+  expect(cornerTwisted).toEqual({
+    highlight: [15, 24, 29],
+    target: [],
+    twist: destCorner,
+  });
+
+  // 5. Edge placed but flipped, corner unplaced: edge gets orange glow + blue twist icon, corner gets glow + blue dot.
+  const edgeFlipped = f2lPieceCues([2, 11, 20], [23, 12], destCorner, destEdge);
+  expect(edgeFlipped).toEqual({
+    highlight: [2, 11, 20, 23, 12],
+    target: destCorner,
+    twist: destEdge,
+  });
+
+  // 6. Both placed & oriented: all cues off.
+  const bothSolved = f2lPieceCues(destCorner, destEdge, destCorner, destEdge);
+  expect(bothSolved).toEqual({ highlight: [], target: [], twist: [] });
+
+  // Verify VI/EN legend copy stays synced.
+  expect(UI_COPY.vi.legendF2LPiece).toBeTruthy();
+  expect(UI_COPY.vi.legendF2LSlot).toBeTruthy();
+  expect(UI_COPY.en.legendF2LPiece).toBeTruthy();
+  expect(UI_COPY.en.legendF2LSlot).toBeTruthy();
 });

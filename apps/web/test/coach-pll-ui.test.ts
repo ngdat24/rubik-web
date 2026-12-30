@@ -21,7 +21,6 @@ it('unlocks 2-look PLL & AUF in Learning Hub alongside Cross, F2L, and OLL', () 
     'cfop-oll': true,
     'cfop-pll': true,
     'cfop-run': true,
-    'cfop-ll-trainer': true,
   });
 });
 

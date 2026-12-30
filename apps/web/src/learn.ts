@@ -25,7 +25,7 @@ import type { CoachLang } from './coach/copy.js';
 import { recognizeF2L } from './coach/f2l-recognition.js';
 import {
   advanceF2LPlan, canProceedToOll, createF2LPlanState, extractF2LPairCheckpoints,
-  f2lCarryOverHistory, f2lMoveHighlights, f2lNeedsInitialZ2,
+  f2lCarryOverHistory, f2lMoveHighlights, f2lNeedsInitialZ2, f2lPieceCues,
   f2lRestartMoves, isF2LLesson, pickF2LSlot,
 } from './coach/f2l-ui.js';
 import type { CoachLessonKind, F2LPlanState } from './coach/f2l-ui.js';
@@ -118,7 +118,7 @@ let llTrainer = false;
 let llKind: LLKind = 'oll';
 let llMode: LLPracticeMode = 'mix';
 let llGroup: LLCase['group'] = 'dot';
-let llStats: LLStats = readLLStats();
+const llStats: LLStats = readLLStats();
 let llStatsPersisted = true;
 let llRound: LLRound | undefined;
 let llRotation = 0;
@@ -484,8 +484,7 @@ function renderHubTracks(): void {
       item.className = 'hub-item';
       item.disabled = !track.active;
       item.dataset.active = String(track.active);
-      const isCurrent = (track.id === 'cfop-ll-trainer' && llTrainer)
-        || (!llTrainer && track.id === 'cfop-run' && fullRun)
+      const isCurrent = (!llTrainer && track.id === 'cfop-run' && fullRun)
         || (!llTrainer && !fullRun && track.id === 'cfop-cross' && lessonKind === 'cross')
         || (!llTrainer && !fullRun && track.id === 'cfop-f2l' && lessonKind === 'f2l')
         || (!llTrainer && !fullRun && track.id === 'cfop-f2l-four' && lessonKind === 'f2l-four')
@@ -515,9 +514,7 @@ function renderHubTracks(): void {
       if (track.active) {
         item.onclick = () => {
           (el('learning-hub') as HTMLDetailsElement).open = false;
-          if (track.id === 'cfop-ll-trainer' && !llTrainer) {
-            enterLLTrainerLesson();
-          } else if (track.id === 'cfop-run' && (llTrainer || !fullRun)) {
+          if (track.id === 'cfop-run' && (llTrainer || !fullRun)) {
             enterCFOPRunLesson(!llTrainer);
           } else if (track.id === 'cfop-pll' && (llTrainer || fullRun || lessonKind !== 'pll')) {
             enterPLLLesson(!llTrainer, false);
@@ -589,6 +586,7 @@ function renderStaticText(): void {
     langBtn.setAttribute('aria-label', c.langSwitchAria);
     langBtn.title = c.langSwitchAria;
   }
+  el('legend-piece').parentElement?.classList.toggle('f2l', isF2L);
   el('legend-piece').textContent = isPLL ? c.legendPLLPiece : isOLL ? c.legendOLLPiece : isF2L ? c.legendF2LPiece : c.legendTargetPiece;
   el('legend-slot').textContent = isPLL ? c.legendPLLSlot : isOLL ? c.legendOLLSlot : isF2L ? c.legendF2LSlot : c.legendTargetSlot;
   el('orbit-desktop').textContent = c.orbitDesktop;
@@ -1140,7 +1138,8 @@ function applyVisualOverlays(): void {
   if (demo || renderer.isAnimating || !controller.inputEnabled) return;
   const cube = controller.cube;
   const finished = isLessonFinished(cube);
-  if (finished || assistance === 0) {
+  const visualAssist = showPlan ? 2 : assistance;
+  if (finished || visualAssist === 0) {
     pieceArrow.clear();
     renderer.clearCoachOverlays();
     return;
@@ -1164,7 +1163,7 @@ function applyVisualOverlays(): void {
       renderer.clearCoachOverlays();
       return;
     }
-    if (assistance >= 2 && m0) {
+    if (visualAssist >= 2 && m0) {
       const h = pllMoveHighlights(m0, focus, target);
       if (/^[URFDLB]['2]?$/.test(m0)) pieceArrow.show(m0, h.arrowFrom, h.arrowTo);
       else pieceArrow.clear();
@@ -1195,7 +1194,7 @@ function applyVisualOverlays(): void {
       renderer.clearCoachOverlays();
       return;
     }
-    if (assistance >= 2 && m0) {
+    if (visualAssist >= 2 && m0) {
       const h = ollMoveHighlights(m0, focus, target);
       pieceArrow.show(m0, h.arrowFrom, h.arrowTo);
       renderer.setCoachHighlight({ highlight: h.highlight, target: h.target, dim: true, outline: true });
@@ -1220,12 +1219,14 @@ function applyVisualOverlays(): void {
       m0 = f2lPlan.remaining[0];
     } else {
       const rec = recognizeF2L(cube.state, targetCenter);
-      const slot = pickF2LSlot(rec, selectedF2LSlotId);
+      const guideRow = showPlan && guide.rows[0]?.stage === 'f2l' ? guide.rows[0] : undefined;
+      const slot = pickF2LSlot(rec, explicitF2LSlotId ?? guideRow?.goal ?? selectedF2LSlotId);
       if (slot && !slot.solved) {
         corner = slot.corner.stickers;
         edge = slot.edge.stickers;
         targetCorner = slot.corner.targetStickers;
         targetEdge = slot.edge.targetStickers;
+        if (!m0 && guideRow && guideRow.goal === slot.id) m0 = guideRow.moves[0];
       }
     }
     if (!corner.length && !edge.length) {
@@ -1233,19 +1234,25 @@ function applyVisualOverlays(): void {
       renderer.clearCoachOverlays();
       return;
     }
-    if (assistance >= 2 && m0) {
+    if (visualAssist >= 2 && m0) {
       const h = f2lMoveHighlights(m0, corner, edge, targetCorner, targetEdge);
       pieceArrow.show(m0, h.arrowFrom, h.arrowTo);
-      renderer.setCoachHighlight({ highlight: h.highlight, target: h.target, dim: true, outline: true });
     } else {
       pieceArrow.clear();
-      renderer.setCoachHighlight({
-        highlight: [...corner, ...edge],
-        target: [...targetCorner, ...targetEdge],
-        dim: true,
-        outline: true,
-      });
     }
+    const cues = f2lPieceCues(corner, edge, targetCorner, targetEdge);
+    if (!cues.highlight.length && !cues.target.length && !cues.twist.length) {
+      renderer.clearCoachOverlays();
+      return;
+    }
+    // Keep full cube colors un-dimmed in F2L for lookahead/sightread;
+    // solved piece has no outline, misoriented piece nests orange inside blue.
+    renderer.setCoachHighlight({
+      highlight: cues.highlight,
+      target: [...cues.target, ...cues.twist],
+      dim: false,
+      f2l: true,
+    });
     return;
   }
 
@@ -1257,7 +1264,7 @@ function applyVisualOverlays(): void {
   const focus = currentStep.focus[0];
   const m0 = currentStep.moves[0];
   if (focus) {
-    if (assistance >= 2 && m0) {
+    if (visualAssist >= 2 && m0) {
       const rings = landingStickers(m0, focus.from, focus.to);
       pieceArrow.show(m0, focus.from, focus.to);
       renderer.setCoachHighlight({ highlight: rings.highlight, target: rings.target, dim: true, outline: true });
@@ -1530,6 +1537,7 @@ function updateGuide(cube:Cube, finished:boolean, faces:ViewFaces = readViewFace
     goal,
     trainer: llTrainer,
     full: fullRun,
+    fourPairs: lessonKind === 'f2l-four',
     ...(prefix ? {prefix} : {}),
     ...(slot ? {slot} : {}),
     ...(explicitSlot ? {explicitSlot: true} : {}),
@@ -2557,18 +2565,6 @@ function startNextLLRound(kind: LLKind, mode: LLPracticeMode, specificId?: strin
   loadLLCase(picked, rotation, offset, false);
 }
 
-function enterLLTrainerLesson(kind: LLKind = llKind): void {
-  stopDemo();
-  client.cancel();
-  pendingHandoff = undefined;
-  llTrainer = true;
-  fullRun = false;
-  llStats = readLLStats();
-  llStatsPersisted = true;
-  syncLessonUrl();
-  startNextLLRound(kind, llMode);
-}
-
 function startLLDemo(): void {
   if (demo) { stopDemo(); return; }
   if (!llRound || renderer.isAnimating || !controller.inputEnabled) return;
@@ -3504,15 +3500,9 @@ async function bootstrap(): Promise<void> {
   const requestedLL = rawLesson === 'll';
   const requestedCFOP = rawLesson === 'cfop';
   const requestedLesson: CoachLessonKind | undefined =
-    rawLesson === 'pll' || rawLesson === 'oll' || rawLesson === 'f2l' || rawLesson === 'f2l-four' || rawLesson === 'cross'
+    requestedLL ? 'oll' : rawLesson === 'pll' || rawLesson === 'oll' || rawLesson === 'f2l' || rawLesson === 'f2l-four' || rawLesson === 'cross'
       ? rawLesson
       : undefined;
-  if (requestedLL) {
-    llTrainer = true;
-    mountSharedHeader();
-    enterLLTrainerLesson('oll');
-    return;
-  }
   if (requestedCFOP) fullRun = true;
   else if (requestedLesson) lessonKind = requestedLesson;
 
