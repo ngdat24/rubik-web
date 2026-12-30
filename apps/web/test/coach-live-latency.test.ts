@@ -9,14 +9,24 @@ import { joinFullRunTurns, moveCount } from '../src/coach/live-route';
 import type { LiveRequest, PlanRow } from '../src/coach/live-route';
 
 describe('coach-live-latency: pool reuse, cache safety, and zero quality regression', () => {
-  it('buildLivePlanWithAlts returns identical best route to buildLivePlan plus verified distinct pool routes', () => {
+  it('buildLivePlanWithAlts returns a valid best route matching buildLivePlan plus verified distinct pool routes', () => {
     const cube = new Cube(3).applyMoves(['z2', 'R', 'U', "F'", 'D', 'L2', 'B', "U'", 'R2', 'F']);
     const req: LiveRequest = { state: cube.toString(), goal: 'pll', trainer: false, full: true };
 
-    const { best, pool } = buildLivePlanWithAlts(req);
-    const plain = buildLivePlan(req);
-    expect(moveCount(best)).toBe(moveCount(plain));
+    const nowSpy = vi.spyOn(performance, 'now').mockReturnValue(0);
+    let best: PlanRow[];
+    let pool: PlanRow[][];
+    let plain: PlanRow[];
+    try {
+      ({ best, pool } = buildLivePlanWithAlts(req));
+      plain = buildLivePlan(req);
+    } finally {
+      nowSpy.mockRestore();
+    }
     expect(cube.clone().applyMoves(best.flatMap(r => r.moves)).isSolved()).toBe(true);
+    expect(cube.clone().applyMoves(plain.flatMap(r => r.moves)).isSolved()).toBe(true);
+    expect(moveCount(best)).toBe(moveCount(plain));
+    expect(best.flatMap(r => r.moves)).toEqual(plain.flatMap(r => r.moves));
 
     expect(pool.length).toBeGreaterThanOrEqual(1);
     const headKeys = new Set<string>();
