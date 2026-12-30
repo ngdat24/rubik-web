@@ -6,10 +6,16 @@ import { extendedCrossPlans, shortestCross } from './cross-solver';
 import { f2lNumber } from './f2l-cases';
 import { recognizeF2L } from './f2l-recognition';
 import { planF2L, planF2LCandidates } from './f2l-solver';
-import { findOLLVariants, findPLLVariants } from './ll-advanced';
+import { findOLLVariants, findPLLVariants, findStandardOLLVariants } from './ll-advanced';
 import { recognizeLLCase } from './ll-trainer';
 import { buildLivePlanWithAlts } from './live-plan';
-import { joinFullRunTurns, moveCount } from './live-route';
+import {
+  joinFullRunTurns,
+  matchesCFOPProfile,
+  moveCount,
+  resolveRequestCFOPProfile,
+  shouldJoinFullRunTurns,
+} from './live-route';
 import type { LiveRequest, PlanRow } from './live-route';
 import { OLL_ALGORITHMS, recognizeOLL, topTurn } from './oll';
 import { PLL_ALGORITHMS, recognizePLL } from './pll';
@@ -174,7 +180,7 @@ function verifyCandidateRoute(
 
 function finalizeCandidate(rows: PlanRow[], request: LiveRequest): PlanRow[] {
   const clean = rows.map(r => ({ ...r, moves: r.moves.slice() }));
-  return request.full && !request.explicitSlot ? joinFullRunTurns(clean) : clean;
+  return shouldJoinFullRunTurns(request) ? joinFullRunTurns(clean) : clean;
 }
 
 function buildSuffix(afterFirst: Cube, request: LiveRequest): PlanRow[] {
@@ -186,6 +192,7 @@ function buildSuffix(afterFirst: Cube, request: LiveRequest): PlanRow[] {
     goal: request.goal,
     trainer: false,
     full: request.full,
+    ...(request.cfopProfile ? { cfopProfile: request.cfopProfile } : {}),
     ...(request.fourPairs ? { fourPairs: true } : {}),
   };
   return buildLivePlanWithAlts(subReq, { fastBeam: true }).best;
@@ -228,9 +235,12 @@ export function buildLiveAlternatives(
   const seenHead = new Set<string>(displayedHeadSeq ? [displayedHeadSeq] : []);
   const accepted: { rows: PlanRow[]; cost: number; priority: number }[] = [];
 
+  const profile = request.full ? resolveRequestCFOPProfile(request) : undefined;
+
   const tryAccept = (rawRows: PlanRow[], priority: number) => {
     const finalized = finalizeCandidate(rawRows, request);
     if (!finalized.length) return;
+    if (!matchesCFOPProfile(finalized, request)) return;
     const fullSeq = finalized.flatMap(r => r.moves).join(' ');
     const headSeq = finalized[0]!.moves.join(' ');
     if (seenFull.has(fullSeq) || seenHead.has(headSeq)) return;
@@ -264,27 +274,42 @@ export function buildLiveAlternatives(
       crossCandidates.push({ row, priority });
     };
 
+    const tagCross = (moves: string[], solvedPairs: number): PlanRow => {
+      if (profile === 'standard') return { stage: 'cross', moves };
+      if (profile === 'xcross-2lll') {
+        return solvedPairs === 1
+          ? { stage: 'cross', moves, xCross: true, technique: 'xcross' }
+          : { stage: 'cross', moves };
+      }
+      return {
+        stage: 'cross',
+        moves,
+        ...(solvedPairs >= 1 ? { xCross: true, technique: solvedPairs >= 2 ? 'xxcross' as const : 'xcross' as const } : {}),
+        ...(solvedPairs >= 2 ? { xxCross: true } : {}),
+      };
+    };
+
     // 1. Direct shortest Cross (often a great simpler alternative when displayed route is X-Cross/XX-Cross).
     if (shortMoves.length) {
       const afterShort = cube.clone().applyMoves(shortMoves);
       const solvedPairs = recognizeF2L(afterShort.state, 0).solvedCount;
-      pushCross({
-        stage: 'cross',
-        moves: shortMoves,
-        ...(solvedPairs >= 1 ? { xCross: true, technique: solvedPairs >= 2 ? 'xxcross' as const : 'xcross' as const } : {}),
-        ...(solvedPairs >= 2 ? { xxCross: true } : {}),
-      }, 0);
+      pushCross(tagCross(shortMoves, solvedPairs), 0);
     }
 
-    // 2. Extended Cross (X-Cross / XX-Cross) candidates from existing cross-solver.
-    const xCap = Math.min(8, shortMoves.length + 2);
-    for (const cand of extendedCrossPlans(cube, xCap, { maxResults: 6, budgetMs: 6 })) {
-      pushCross({
-        stage: 'cross',
-        moves: cand.moves,
-        xCross: cand.solvedPairs >= 1,
-        ...(cand.solvedPairs >= 2 ? { xxCross: true, technique: 'xxcross' as const } : { technique: 'xcross' as const }),
-      }, cand.solvedPairs >= 2 ? 0 : 1);
+    // 2. Extended Cross (X-Cross / XX-Cross) candidates — strictly gated by CFOP profile.
+    if (!request.full || profile === 'xcross-2lll' || profile === 'xxcross-1lll') {
+      const xCap = profile === 'xxcross-1lll'
+        ? Math.min(8, shortMoves.length + 3)
+        : Math.min(8, shortMoves.length + 2);
+      const xOpts = profile === 'xcross-2lll'
+        ? { maxResults: 6, budgetMs: 6, maxPairs: 1 }
+        : profile === 'xxcross-1lll'
+          ? { maxResults: 7, budgetMs: 8, preferMinPairs: 2 }
+          : { maxResults: 6, budgetMs: 6 };
+      for (const cand of extendedCrossPlans(cube, xCap, xOpts)) {
+        if (profile === 'xcross-2lll' && cand.solvedPairs !== 1) continue;
+        pushCross(tagCross(cand.moves, cand.solvedPairs), cand.solvedPairs >= 2 ? 0 : 1);
+      }
     }
 
     // 3. Alternate pure Cross sequences starting with a different first turn.
@@ -297,12 +322,7 @@ export function buildLiveAlternatives(
       if (!combined.length || combined.length > maxPureLen) continue;
       const after = cube.clone().applyMoves(combined);
       const solvedPairs = recognizeF2L(after.state, 0).solvedCount;
-      pushCross({
-        stage: 'cross',
-        moves: combined,
-        ...(solvedPairs >= 1 ? { xCross: true, technique: solvedPairs >= 2 ? 'xxcross' as const : 'xcross' as const } : {}),
-        ...(solvedPairs >= 2 ? { xxCross: true } : {}),
-      }, 2);
+      pushCross(tagCross(combined, solvedPairs), 2);
     }
 
     crossCandidates.sort((a, b) => a.priority - b.priority || a.row.moves.length - b.row.moves.length);
@@ -362,8 +382,8 @@ export function buildLiveAlternatives(
         }, basePriority + (technique ? 0 : 1));
       }
 
-      // Winter Variation / OLL Skip on last slot
-      if (open.length === 1) {
+      // Winter Variation / OLL Skip on last slot (dedicated F2L or XX-Cross + 1LLL only)
+      if (open.length === 1 && (!request.full || profile === 'xxcross-1lll')) {
         for (const wv of findWinterVariationCandidates(cube, f2lNow, slot)) {
           pushF2L({
             stage: 'f2l',
@@ -441,71 +461,106 @@ export function buildLiveAlternatives(
       } catch { /* skip non-converging candidate */ }
     }
   } else if (startStage === 'oll') {
-    // 1. 1-look OLL / COLL / Mirror OLLCP / 1LLL variants
-    const variants = findOLLVariants(cube, 12);
     const ollCandidates: { rows: PlanRow[]; priority: number }[] = [];
 
-    for (const v of variants) {
-      const after = cube.clone().applyMoves(v.moves);
-      const ollAfter = recognizeOLL(after.state, 0, 2);
-      if (!ollAfter.f2lSolved || !ollAfter.ollSolved) continue;
+    if (profile !== 'standard') {
+      const variants = profile === 'xcross-2lll'
+        ? findStandardOLLVariants(cube, 6)
+        : findOLLVariants(cube, 12);
 
-      if (!request.full) {
-        // Dedicated OLL lesson: 1-look OLL (or 1LLL if it happens to solve the whole cube)
-        const solvedAll = isSolved(after.state, 3);
-        ollCandidates.push({
-          rows: [{
-            stage: 'oll',
-            llCaseId: v.id,
-            moves: v.moves,
-            ...(solvedAll ? { oneLook: true } : { technique: 'oll1' as const }),
-          }],
-          priority: solvedAll ? 0 : 1,
-        });
-      } else {
-        // Full CFOP: check direct 1LLL, 1LLL + AUF, or OLL + 1-look PLL
-        if (isSolved(after.state, 3)) {
+      for (const v of variants) {
+        const after = cube.clone().applyMoves(v.moves);
+        const ollAfter = recognizeOLL(after.state, 0, 2);
+        if (!ollAfter.f2lSolved || !ollAfter.ollSolved) continue;
+
+        if (!request.full) {
+          // Dedicated OLL lesson: 1-look OLL (or 1LLL if it happens to solve the whole cube)
+          const solvedAll = isSolved(after.state, 3);
           ollCandidates.push({
-            rows: [{ stage: 'oll', llCaseId: v.id, moves: v.moves, oneLook: true }],
-            priority: 0,
+            rows: [{
+              stage: 'oll',
+              llCaseId: v.id,
+              moves: v.moves,
+              ...(solvedAll ? { oneLook: true } : { technique: 'oll1' as const }),
+            }],
+            priority: solvedAll ? 0 : 1,
           });
-          continue;
-        }
-        const pllAfter = recognizePLL(after.state, 0, 2);
-        if (pllAfter.phase === 'auf') {
-          const aufRow = buildSuffix(after, request);
-          const combined = simplify([...v.moves, ...aufRow.flatMap(r => r.moves)]);
-          if (combined.length && cube.clone().applyMoves(combined).isSolved()) {
+        } else if (profile === 'xcross-2lll') {
+          // Strict 2LLL: canonical 1-look OLL -> 1-look PLL (honors natural skip without 1LLL hunting).
+          if (isSolved(after.state, 3)) {
             ollCandidates.push({
-              rows: [{ stage: 'oll', llCaseId: v.id, moves: combined, oneLook: true }],
+              rows: [{ stage: 'oll', llCaseId: v.id, moves: v.moves, technique: 'oll1' }],
+              priority: 1,
+            });
+            continue;
+          }
+          const pllAfter = recognizePLL(after.state, 0, 2);
+          if (pllAfter.phase === 'auf') {
+            const aufRows = buildSuffix(after, request);
+            ollCandidates.push({
+              rows: [{ stage: 'oll', llCaseId: v.id, moves: v.moves, technique: 'oll1' }, ...aufRows],
+              priority: 1,
+            });
+            continue;
+          }
+          const directPll = recognizeLLCase(after);
+          const filterCaseId = directPll && directPll.item.kind === 'pll' ? directPll.item.id : undefined;
+          for (const pv of findPLLVariants(after, { ...(filterCaseId ? { filterCaseId } : {}), maxResults: 3 })) {
+            ollCandidates.push({
+              rows: [
+                { stage: 'oll', llCaseId: v.id, moves: v.moves, technique: 'oll1' },
+                { stage: 'pll', llCaseId: pv.id, moves: pv.moves, oneLook: true },
+              ],
+              priority: 1,
+            });
+          }
+        } else {
+          // xxcross-1lll: check direct 1LLL, 1LLL + AUF, or OLL + 1-look PLL
+          if (isSolved(after.state, 3)) {
+            ollCandidates.push({
+              rows: [{ stage: 'oll', llCaseId: v.id, moves: v.moves, oneLook: true }],
               priority: 0,
             });
             continue;
           }
-        }
-        const pllMatch = recognizeLLCase(after);
-        if (pllMatch && pllMatch.item.kind === 'pll') {
-          const pllMoves = simplify(pllMatch.moves);
-          if (pllMoves.length && after.clone().applyMoves(pllMoves).isSolved()) {
-            ollCandidates.push({
-              rows: [
-                { stage: 'oll', llCaseId: v.id, moves: v.moves, technique: 'oll1' },
-                { stage: 'pll', llCaseId: pllMatch.item.id, moves: pllMoves, oneLook: true },
-              ],
-              priority: 1,
-            });
+          const pllAfter = recognizePLL(after.state, 0, 2);
+          if (pllAfter.phase === 'auf') {
+            const aufRow = buildSuffix(after, request);
+            const combined = simplify([...v.moves, ...aufRow.flatMap(r => r.moves)]);
+            if (combined.length && cube.clone().applyMoves(combined).isSolved()) {
+              ollCandidates.push({
+                rows: [{ stage: 'oll', llCaseId: v.id, moves: combined, oneLook: true }],
+                priority: 0,
+              });
+              continue;
+            }
+          }
+          const pllMatch = recognizeLLCase(after);
+          if (pllMatch && pllMatch.item.kind === 'pll') {
+            const pllMoves = simplify(pllMatch.moves);
+            if (pllMoves.length && after.clone().applyMoves(pllMoves).isSolved()) {
+              ollCandidates.push({
+                rows: [
+                  { stage: 'oll', llCaseId: v.id, moves: v.moves, technique: 'oll1' },
+                  { stage: 'pll', llCaseId: pllMatch.item.id, moves: pllMoves, oneLook: true },
+                ],
+                priority: 1,
+              });
+            }
           }
         }
       }
     }
 
-    // 2. 2-look OLL steps (all equivalent U alignments) — useful both as simpler fallback in CFOP
-    //    and as alternative U-angle in dedicated OLL.
-    for (const twoLookRow of twoLookOLLSteps(cube)) {
-      try {
-        const suffix = buildSuffix(cube.clone().applyMoves(twoLookRow.moves), request);
-        ollCandidates.push({ rows: [twoLookRow, ...suffix], priority: 2 });
-      } catch { /* skip */ }
+    // 2. 2-look OLL steps — primary for standard CFOP & dedicated OLL,
+    //    fallback for advanced modes ONLY when zero valid mode-appropriate candidates exist.
+    if (!request.full || profile === 'standard' || ollCandidates.length === 0) {
+      for (const twoLookRow of twoLookOLLSteps(cube)) {
+        try {
+          const suffix = buildSuffix(cube.clone().applyMoves(twoLookRow.moves), request);
+          ollCandidates.push({ rows: [twoLookRow, ...suffix], priority: profile === 'standard' ? 0 : 2 });
+        } catch { /* skip */ }
+      }
     }
 
     ollCandidates.sort((a, b) => a.priority - b.priority || moveCount(a.rows) - moveCount(b.rows));
@@ -516,20 +571,24 @@ export function buildLiveAlternatives(
   } else if (startStage === 'pll') {
     const pllCandidates: { rows: PlanRow[]; priority: number }[] = [];
 
-    // 1. 1-look PLL variants (primary LL library + speedcubing alternates)
-    for (const v of findExtraPLLVariants(cube)) {
-      pllCandidates.push({
-        rows: [{ stage: 'pll', llCaseId: v.id, moves: v.moves, oneLook: true }],
-        priority: 0,
-      });
+    // 1. 1-look PLL variants (advanced CFOP & dedicated PLL; never in standard CFOP)
+    if (profile !== 'standard') {
+      for (const v of findExtraPLLVariants(cube)) {
+        pllCandidates.push({
+          rows: [{ stage: 'pll', llCaseId: v.id, moves: v.moves, oneLook: true }],
+          priority: 0,
+        });
+      }
     }
 
-    // 2. 2-look PLL steps (all equivalent U alignments)
-    for (const twoLookRow of twoLookPLLSteps(cube)) {
-      try {
-        const suffix = buildSuffix(cube.clone().applyMoves(twoLookRow.moves), request);
-        pllCandidates.push({ rows: [twoLookRow, ...suffix], priority: 1 });
-      } catch { /* skip */ }
+    // 2. 2-look PLL steps (primary for standard CFOP & dedicated PLL; fallback ONLY if advanced has none)
+    if (!request.full || profile === 'standard' || pllCandidates.length === 0) {
+      for (const twoLookRow of twoLookPLLSteps(cube)) {
+        try {
+          const suffix = buildSuffix(cube.clone().applyMoves(twoLookRow.moves), request);
+          pllCandidates.push({ rows: [twoLookRow, ...suffix], priority: profile === 'standard' ? 0 : 1 });
+        } catch { /* skip */ }
+      }
     }
 
     pllCandidates.sort((a, b) => a.priority - b.priority || moveCount(a.rows) - moveCount(b.rows));

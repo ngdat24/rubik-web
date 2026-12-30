@@ -422,6 +422,16 @@ html[data-theme="christmas"] .panel {
   letter-spacing: -0.02em;
   color: var(--text);
   min-width: 0;
+  text-wrap: balance;
+}
+.panel-head h1 .heading-mode {
+  white-space: nowrap;
+}
+.lesson-subtitle {
+  margin: -4px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
 }
 .panel-head-actions {
   display: flex;

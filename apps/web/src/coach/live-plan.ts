@@ -8,16 +8,48 @@ import { recognizeF2L } from './f2l-recognition';
 import { planF2L, planF2LCandidates } from './f2l-solver';
 import { findPseudoslotCandidates } from './pseudoslot';
 import { findWinterVariationCandidates } from './winter-variation';
-import { findOLLVariants, findPLLVariants } from './ll-advanced';
+import { findOLLVariants, findPLLVariants, findStandardOLLVariants } from './ll-advanced';
 import { recognizeLLCase } from './ll-trainer';
 import { recognizeOLL } from './oll';
 import { planOLL } from './oll-solver';
+import { recognizePLL } from './pll';
 import { planPLL } from './pll-solver';
-import { joinFullRunTurns, moveCount, type LiveRequest, type PlanRow } from './live-route';
+import {
+  joinFullRunTurns,
+  matchesCFOPProfile,
+  moveCount,
+  resolveRequestCFOPProfile,
+  shouldJoinFullRunTurns,
+  type LiveRequest,
+  type PlanRow,
+} from './live-route';
 
 const rank = (stage:CFOPStage) => stage === 'solved' ? CFOP_STAGES.length : CFOP_STAGES.indexOf(stage);
 const ticket = {sessionId:'plan', revision:0, requestId:'plan', targetCenter:0, frontCenter:2,
   method:'cfop', intent:'hint'} as const;
+
+function bestOneLookPLLRow(cube: Cube): PlanRow | undefined {
+  const direct = recognizeLLCase(cube);
+  let bestId: string | undefined;
+  let bestMoves: string[] | undefined;
+  if (direct && direct.item.kind === 'pll') {
+    const moves = simplify(direct.moves);
+    if (moves.length && cube.clone().applyMoves(moves).isSolved()) {
+      bestId = direct.item.id;
+      bestMoves = moves;
+    }
+  }
+  if (!bestMoves || bestMoves.length > 14) {
+    const filterCaseId = direct && direct.item.kind === 'pll' ? direct.item.id : undefined;
+    for (const v of findPLLVariants(cube, { ...(filterCaseId ? { filterCaseId } : {}), maxResults: 4 })) {
+      if (!bestMoves || v.moves.length < bestMoves.length) {
+        bestId = v.id;
+        bestMoves = v.moves;
+      }
+    }
+  }
+  return bestId && bestMoves ? { stage: 'pll', llCaseId: bestId, moves: bestMoves, oneLook: true } : undefined;
+}
 
 function nextRow(cube:Cube, stage:CFOPStep, request:LiveRequest):PlanRow {
   if (stage === 'cross') return {stage, moves:shortestCross(cube)};
@@ -43,6 +75,68 @@ function nextRow(cube:Cube, stage:CFOPStep, request:LiveRequest):PlanRow {
     if (request.trainer && stage !== 'auf') {
       const match = recognizeLLCase(cube);
       if (match) return {stage, pattern:match.item.id, llCaseId:match.item.id, moves:match.moves};
+    }
+    if (!request.trainer && request.full && stage !== 'auf') {
+      const profile = resolveRequestCFOPProfile(request);
+      if (stage === 'pll' && (profile === 'xcross-2lll' || profile === 'xxcross-1lll')) {
+        const pllRow = bestOneLookPLLRow(cube);
+        if (pllRow) return pllRow;
+      } else if (stage === 'oll' && profile === 'xcross-2lll') {
+        const stdVariants = findStandardOLLVariants(cube, 4);
+        let chosen: { id: string; moves: string[]; total: number } | undefined;
+        for (const v of stdVariants) {
+          const after = cube.clone().applyMoves(v.moves);
+          if (isSolved(after.state, 3)) {
+            if (!chosen || v.moves.length < chosen.total) chosen = { id: v.id, moves: v.moves, total: v.moves.length };
+            continue;
+          }
+          const pllRec = recognizePLL(after.state, 0, 2);
+          if (pllRec.phase === 'auf') {
+            const total = v.moves.length + 1;
+            if (!chosen || total < chosen.total) chosen = { id: v.id, moves: v.moves, total };
+            continue;
+          }
+          const pllRow = bestOneLookPLLRow(after);
+          const total = v.moves.length + (pllRow ? pllRow.moves.length : 14);
+          if (!chosen || total < chosen.total) chosen = { id: v.id, moves: v.moves, total };
+        }
+        if (chosen) {
+          return { stage: 'oll', llCaseId: chosen.id, moves: chosen.moves, technique: 'oll1' };
+        }
+      } else if (stage === 'oll' && profile === 'xxcross-1lll') {
+        const variants = findOLLVariants(cube, 10);
+        let best1LLL: { id: string; moves: string[] } | undefined;
+        let best2LLL: { id: string; moves: string[]; total: number } | undefined;
+        for (const v of variants) {
+          const after = cube.clone().applyMoves(v.moves);
+          if (isSolved(after.state, 3)) {
+            if (!best1LLL || v.moves.length < best1LLL.moves.length) best1LLL = { id: v.id, moves: v.moves };
+            continue;
+          }
+          const pllRec = recognizePLL(after.state, 0, 2);
+          if (pllRec.phase === 'auf') {
+            const aufReply = planPLL(after, { ...ticket, stage: 'pll' });
+            if (aufReply.status === 'ready') {
+              const combined = simplify([...v.moves, ...aufReply.step.moves]);
+              if (combined.length && cube.clone().applyMoves(combined).isSolved()) {
+                if (!best1LLL || combined.length < best1LLL.moves.length) best1LLL = { id: v.id, moves: combined };
+                continue;
+              }
+            }
+          }
+          if (!best1LLL) {
+            const pllRow = bestOneLookPLLRow(after);
+            const total = v.moves.length + (pllRow ? pllRow.moves.length : 14);
+            if (!best2LLL || total < best2LLL.total) best2LLL = { id: v.id, moves: v.moves, total };
+          }
+        }
+        if (best1LLL) {
+          return { stage: 'oll', llCaseId: best1LLL.id, moves: best1LLL.moves, oneLook: true };
+        }
+        if (best2LLL) {
+          return { stage: 'oll', llCaseId: best2LLL.id, moves: best2LLL.moves, technique: 'oll1' };
+        }
+      }
     }
     const reply = stage === 'oll' ? planOLL(cube,{...ticket, stage}) : planPLL(cube,{...ticket, stage:'pll'});
     if (reply.status === 'ready') return {stage, pattern:reply.step.caseId, moves:reply.step.moves};
@@ -81,39 +175,154 @@ export function buildLivePlanWithAlts(
     return { best: route, pool: safeFocusedPool(cube, effectiveReq, route) };
   }
 
+  const profile = effectiveReq.full ? resolveRequestCFOPProfile(effectiveReq) : undefined;
+  const useJoin = shouldJoinFullRunTurns(effectiveReq);
+
+  // 1. Standard CFOP (default): strictly stage-by-stage (Cross -> intra-stage optimal F2L -> 2-look OLL -> 2-look PLL).
+  //    Never hunts or promotes X/XX-Cross, WV/VLS/OLL-skip, 1LLL, or cross-stage turn blending.
+  if (effectiveReq.full && profile === 'standard') {
+    const startStage = detectCFOPStage(cube.state);
+    if (startStage === 'solved') return { best: [], pool: [] };
+    if (startStage === 'oll' || startStage === 'pll' || startStage === 'auf') {
+      return { best: route, pool: safeFocusedPool(cube, effectiveReq, route) };
+    }
+
+    const llReq: LiveRequest = {
+      state: '',
+      goal: 'pll',
+      trainer: false,
+      full: true,
+      cfopProfile: 'standard',
+    };
+
+    const appendStandardLL = (baseCube: Cube, prefixRows: PlanRow[]): PlanRow[] => {
+      const end = baseCube.clone().applyMoves(prefixRows.flatMap(r => r.moves));
+      const llRows = planFrom(end, { ...llReq, state: end.toString() });
+      return [...prefixRows, ...llRows];
+    };
+
+    if (startStage === 'f2l') {
+      const f2lReq: LiveRequest = {
+        state: cube.toString(),
+        goal: 'f2l',
+        trainer: false,
+        full: false,
+        fourPairs: true,
+      };
+      const f2lRes = buildLivePlanWithAlts(f2lReq, options);
+      const bestStd = appendStandardLL(cube, f2lRes.best);
+      const poolStd: PlanRow[][] = [];
+      const seenHead = new Set<string>();
+      const pushPool = (rows: PlanRow[]) => {
+        if (!rows.length || !matchesCFOPProfile(rows, effectiveReq)) return;
+        const hk = rows[0]!.moves.join(' ');
+        if (!hk || seenHead.has(hk)) return;
+        seenHead.add(hk);
+        poolStd.push(rows);
+      };
+      pushPool(bestStd);
+      for (const cand of f2lRes.pool) {
+        if (poolStd.length >= 6) break;
+        try {
+          pushPool(appendStandardLL(cube, cand));
+        } catch { /* skip non-converging candidate */ }
+      }
+      return { best: bestStd, pool: poolStd };
+    }
+
+    // startStage === 'cross': pure shortestCross -> intra-stage F2L -> 2-look OLL -> 2-look PLL.
+    const crossMoves = shortestCross(cube);
+    const crossRow: PlanRow = { stage: 'cross', moves: crossMoves };
+    const buildFromPureCross = (cRow: PlanRow, fast: boolean): PlanRow[] => {
+      const afterCross = cube.clone().applyMoves(cRow.moves);
+      const recAfter = recognizeF2L(afterCross.state);
+      if (recAfter.f2lSolved) {
+        return appendStandardLL(cube, [cRow]);
+      }
+      const f2lRes = buildLivePlanWithAlts(
+        {
+          state: afterCross.toString(),
+          goal: 'f2l',
+          trainer: false,
+          full: false,
+          fourPairs: true,
+        },
+        fast ? { fastBeam: true } : options,
+      );
+      return appendStandardLL(cube, [cRow, ...f2lRes.best]);
+    };
+
+    const bestStd = buildFromPureCross(crossRow, Boolean(options?.fastBeam));
+    const poolStd: PlanRow[][] = [bestStd];
+    const seenHead = new Set<string>([crossRow.moves.join(' ')]);
+    for (const altCross of shortestCrossPool(cube, 3, 0)) {
+      if (poolStd.length >= 3) break;
+      const hk = altCross.join(' ');
+      if (!hk || seenHead.has(hk)) continue;
+      seenHead.add(hk);
+      try {
+        const built = buildFromPureCross({ stage: 'cross', moves: altCross }, true);
+        if (matchesCFOPProfile(built, effectiveReq)) poolStd.push(built);
+      } catch { /* skip */ }
+    }
+    return { best: bestStd, pool: poolStd };
+  }
+
+  const scoreRoute = (rows: PlanRow[], joined: number): number => {
+    if (!effectiveReq.full || !profile) return joined;
+    const hasTwoLookLL = rows.some(r => (r.stage === 'oll' || r.stage === 'pll') && !r.oneLook && r.technique !== 'oll1');
+    if (profile === 'xcross-2lll') {
+      const hasXCross = rows[0]?.stage === 'cross' && Boolean(rows[0].xCross) && !rows[0].xxCross;
+      return joined - (hasXCross ? 1.5 : 0) + (hasTwoLookLL ? 4 : 0);
+    }
+    // profile === 'xxcross-1lll'
+    const hasXXCross = rows[0]?.stage === 'cross' && Boolean(rows[0].xxCross);
+    const hasXCross = rows[0]?.stage === 'cross' && Boolean(rows[0].xCross);
+    const has1LLL = rows.some(r => r.stage === 'oll' && Boolean(r.oneLook));
+    return joined - (hasXXCross ? 2.5 : hasXCross ? 0.5 : 0) - (has1LLL ? 2 : 0) + (hasTwoLookLL ? 4 : 0);
+  };
+
   let best = route;
   let bestCost = moveCount(route);
   let bestRawCost = bestCost;
-  let bestJoined = request.full ? moveCount(joinFullRunTurns(route)) : bestCost;
-  const altPool = new Map<string, { rows: PlanRow[]; cost: number; joined: number }>();
+  let bestJoined = useJoin ? moveCount(joinFullRunTurns(route)) : bestCost;
+  let bestProfileScore = scoreRoute(route, bestJoined);
+  const altPool = new Map<string, { rows: PlanRow[]; cost: number; joined: number; score: number }>();
 
-  const recordAlt = (rows: PlanRow[], cost: number, joined: number) => {
+  const recordAlt = (rows: PlanRow[], cost: number, joined: number, score: number) => {
+    if (!matchesCFOPProfile(rows, effectiveReq)) return;
     const headKey = rows[0]?.moves.join(' ');
     if (!headKey) return;
     const prev = altPool.get(headKey);
-    if (!prev || joined < prev.joined || (joined === prev.joined && cost < prev.cost)) {
-      altPool.set(headKey, { rows, cost, joined });
+    if (!prev || score < prev.score || (score === prev.score && (joined < prev.joined || (joined === prev.joined && cost < prev.cost)))) {
+      altPool.set(headKey, { rows, cost, joined, score });
     }
   };
-  recordAlt(route, bestCost, bestJoined);
+  if (matchesCFOPProfile(route, effectiveReq)) {
+    recordAlt(route, bestCost, bestJoined, bestProfileScore);
+  }
 
   const consider = (rows:PlanRow[]) => {
+    if (!matchesCFOPProfile(rows, effectiveReq)) return;
     const cost = moveCount(rows);
-    const joined = request.full ? moveCount(joinFullRunTurns(rows)) : cost;
+    const joined = useJoin ? moveCount(joinFullRunTurns(rows)) : cost;
+    const score = scoreRoute(rows, joined);
     if (cost <= bestCost + 6) {
-      recordAlt(rows, cost, joined);
+      recordAlt(rows, cost, joined, score);
     }
-    if (request.full) {
-      if (joined > bestJoined) return;
+    if (effectiveReq.full) {
+      if (score > bestProfileScore) return;
       if (
-        joined < bestJoined ||
-        (joined === bestJoined && cost < bestRawCost) ||
-        (joined === bestJoined && cost === bestRawCost && rows.length < best.length)
+        score < bestProfileScore ||
+        (score === bestProfileScore && joined < bestJoined) ||
+        (score === bestProfileScore && joined === bestJoined && cost < bestRawCost) ||
+        (score === bestProfileScore && joined === bestJoined && cost === bestRawCost && rows.length < best.length)
       ) {
         best = rows;
         bestRawCost = cost;
         bestCost = Math.min(bestCost, cost);
         bestJoined = joined;
+        bestProfileScore = score;
       }
       return;
     }
@@ -126,6 +335,7 @@ export function buildLivePlanWithAlts(
       bestRawCost = cost;
       bestCost = cost;
       bestJoined = joined;
+      bestProfileScore = score;
     }
   };
 
@@ -167,21 +377,58 @@ export function buildLivePlanWithAlts(
     };
 
     if (startStage === 'pll') {
-      const pllMatch = recognizeLLCase(position);
-      if (pllMatch) {
-        const moves = simplify(pllMatch.moves);
-        if (moves.length < bestLen && position.clone().applyMoves(moves).isSolved()) {
-          tryCandidate([{ stage: 'pll', llCaseId: pllMatch.item.id, moves, oneLook: true }]);
-        }
+      const pllRow = bestOneLookPLLRow(position);
+      if (pllRow && pllRow.moves.length <= maxBudget) {
+        tryCandidate([pllRow]);
       }
-      if (!bestSuffix || bestLen > 14) {
-        tryCandidate(planFrom(position.clone(), request));
+      if (!bestSuffix) {
+        const fallback = planFrom(position.clone(), request);
+        if (moveCount(fallback) <= maxBudget) tryCandidate(fallback);
       }
       if (bestSuffix) llSuffixCache.set(key, bestSuffix);
       return bestSuffix && bestLen <= maxBudget ? bestSuffix : null;
     }
 
-    // startStage === 'oll': probe up to 10 OLL/COLL/ZBLL-lite/Mirror variants for 1LLL or OLL+1-Look PLL
+    // Strict 2LLL mode (xcross-2lll): canonical 1-look OLL -> 1-look PLL only, never hunts 1LLL.
+    if (profile === 'xcross-2lll') {
+      const stdVariants = findStandardOLLVariants(position, 4);
+      for (const variant of stdVariants) {
+        if (variant.moves.length > bestLen) continue;
+        const after = position.clone().applyMoves(variant.moves);
+        // Honor a genuine natural PLL skip on canonical OLL without breaking progress or claiming 1LLL.
+        if (isSolved(after.state, 3)) {
+          tryCandidate([{ stage: 'oll', llCaseId: variant.id, moves: variant.moves, technique: 'oll1' }]);
+          continue;
+        }
+        const pllRec = recognizePLL(after.state, 0, 2);
+        if (pllRec.phase === 'auf') {
+          const aufRow = nextRow(after, 'auf', request);
+          tryCandidate([
+            { stage: 'oll', llCaseId: variant.id, moves: variant.moves, technique: 'oll1' },
+            aufRow,
+          ]);
+          continue;
+        }
+        const pllMatch = recognizeLLCase(after);
+        if (pllMatch && pllMatch.item.kind === 'pll') {
+          const pllMoves = simplify(pllMatch.moves);
+          if (variant.moves.length + pllMoves.length <= bestLen && after.clone().applyMoves(pllMoves).isSolved()) {
+            tryCandidate([
+              { stage: 'oll', llCaseId: variant.id, moves: variant.moves, technique: 'oll1' },
+              { stage: 'pll', llCaseId: pllMatch.item.id, moves: pllMoves, oneLook: true },
+            ]);
+          }
+        }
+      }
+      if (!bestSuffix) {
+        const twoLook = planFrom(position.clone(), request);
+        if (moveCount(twoLook) <= maxBudget) tryCandidate(twoLook);
+      }
+      if (bestSuffix) llSuffixCache.set(key, bestSuffix);
+      return bestSuffix && bestLen <= maxBudget ? bestSuffix : null;
+    }
+
+    // xxcross-1lll mode: probe up to 10 OLL/COLL/ZBLL-lite/Mirror variants for 1LLL or OLL+1-Look PLL
     const variants = findOLLVariants(position, 10);
     // First pass: ultra-fast scan for 1LLL (direct solved or AUF-only) without calling detectCFOPStage!
     const afterCache: { variant: typeof variants[number]; after: Cube }[] = [];
@@ -279,11 +526,12 @@ export function buildLivePlanWithAlts(
     const cost = moveCount(rows);
     const f2l = preF2L ?? recognizeF2L(cube.state);
     const solved = f2l.solvedCount;
+    const slack = effectiveReq.full ? (profile === 'xxcross-1lll' ? 3 : 2) : 0;
     if (solved === 4) {
       const headKey = rows[0]?.moves.join(' ') ?? '';
       const needAltDiversity = altPool.size < 5 && headKey !== '' && !altPool.has(headKey);
-      const limit = needAltDiversity ? bestCost + 5 : bestCost;
-      if (cost >= limit) return;
+      const limit = Math.max(bestCost + slack, needAltDiversity ? bestCost + 5 : bestCost);
+      if (cost > limit) return;
       const stateKey = cube.toString();
       const prevBest = visitedCost.get(stateKey);
       if (prevBest !== undefined && cost >= prevBest) return;
@@ -327,36 +575,57 @@ export function buildLivePlanWithAlts(
     }
   };
 
-  // Seed layer 0..3 with optimal Cross, X-Cross, and XX-Cross starts
+  // Seed layer 0..3 with Cross / X-Cross / XX-Cross starts according to the active CFOP profile.
   const cross = route[0]?.stage === 'cross' ? route[0] : undefined;
   if (cross) {
     const after = cube.clone().applyMoves(cross.moves);
     const solvedAfterCross = recognizeF2L(after.state).solvedCount;
-    if (solvedAfterCross >= 1) {
+    if (profile === 'xxcross-1lll') {
+      if (solvedAfterCross >= 1) {
+        cross.xCross = true;
+        cross.technique = 'xcross';
+      }
+      if (solvedAfterCross >= 2) {
+        cross.xxCross = true;
+        cross.technique = 'xxcross';
+      }
+    } else if (profile === 'xcross-2lll' && solvedAfterCross === 1) {
       cross.xCross = true;
       cross.technique = 'xcross';
-    }
-    if (solvedAfterCross >= 2) {
-      cross.xxCross = true;
-      cross.technique = 'xxcross';
     }
     addState(after, [cross], true);
     if (request.full && solvedAfterCross < 4) {
       const seenCross = new Set<string>([cross.moves.join(' ')]);
-      const allowXXExtra = cross.moves.length >= 3;
-      const cap = Math.min(8, cross.moves.length + (allowXXExtra ? 3 : 2));
-      for (const cand of extendedCrossPlans(cube, cap, { maxResults: 7, budgetMs: 6 })) {
-        const key = cand.moves.join(' ');
-        if (seenCross.has(key)) continue;
-        if (cand.solvedPairs === 1 && cand.moves.length > Math.min(8, cross.moves.length + 2)) continue;
-        seenCross.add(key);
-        const row: PlanRow = {
-          stage: 'cross',
-          moves: cand.moves,
-          xCross: cand.solvedPairs >= 1,
-          ...(cand.solvedPairs >= 2 ? { xxCross: true, technique: 'xxcross' as const } : { technique: 'xcross' as const }),
-        };
-        addState(cube.clone().applyMoves(cand.moves), [row], false);
+      if (profile === 'xcross-2lll') {
+        const cap = Math.min(8, cross.moves.length + 2);
+        for (const cand of extendedCrossPlans(cube, cap, { maxResults: 7, budgetMs: 6, maxPairs: 1 })) {
+          const key = cand.moves.join(' ');
+          if (seenCross.has(key) || cand.solvedPairs !== 1) continue;
+          seenCross.add(key);
+          const row: PlanRow = {
+            stage: 'cross',
+            moves: cand.moves,
+            xCross: true,
+            technique: 'xcross',
+          };
+          addState(cube.clone().applyMoves(cand.moves), [row], false, 1.5);
+        }
+      } else if (profile === 'xxcross-1lll') {
+        const allowXXExtra = cross.moves.length >= 3;
+        const cap = Math.min(8, cross.moves.length + (allowXXExtra ? 3 : 2));
+        for (const cand of extendedCrossPlans(cube, cap, { maxResults: 8, budgetMs: 10, preferMinPairs: 2 })) {
+          const key = cand.moves.join(' ');
+          if (seenCross.has(key)) continue;
+          if (cand.solvedPairs === 1 && cand.moves.length > Math.min(8, cross.moves.length + 2)) continue;
+          seenCross.add(key);
+          const row: PlanRow = {
+            stage: 'cross',
+            moves: cand.moves,
+            xCross: cand.solvedPairs >= 1,
+            ...(cand.solvedPairs >= 2 ? { xxCross: true, technique: 'xxcross' as const } : { technique: 'xcross' as const }),
+          };
+          addState(cube.clone().applyMoves(cand.moves), [row], false, cand.solvedPairs >= 2 ? 2.5 : 0.5);
+        }
       }
     }
   } else {
@@ -397,8 +666,8 @@ export function buildLivePlanWithAlts(
         }
       }
 
-      // 2. Winter Variation / Summer Variation / VLS OLL-Skip on the final slot!
-      if (open.length === 1 && request.full) {
+      // 2. Winter Variation / Summer Variation / VLS OLL-Skip on the final slot (XX-Cross + 1LLL mode only).
+      if (open.length === 1 && effectiveReq.full && profile === 'xxcross-1lll') {
         const lastSlot = open[0]!;
         for (const wv of findWinterVariationCandidates(st.cube, st.f2l, lastSlot)) {
           if (st.cost + wv.moves.length >= bestCost) continue;
@@ -448,25 +717,25 @@ export function buildLivePlanWithAlts(
       }
     }
   }
-  // Keep top 6 by joined move count first (strict superset of baseline pool),
+  // Keep top 6 by profile score / joined move count first,
   // then add up to 2 extra shortest routes with uncovered first moves (cap 8).
-  const sortedPool = [...altPool.values()].sort((a, b) => a.joined - b.joined || a.cost - b.cost);
+  const sortedPool = [...altPool.values()].sort((a, b) => a.score - b.score || a.joined - b.joined || a.cost - b.cost);
   const pickedEntries = new Set(sortedPool.slice(0, 6));
   const seenFirstMove = new Set<string>();
   for (const entry of pickedEntries) {
-    const firstMove = (request.full ? joinFullRunTurns(entry.rows) : entry.rows)[0]?.moves[0] ?? '';
+    const firstMove = (useJoin ? joinFullRunTurns(entry.rows) : entry.rows)[0]?.moves[0] ?? '';
     if (firstMove) seenFirstMove.add(firstMove);
   }
   for (const entry of sortedPool) {
     if (pickedEntries.size >= 8) break;
     if (pickedEntries.has(entry)) continue;
-    const firstMove = (request.full ? joinFullRunTurns(entry.rows) : entry.rows)[0]?.moves[0] ?? '';
+    const firstMove = (useJoin ? joinFullRunTurns(entry.rows) : entry.rows)[0]?.moves[0] ?? '';
     if (!firstMove || seenFirstMove.has(firstMove)) continue;
     seenFirstMove.add(firstMove);
     pickedEntries.add(entry);
   }
   let pool: PlanRow[][] = [...pickedEntries]
-    .sort((a, b) => a.joined - b.joined || a.cost - b.cost)
+    .sort((a, b) => a.score - b.score || a.joined - b.joined || a.cost - b.cost)
     .map(entry => entry.rows);
   if (effectiveReq.full && rec0.crossSolved && rec0.solvedCount === 4 && pool.length < 3) {
     const extra = safeFocusedPool(cube, effectiveReq, best);
@@ -545,6 +814,7 @@ function buildFocusedPool(cube: Cube, request: LiveRequest, best: PlanRow[]): Pl
 
   const tryAdd = (rows: PlanRow[], maxExtra = 2) => {
     if (!rows.length || rows[0]?.recovery || pool.length >= 6) return;
+    if (!matchesCFOPProfile(rows, request)) return;
     if (moveCount(rows) > bestLen + maxExtra) return;
     const headKey = rows[0]!.moves.join(' ');
     const fullKey = rows.flatMap(r => r.moves).join(' ');
@@ -586,6 +856,7 @@ function buildFocusedPool(cube: Cube, request: LiveRequest, best: PlanRow[]): Pl
           goal: request.goal,
           trainer: false,
           full: request.full,
+          ...(request.cfopProfile ? { cfopProfile: request.cfopProfile } : {}),
           ...(request.fourPairs ? { fourPairs: true } : {}),
         };
         const suffix = planFrom(after.clone(), suffixReq);
@@ -646,16 +917,23 @@ function buildFocusedPool(cube: Cube, request: LiveRequest, best: PlanRow[]): Pl
   }
 
   if (startStage === 'oll') {
-    const ollReply = planOLL(cube, { ...ticket, intent: 'alternative', stage: 'oll' });
-    if (ollReply.status === 'ready' && ollReply.alternative) {
-      const altRow: PlanRow = { stage: 'oll', pattern: ollReply.alternative.caseId, moves: ollReply.alternative.moves };
-      try {
-        const after = cube.clone().applyMoves(altRow.moves);
-        const suffix = planFrom(after, request);
-        tryAdd([altRow, ...suffix], 2);
-      } catch { /* skip */ }
+    const fullProfile = request.full ? resolveRequestCFOPProfile(request) : undefined;
+    if (!request.full || fullProfile === 'standard') {
+      const ollReply = planOLL(cube, { ...ticket, intent: 'alternative', stage: 'oll' });
+      if (ollReply.status === 'ready' && ollReply.alternative) {
+        const altRow: PlanRow = { stage: 'oll', pattern: ollReply.alternative.caseId, moves: ollReply.alternative.moves };
+        try {
+          const after = cube.clone().applyMoves(altRow.moves);
+          const suffix = planFrom(after, request);
+          tryAdd([altRow, ...suffix], 2);
+        } catch { /* skip */ }
+      }
+      if (fullProfile === 'standard') return pool;
     }
-    for (const v of findOLLVariants(cube, 6)) {
+    const variants = fullProfile === 'xcross-2lll'
+      ? findStandardOLLVariants(cube, 4)
+      : findOLLVariants(cube, 6);
+    for (const v of variants) {
       if (pool.length >= 6) break;
       const after = cube.clone().applyMoves(v.moves);
       const ollAfter = recognizeOLL(after.state, 0, 2);
@@ -668,6 +946,29 @@ function buildFocusedPool(cube: Cube, request: LiveRequest, best: PlanRow[]): Pl
           moves: v.moves,
           ...(solvedAll ? { oneLook: true } : { technique: 'oll1' as const }),
         }], 2);
+      } else if (fullProfile === 'xcross-2lll') {
+        if (isSolved(after.state, 3)) {
+          tryAdd([{ stage: 'oll', llCaseId: v.id, moves: v.moves, technique: 'oll1' }], 2);
+          continue;
+        }
+        const pllRec = recognizePLL(after.state, 0, 2);
+        if (pllRec.phase === 'auf') {
+          try {
+            const aufRow = nextRow(after, 'auf', request);
+            tryAdd([{ stage: 'oll', llCaseId: v.id, moves: v.moves, technique: 'oll1' }, aufRow], 2);
+          } catch { /* skip */ }
+          continue;
+        }
+        const pllMatch = recognizeLLCase(after);
+        if (pllMatch && pllMatch.item.kind === 'pll') {
+          const pllMoves = simplify(pllMatch.moves);
+          if (pllMoves.length && after.clone().applyMoves(pllMoves).isSolved()) {
+            tryAdd([
+              { stage: 'oll', llCaseId: v.id, moves: v.moves, technique: 'oll1' },
+              { stage: 'pll', llCaseId: pllMatch.item.id, moves: pllMoves, oneLook: true },
+            ], 2);
+          }
+        }
       } else {
         if (isSolved(after.state, 3)) {
           tryAdd([{ stage: 'oll', llCaseId: v.id, moves: v.moves, oneLook: true }], 2);
@@ -689,14 +990,18 @@ function buildFocusedPool(cube: Cube, request: LiveRequest, best: PlanRow[]): Pl
   }
 
   if (startStage === 'pll') {
-    const pllReply = planPLL(cube, { ...ticket, intent: 'alternative', stage: 'pll' });
-    if (pllReply.status === 'ready' && pllReply.alternative) {
-      const altRow: PlanRow = { stage: 'pll', pattern: pllReply.alternative.caseId, moves: pllReply.alternative.moves };
-      try {
-        const after = cube.clone().applyMoves(altRow.moves);
-        const suffix = planFrom(after, request);
-        tryAdd([altRow, ...suffix], 2);
-      } catch { /* skip */ }
+    const fullProfile = request.full ? resolveRequestCFOPProfile(request) : undefined;
+    if (!request.full || fullProfile === 'standard') {
+      const pllReply = planPLL(cube, { ...ticket, intent: 'alternative', stage: 'pll' });
+      if (pllReply.status === 'ready' && pllReply.alternative) {
+        const altRow: PlanRow = { stage: 'pll', pattern: pllReply.alternative.caseId, moves: pllReply.alternative.moves };
+        try {
+          const after = cube.clone().applyMoves(altRow.moves);
+          const suffix = planFrom(after, request);
+          tryAdd([altRow, ...suffix], 2);
+        } catch { /* skip */ }
+      }
+      if (fullProfile === 'standard') return pool;
     }
     const direct = recognizeLLCase(cube);
     const filterCaseId = direct && direct.item.kind === 'pll' ? direct.item.id : undefined;

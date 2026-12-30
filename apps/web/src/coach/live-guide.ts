@@ -13,10 +13,13 @@ import {
   isPureRotationDetour,
   joinFullRunTurns,
   madeRealProgress,
+  matchesCFOPProfile,
   moveCount,
   pickBestRefinedRoute,
   pickMatchedKnownRoute,
   pickShorterChoice,
+  resolveRequestCFOPProfile,
+  shouldJoinFullRunTurns,
 } from './live-route';
 import type { KnownRoute, LiveRequest, PlanRow, ShorterChoice } from './live-route';
 import { formatViewMove, viewFacesKey } from './view-notation';
@@ -30,11 +33,25 @@ interface Anchor {
 }
 
 function scopeKey(request: LiveRequest) {
-  return JSON.stringify([request.goal, request.fourPairs, request.full, request.trainer, request.explicitSlot ? (request.slot ?? '') : '', request.slot ?? '']);
+  return JSON.stringify([
+    request.goal,
+    request.fourPairs,
+    request.full,
+    request.full ? resolveRequestCFOPProfile(request) : '',
+    request.trainer,
+    request.explicitSlot ? (request.slot ?? '') : '',
+    request.slot ?? '',
+  ]);
 }
 
 function goalKey(request: LiveRequest) {
-  return JSON.stringify([request.goal, request.fourPairs, request.full, request.trainer]);
+  return JSON.stringify([
+    request.goal,
+    request.fourPairs,
+    request.full,
+    request.full ? resolveRequestCFOPProfile(request) : '',
+    request.trainer,
+  ]);
 }
 
 function cloneRows(rows: readonly PlanRow[]): PlanRow[] {
@@ -81,7 +98,9 @@ function label(row:PlanRow, lang:CoachLang, trainer:boolean) {
     if (item) parts.push(LL_GROUPS[item.group][lang === 'vi' ? 0 : 1]);
     const vi = lang === 'vi';
     if (row.oneLook) parts.push(row.stage === 'oll' ? '1LLL' : (vi ? 'PLL một lượt' : '1-look PLL'));
-    else if (!trainer && row.pattern) {
+    else if (!trainer && row.stage === 'oll' && row.technique === 'oll1') {
+      parts.push(vi ? 'OLL một lượt' : '1-look OLL');
+    } else if (!trainer && row.pattern) {
       const edges = row.pattern.startsWith('edge_');
       if (row.stage === 'oll') {
         parts.push(edges ? (vi ? 'Tạo dấu cộng' : 'Make the cross') : (vi ? 'Lật góc' : 'Orient corners'));
@@ -261,6 +280,7 @@ export class LiveGuide {
     for (const raw of candidates) {
       const norm = join ? joinFullRunTurns(raw) : cloneRows(raw);
       if (!norm.length || norm[0]?.recovery) continue;
+      if (!matchesCFOPProfile(norm, request)) continue;
       if (request.explicitSlot && request.slot && (norm[0]?.stage !== 'f2l' || norm[0]?.goal !== request.slot)) continue;
       if (request.slot && !request.full && !request.fourPairs && norm[0]?.stage === 'f2l' && norm[0]?.goal !== request.slot) continue;
       const k = norm.map(r => `${r.stage}:${r.goal ?? ''}:${r.moves.join(' ')}`).join('|');
@@ -292,6 +312,7 @@ export class LiveGuide {
     for (const raw of candidates) {
       const norm = join ? joinFullRunTurns(raw) : cloneRows(raw);
       if (!norm.length || norm[0]?.recovery) continue;
+      if (!matchesCFOPProfile(norm, request)) continue;
       if (request.explicitSlot && request.slot && (norm[0]?.stage !== 'f2l' || norm[0]?.goal !== request.slot)) continue;
       if (request.slot && !request.full && !request.fourPairs && norm[0]?.stage === 'f2l' && norm[0]?.goal !== request.slot) continue;
       const k = norm.map(r => `${r.stage}:${r.goal ?? ''}:${r.moves.join(' ')}`).join('|');
@@ -752,7 +773,7 @@ export class LiveGuide {
             || this.rows[0]?.recovery
           ) return;
           const id = ++this.seq;
-          const join = Boolean(cleanReq.full && !cleanReq.prefix && !cleanReq.explicitSlot);
+          const join = shouldJoinFullRunTurns(cleanReq);
           const job: WorkerJob = {
             id,
             kind: 'refine',
@@ -770,7 +791,7 @@ export class LiveGuide {
               ) return;
               const refinedDisp = join ? joinFullRunTurns(rows) : rows;
               const refinedPoolDisp = (pool ?? []).map(r => (join ? joinFullRunTurns(r) : r));
-              const chosenRefined = pickBestRefinedRoute(this.rows, this.played, [refinedDisp, ...refinedPoolDisp]);
+              const chosenRefined = pickBestRefinedRoute(this.rows, this.played, [refinedDisp, ...refinedPoolDisp], cleanReq);
               if (chosenRefined) {
                 this.rows = chosenRefined;
                 this.clearShorterChoice();
@@ -837,7 +858,7 @@ export class LiveGuide {
           this.onChange();
           return;
         }
-        const join = Boolean(request.full && !request.prefix && !request.explicitSlot);
+        const join = shouldJoinFullRunTurns(request);
         const fresh = join ? joinFullRunTurns(rows) : rows;
         let chosen = fresh;
         if (!request.prefix) {
@@ -853,6 +874,7 @@ export class LiveGuide {
             // mid-algorithm recovery by passing `anchor.rows[0].stage`.
             if (madeRealProgress(anchor.state, request.state, request.goal, anchor.rows[0]?.stage)) continue;
             const cand = cheaperRoute(fresh, anchor.rows, anchor.movesSince);
+            if (!matchesCFOPProfile(cand, request)) continue;
             if (restore && rows[0]?.stage === 'f2l' && rows[0].goal === restore &&
                 (cand[0]?.goal !== restore || !cand[0].recovery)) continue;
             if (moveCount(cand) < moveCount(chosen)) chosen = cand;
