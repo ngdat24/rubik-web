@@ -92,20 +92,24 @@ function label(row:PlanRow, lang:CoachLang, trainer:boolean) {
   if (row.slotCode) parts.push(row.slotCode);
   if (row.goal) parts.push(slotIdToName(row.goal,lang));
   if (row.llCaseId) {
-    const name = lastLayerName(row.llCaseId);
-    parts[0] = row.stage === 'pll' && !trainer ? 'PLL · ' + name : name;
-    const item = LL_CASES.find(c => c.id === row.llCaseId);
-    if (item) parts.push(LL_GROUPS[item.group][lang === 'vi' ? 0 : 1]);
     const vi = lang === 'vi';
-    if (row.oneLook) parts.push(row.stage === 'oll' ? '1LLL' : (vi ? 'PLL một lượt' : '1-look PLL'));
-    else if (!trainer && row.stage === 'oll' && row.technique === 'oll1') {
-      parts.push(vi ? 'OLL một lượt' : '1-look OLL');
-    } else if (!trainer && row.pattern) {
-      const edges = row.pattern.startsWith('edge_');
-      if (row.stage === 'oll') {
-        parts.push(edges ? (vi ? 'Tạo dấu cộng' : 'Make the cross') : (vi ? 'Lật góc' : 'Orient corners'));
-      } else if (row.stage === 'pll') {
-        parts.push(edges ? (vi ? 'Đổi vị trí cạnh' : 'Permute edges') : (vi ? 'Đổi vị trí góc' : 'Permute corners'));
+    if (row.stage === 'oll' && row.technique === 'zbll') {
+      parts[0] = row.llCaseId.startsWith('ZBLL') ? row.llCaseId : `ZBLL · ${lastLayerName(row.llCaseId)}`;
+    } else {
+      const name = lastLayerName(row.llCaseId);
+      parts[0] = row.stage === 'pll' && !trainer ? 'PLL · ' + name : name;
+      const item = LL_CASES.find(c => c.id === row.llCaseId);
+      if (item) parts.push(LL_GROUPS[item.group][lang === 'vi' ? 0 : 1]);
+      if (row.oneLook) parts.push(row.stage === 'oll' ? '1LLL' : (vi ? 'PLL một lượt' : '1-look PLL'));
+      else if (!trainer && row.stage === 'oll' && row.technique === 'oll1') {
+        parts.push(vi ? 'OLL một lượt' : '1-look OLL');
+      } else if (!trainer && row.pattern) {
+        const edges = row.pattern.startsWith('edge_');
+        if (row.stage === 'oll') {
+          parts.push(edges ? (vi ? 'Tạo dấu cộng' : 'Make the cross') : (vi ? 'Lật góc' : 'Orient corners'));
+        } else if (row.stage === 'pll') {
+          parts.push(edges ? (vi ? 'Đổi vị trí cạnh' : 'Permute edges') : (vi ? 'Đổi vị trí góc' : 'Permute corners'));
+        }
       }
     }
   } else if (row.pattern && !row.f2lCase && row.stage !== 'auf') {
@@ -119,6 +123,7 @@ function label(row:PlanRow, lang:CoachLang, trainer:boolean) {
       : row.technique === 'pseudo' ? 'Pseudoslot'
       : row.technique === 'multislot' ? 'Multislot'
       : row.technique === 'sledge' ? 'Sledgehammer'
+      : row.technique === 'eo' ? (lang === 'vi' ? 'Hướng cạnh (EO)' : 'Edge Control')
       : row.technique === 'wv' ? 'WV · OLL Skip'
       : row.technique === 'ollSkip' ? 'OLL Skip'
       : undefined;

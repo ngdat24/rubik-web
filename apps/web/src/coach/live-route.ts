@@ -145,9 +145,11 @@ export type CoachTechnique =
   | 'pseudo'
   | 'multislot'
   | 'sledge'
+  | 'eo'
   | 'wv'
   | 'ollSkip'
-  | 'oll1';
+  | 'oll1'
+  | 'zbll';
 
 export interface PlanRow {
   stage:CFOPStep;
@@ -160,10 +162,16 @@ export interface PlanRow {
   recovery?:boolean;
   /** Last turn also starts the next row in a continuous full solve. */
   joinsNext?:boolean;
+  /** Keep this row's ending milestone intact across joinFullRunTurns (e.g. X-Cross in X-Cross + ZBLL). */
+  preserveBoundary?:boolean;
+  /** Keep the milestone immediately BEFORE this row intact across joinFullRunTurns (e.g. OLL fallback / PLL in X-Cross + ZBLL). */
+  preserveStart?:boolean;
   xCross?:boolean;
   xxCross?:boolean;
   oneLook?:boolean;
   technique?:CoachTechnique;
+  /** Honest reason when X-Cross + ZBLL falls back to OLL -> PLL instead of ZBLL. */
+  zbllFallback?:'no_eo' | 'unmapped';
 }
 export interface LiveRequest {
   state:string;
@@ -217,21 +225,27 @@ export function matchesCFOPProfile(
       if (
         row.technique === 'xcross'
         || row.technique === 'xxcross'
+        || row.technique === 'eo'
         || row.technique === 'wv'
         || row.technique === 'ollSkip'
         || row.technique === 'oll1'
+        || row.technique === 'zbll'
       ) return false;
       // Standard CFOP uses 2-look OLL and 2-look PLL rows (always tagged with a 2-look pattern).
       if ((row.stage === 'oll' || row.stage === 'pll') && !row.recovery && !row.pattern) return false;
-    } else if (profile === 'xcross-2lll') {
-      // Strictly no XX-Cross, no WV/OLL-Skip, no 1LLL, and no downgrade to 2-look OLL/PLL.
+    } else if (profile === 'xcross-zbll') {
+      // Strictly no XX-Cross, no WV/OLL-Skip, no non-ZBLL 1LLL, and no downgrade to 2-look OLL/PLL.
       if (row.xxCross || row.technique === 'xxcross') return false;
       if (row.technique === 'wv' || row.technique === 'ollSkip') return false;
-      if (row.stage === 'oll' && row.oneLook) return false;
-      if (row.stage === 'oll' && !row.recovery && row.technique !== 'oll1') return false;
+      if (row.stage === 'oll' && !row.recovery) {
+        const isZBLL = row.technique === 'zbll' && Boolean(row.oneLook);
+        const isOLLFallback = row.technique === 'oll1' && !row.oneLook;
+        if (!isZBLL && !isOLLFallback) return false;
+      }
       if (row.stage === 'pll' && !row.recovery && !row.oneLook) return false;
     } else if (profile === 'xxcross-1lll') {
-      // Advanced XX-Cross + 1LLL uses 1LLL or 2LLL (1-look OLL -> 1-look PLL), never downgrades to 2-look.
+      // Advanced XX-Cross + 1LLL uses 1LLL or 2LLL (1-look OLL -> 1-look PLL), never ZBLL-mode tags or 2-look.
+      if (row.technique === 'zbll' || row.technique === 'eo') return false;
       if (row.stage === 'oll' && !row.recovery && !row.oneLook && row.technique !== 'oll1') return false;
       if (row.stage === 'pll' && !row.recovery && !row.oneLook) return false;
     }
@@ -245,12 +259,13 @@ export function joinFullRunTurns(rows:PlanRow[]):PlanRow[] {
   const result:PlanRow[] = [];
   for (const row of rows) {
     const moves = row.moves.slice();
-    const isOneLookLL = row.stage === 'oll' && Boolean(row.oneLook);
+    const keepBefore = Boolean(row.preserveStart)
+      || (row.stage === 'oll' && (Boolean(row.oneLook) || row.technique === 'zbll'));
     while (result.length && moves.length) {
       const left = result.at(-1)!;
-      // Preserve displayed XX-Cross completion (Cross + >= 2 F2L pairs) and
-      // completed-F2L -> 1LLL boundary so replaying displayed rows keeps exact milestones.
-      if (left.xxCross || isOneLookLL) break;
+      // Preserve displayed XX-Cross, boundary-marked X-Cross, and milestones before
+      // 1LLL / ZBLL / X-Cross+ZBLL fallback OLL & PLL rows so replaying displayed rows keeps exact milestones.
+      if (left.xxCross || left.preserveBoundary || keepBefore) break;
       const merged = simplify([left.moves.at(-1)!, moves[0]!]);
       if (merged.length === 2) break;
       left.moves.pop();

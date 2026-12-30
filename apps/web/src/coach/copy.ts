@@ -471,9 +471,9 @@ export const LEARNING_TRACKS: readonly LessonTrack[] = [
     id: 'cfop-run-xcross',
     group: 'practice',
     active: true,
-    title: { vi: 'CFOP Nâng cao · X-Cross + 2LLL', en: 'Advanced CFOP · X-Cross + 2LLL' },
-    meta: { vi: '2LLL: OLL một lượt → PLL một lượt', en: '2LLL: 1-look OLL → 1-look PLL' },
-    subtitle: { vi: 'Cross kèm 1 cặp (X-Cross) và 2LLL (Two-Look Last Layer)', en: 'X-Cross (1 pair) and 2LLL (Two-Look Last Layer)' },
+    title: { vi: 'CFOP Nâng cao · X-Cross + ZBLL', en: 'Advanced CFOP · X-Cross + ZBLL' },
+    meta: { vi: 'ZBLL: xong 4 cạnh mặt trên → 1 công thức', en: 'ZBLL: oriented LL edges → 1-alg finish' },
+    subtitle: { vi: 'Cross kèm 1 cặp (X-Cross), hướng cạnh F2L cuối và ZBLL', en: 'X-Cross (1 pair), last-slot edge control, and ZBLL' },
   },
   {
     id: 'cfop-run-xxcross',
@@ -655,12 +655,12 @@ export const UI_COPY = {
     cfopHeading: 'CFOP · Thường',
     cfopHeadings: {
       standard: 'CFOP · Thường',
-      'xcross-2lll': 'CFOP Nâng cao · X-Cross + 2LLL',
+      'xcross-zbll': 'CFOP Nâng cao · X-Cross + ZBLL',
       'xxcross-1lll': 'CFOP Nâng cao · XX-Cross + 1LLL',
     } as const,
     cfopSubtitles: {
       standard: 'Mặc định: lập kế hoạch từng chặng Cross → F2L → OLL 2 bước → PLL 2 bước.',
-      'xcross-2lll': '2LLL (Two-Look Last Layer): Cross kèm 1 cặp khi khả thi, rồi OLL một lượt → PLL một lượt.',
+      'xcross-zbll': 'ZBLL: ưu tiên Cross kèm 1 cặp, hướng cạnh mặt trên ở cặp cuối rồi giải trọn tầng cuối trong 1 công thức khi đủ 4 cạnh đúng hướng (không cần đúng vị trí) và có mẫu trong kho; thiếu sẽ giải OLL rồi PLL chuẩn.',
       'xxcross-1lll': '1LLL: ưu tiên Cross kèm 2 cặp và 1 công thức cả tầng cuối khi khả thi; thiếu sẽ hạ dần về X-Cross/Cross hoặc OLL rồi PLL.',
     } as const,
     cfopNewScramble: 'Đề mới',
@@ -902,12 +902,12 @@ export const UI_COPY = {
     cfopHeading: 'CFOP · Standard',
     cfopHeadings: {
       standard: 'CFOP · Standard',
-      'xcross-2lll': 'Advanced CFOP · X-Cross + 2LLL',
+      'xcross-zbll': 'Advanced CFOP · X-Cross + ZBLL',
       'xxcross-1lll': 'Advanced CFOP · XX-Cross + 1LLL',
     } as const,
     cfopSubtitles: {
       standard: 'Default: stage-by-stage Cross → F2L → 2-look OLL → 2-look PLL.',
-      'xcross-2lll': '2LLL (Two-Look Last Layer): X-Cross (1 pair) when feasible, then 1-look OLL → 1-look PLL.',
+      'xcross-zbll': 'ZBLL: prioritizes X-Cross (1 pair), last-slot edge control, and a 1-alg ZBLL finish when all 4 top edges are oriented (regardless of permutation) and the case is in the bank; otherwise falls back to OLL then PLL.',
       'xxcross-1lll': '1LLL: prioritizes XX-Cross (2 pairs) and a 1-alg last layer when feasible; falls back to X-Cross/Cross or OLL then PLL.',
     } as const,
     cfopNewScramble: 'New scramble',

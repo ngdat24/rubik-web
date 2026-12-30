@@ -79,7 +79,7 @@ afterEach(() => {
 });
 
 describe('coach-cfop-profiles: metadata, URL/lessonId mapping, and UI copy', () => {
-  it('exposes 3 adjacent CFOP profiles in Learning Hub with explicit 2LLL & 1LLL explanations in VI and EN', () => {
+  it('exposes 3 adjacent CFOP profiles in Learning Hub with explicit ZBLL & 1LLL explanations in VI and EN', () => {
     const practiceTracks = LEARNING_TRACKS.filter(t => t.group === 'practice');
     expect(practiceTracks.map(t => t.id)).toEqual([
       CFOP_RUN_LESSON_ID,
@@ -88,27 +88,29 @@ describe('coach-cfop-profiles: metadata, URL/lessonId mapping, and UI copy', () 
     ]);
 
     expect(cfopLessonIdForProfile('standard')).toBe('cfop-run');
-    expect(cfopLessonIdForProfile('xcross-2lll')).toBe('cfop-run-xcross');
+    expect(cfopLessonIdForProfile('xcross-zbll')).toBe('cfop-run-xcross');
     expect(cfopLessonIdForProfile('xxcross-1lll')).toBe('cfop-run-xxcross');
 
     expect(cfopProfileFromLessonId('cfop-run')).toBe('standard');
-    expect(cfopProfileFromLessonId('cfop-run-xcross')).toBe('xcross-2lll');
+    expect(cfopProfileFromLessonId('cfop-run-xcross')).toBe('xcross-zbll');
     expect(cfopProfileFromLessonId('cfop-run-xxcross')).toBe('xxcross-1lll');
     expect(cfopProfileFromLessonId('cross-white-d')).toBeUndefined();
 
     expect(cfopQueryParamForProfile('standard')).toBe('cfop');
-    expect(cfopQueryParamForProfile('xcross-2lll')).toBe('cfop-xcross');
+    expect(cfopQueryParamForProfile('xcross-zbll')).toBe('cfop-xcross');
     expect(cfopQueryParamForProfile('xxcross-1lll')).toBe('cfop-xxcross');
 
     expect(cfopProfileFromQueryParam('cfop')).toBe('standard');
-    expect(cfopProfileFromQueryParam('cfop-xcross')).toBe('xcross-2lll');
+    expect(cfopProfileFromQueryParam('cfop-xcross')).toBe('xcross-zbll');
     expect(cfopProfileFromQueryParam('cfop-xxcross')).toBe('xxcross-1lll');
     expect(cfopProfileFromQueryParam('cross')).toBeUndefined();
 
     for (const lang of ['vi', 'en'] as const) {
       const c = UI_COPY[lang];
-      expect(c.cfopHeadings['xcross-2lll']).toContain('2LLL');
-      expect(c.cfopSubtitles['xcross-2lll']).toContain('Two-Look Last Layer');
+      expect(c.cfopHeadings['xcross-zbll']).toContain('X-Cross + ZBLL');
+      expect(c.cfopHeadings['xcross-zbll']).not.toContain('2LLL');
+      expect(c.cfopSubtitles['xcross-zbll']).toContain('ZBLL');
+      expect(c.cfopSubtitles['xcross-zbll']).not.toContain('1LLL');
       expect(c.cfopHeadings['xxcross-1lll']).toContain('1LLL');
       expect(c.cfopSubtitles['xxcross-1lll']).toContain('1LLL');
       expect(c.cfopSubtitles.standard).toMatch(/Cross .* F2L .* OLL .* PLL/);
@@ -125,7 +127,7 @@ describe('coach-cfop-profiles: strict solver differentiation on real Cube positi
     expect(defaultPlan).toEqual(explicitStd);
     expect(shouldJoinFullRunTurns({ full: true })).toBe(false);
     expect(shouldJoinFullRunTurns({ full: true, cfopProfile: 'standard' })).toBe(false);
-    expect(shouldJoinFullRunTurns({ full: true, cfopProfile: 'xcross-2lll' })).toBe(true);
+    expect(shouldJoinFullRunTurns({ full: true, cfopProfile: 'xcross-zbll' })).toBe(true);
     expect(shouldJoinFullRunTurns({ full: true, cfopProfile: 'xxcross-1lll' })).toBe(true);
 
     expect(matchesCFOPProfile(defaultPlan, { full: true })).toBe(true);
@@ -151,7 +153,7 @@ describe('coach-cfop-profiles: strict solver differentiation on real Cube positi
     let xxRows: PlanRow[];
     try {
       stdRows = buildLivePlan({ state: base.toString(), goal: 'pll', full: true, cfopProfile: 'standard', trainer: false });
-      xRows = buildLivePlan({ state: base.toString(), goal: 'pll', full: true, cfopProfile: 'xcross-2lll', trainer: false });
+      xRows = buildLivePlan({ state: base.toString(), goal: 'pll', full: true, cfopProfile: 'xcross-zbll', trainer: false });
       xxRows = buildLivePlan({ state: base.toString(), goal: 'pll', full: true, cfopProfile: 'xxcross-1lll', trainer: false });
     } finally {
       nowSpy.mockRestore();
@@ -164,11 +166,11 @@ describe('coach-cfop-profiles: strict solver differentiation on real Cube positi
     expect(stdRows[0]!.xxCross).toBeFalsy();
     replayAndVerify(base, stdRows);
 
-    // 2. X-Cross + 2LLL: strictly never XX-Cross and never 1LLL; valid full replay
-    expect(matchesCFOPProfile(xRows, { full: true, cfopProfile: 'xcross-2lll' })).toBe(true);
+    // 2. X-Cross + ZBLL: strictly never XX-Cross and never non-ZBLL 1LLL; valid full replay
+    expect(matchesCFOPProfile(xRows, { full: true, cfopProfile: 'xcross-zbll' })).toBe(true);
     expect(xRows[0]!.stage).toBe('cross');
     expect(xRows[0]!.xxCross).toBeFalsy();
-    expect(xRows.some(r => r.stage === 'oll' && r.oneLook)).toBe(false);
+    expect(xRows.some(r => r.stage === 'oll' && r.oneLook && r.technique !== 'zbll')).toBe(false);
     replayAndVerify(base, xRows);
 
     // 3. XX-Cross + 1LLL: genuinely finds XX-Cross (>= 2 pairs solved after Cross row!) and replays to solved
@@ -180,36 +182,51 @@ describe('coach-cfop-profiles: strict solver differentiation on real Cube positi
     replayAndVerify(base, xxRows);
   });
 
-  it('differentiates all 3 profiles on the SAME Last Layer position with a real COLL/1LLL solution', () => {
-    // COLL Sune-1 (R U' L' U R' U' L) solves this exact OLL+PLL state in 1 algorithm (1LLL),
-    // whereas canonical OLL leaves a non-skip PLL (strict 2LLL) and standard CFOP uses 2-look OLL -> 2-look PLL!
-    const llCube = new Cube(3).applyMove('z2').applyMoves(invert("R U' L' U R' U' L".split(' ')));
-    expect(detectCFOPStage(llCube.state)).toBe('oll');
+  it('differentiates all 3 profiles on the SAME Last Layer position (EO-solved ZBLL & non-EO OLLCP)', () => {
+    // 1. EO-solved COLL/ZBLL position (Niklas: R U' L' U R' U' L):
+    //    - standard -> 2-look OLL -> 2-look PLL
+    //    - xcross-zbll -> 1-alg ZBLL (technique === 'zbll')
+    //    - xxcross-1lll -> 1-alg 1LLL (oneLook === true, no zbll tag)
+    const eoCube = new Cube(3).applyMove('z2').applyMoves(invert("R U' L' U R' U' L".split(' ')));
+    expect(detectCFOPStage(eoCube.state)).toBe('oll');
 
-    const stdRows = buildLivePlan({ state: llCube.toString(), goal: 'pll', full: true, cfopProfile: 'standard', trainer: false });
-    const x2lllRows = buildLivePlan({ state: llCube.toString(), goal: 'pll', full: true, cfopProfile: 'xcross-2lll', trainer: false });
-    const xx1lllRows = buildLivePlan({ state: llCube.toString(), goal: 'pll', full: true, cfopProfile: 'xxcross-1lll', trainer: false });
+    const stdRows = buildLivePlan({ state: eoCube.toString(), goal: 'pll', full: true, cfopProfile: 'standard', trainer: false });
+    const xZbllRows = buildLivePlan({ state: eoCube.toString(), goal: 'pll', full: true, cfopProfile: 'xcross-zbll', trainer: false });
+    const xx1lllRows = buildLivePlan({ state: eoCube.toString(), goal: 'pll', full: true, cfopProfile: 'xxcross-1lll', trainer: false });
 
-    // Standard: strictly 2-look OLL -> 2-look PLL (no oneLook, no oll1, every OLL/PLL has 2-look pattern)
     expect(matchesCFOPProfile(stdRows, { full: true, cfopProfile: 'standard' })).toBe(true);
-    expect(stdRows.some(r => r.oneLook || r.technique === 'oll1')).toBe(false);
+    expect(stdRows.some(r => r.oneLook || r.technique === 'oll1' || r.technique === 'zbll')).toBe(false);
     expect(stdRows.every(r => (r.stage !== 'oll' && r.stage !== 'pll') || Boolean(r.pattern))).toBe(true);
-    replayAndVerify(llCube, stdRows);
+    replayAndVerify(eoCube, stdRows);
 
-    // X-Cross + 2LLL: strictly 1-look OLL followed by 1-look PLL (NEVER hunts 1LLL!)
-    expect(matchesCFOPProfile(x2lllRows, { full: true, cfopProfile: 'xcross-2lll' })).toBe(true);
-    expect(x2lllRows.some(r => r.stage === 'oll' && r.oneLook)).toBe(false);
-    expect(x2lllRows[0]!.stage).toBe('oll');
-    expect(x2lllRows[0]!.technique).toBe('oll1');
-    expect(x2lllRows.some(r => r.stage === 'pll' && r.oneLook)).toBe(true);
-    replayAndVerify(llCube, x2lllRows);
+    expect(matchesCFOPProfile(xZbllRows, { full: true, cfopProfile: 'xcross-zbll' })).toBe(true);
+    expect(xZbllRows).toHaveLength(1);
+    expect(xZbllRows[0]!.stage).toBe('oll');
+    expect(xZbllRows[0]!.technique).toBe('zbll');
+    expect(xZbllRows[0]!.oneLook).toBe(true);
+    expect(xZbllRows[0]!.llCaseId).toMatch(/^ZBLL /);
+    replayAndVerify(eoCube, xZbllRows);
 
-    // XX-Cross + 1LLL: recognizes and applies genuine 1-alg 1LLL!
     expect(xx1lllRows).toHaveLength(1);
     expect(xx1lllRows[0]!.stage).toBe('oll');
     expect(xx1lllRows[0]!.oneLook).toBe(true);
+    expect(xx1lllRows[0]!.technique).not.toBe('zbll');
     expect(xx1lllRows[0]!.moves.length).toBeLessThanOrEqual(7);
-    replayAndVerify(llCube, xx1lllRows);
+    replayAndVerify(eoCube, xx1lllRows);
+
+    // 2. Non-EO OLL position (OLL 45 alt: F' L' U' L U F -> 1LLL in xxcross-1lll, honest OLL->PLL fallback in xcross-zbll!)
+    const noEoCube = new Cube(3).applyMove('z2').applyMoves(invert("F' L' U' L U F".split(' ')));
+    const xNoEoRows = buildLivePlan({ state: noEoCube.toString(), goal: 'pll', full: true, cfopProfile: 'xcross-zbll', trainer: false });
+    const xxNoEoRows = buildLivePlan({ state: noEoCube.toString(), goal: 'pll', full: true, cfopProfile: 'xxcross-1lll', trainer: false });
+    expect(matchesCFOPProfile(xNoEoRows, { full: true, cfopProfile: 'xcross-zbll' })).toBe(true);
+    expect(xNoEoRows[0]!.stage).toBe('oll');
+    expect(xNoEoRows[0]!.technique).toBe('oll1');
+    expect(xNoEoRows[0]!.oneLook).toBeFalsy();
+    expect(xNoEoRows[0]!.zbllFallback).toBe('no_eo');
+    replayAndVerify(noEoCube, xNoEoRows);
+    expect(xxNoEoRows).toHaveLength(1);
+    expect(xxNoEoRows[0]!.oneLook).toBe(true);
+    replayAndVerify(noEoCube, xxNoEoRows);
   });
 
   it('honors natural skips and real progress without breaking solved layers in any profile', () => {
@@ -252,18 +269,19 @@ describe('coach-cfop-profiles: strict solver differentiation on real Cube positi
 
 describe('coach-cfop-profiles: isolation across Cách khác, refine, Ngắn hơn, and LiveGuide mode switching', () => {
   it('keeps Cách khác, refine, and pickShorterChoice strictly within the active CFOP profile', () => {
-    const llCube = new Cube(3).applyMove('z2').applyMoves(invert("R U' L' U R' U' L".split(' ')));
+    // Non-EO OLL 45 alt (F' L' U' L U F): 1LLL in xxcross-1lll, honest OLL->PLL fallback in xcross-zbll, 2-look in standard
+    const llCube = new Cube(3).applyMove('z2').applyMoves(invert("F' L' U' L U F".split(' ')));
     const state = llCube.toString();
 
     const stdReq: LiveRequest = { state, goal: 'pll', trainer: false, full: true, cfopProfile: 'standard' };
-    const xReq: LiveRequest = { state, goal: 'pll', trainer: false, full: true, cfopProfile: 'xcross-2lll' };
+    const xReq: LiveRequest = { state, goal: 'pll', trainer: false, full: true, cfopProfile: 'xcross-zbll' };
     const xxReq: LiveRequest = { state, goal: 'pll', trainer: false, full: true, cfopProfile: 'xxcross-1lll' };
 
     const stdPlan = buildLivePlanWithAlts(stdReq);
     const xPlan = buildLivePlanWithAlts(xReq);
     const xxPlan = buildLivePlanWithAlts(xxReq);
 
-    // Cách khác in standard and xcross-2lll must NEVER leak higher-tier routes
+    // Cách khác in standard and xcross-zbll must NEVER leak higher-tier or non-ZBLL 1LLL routes
     const stdAlts = buildLiveAlternatives(stdReq, stdPlan.best, 3, stdPlan.pool);
     for (const alt of stdAlts) {
       expect(matchesCFOPProfile(alt, stdReq)).toBe(true);
@@ -272,11 +290,11 @@ describe('coach-cfop-profiles: isolation across Cách khác, refine, Ngắn hơn
     const xAlts = buildLiveAlternatives(xReq, xPlan.best, 3, xPlan.pool);
     for (const alt of xAlts) {
       expect(matchesCFOPProfile(alt, xReq)).toBe(true);
-      expect(alt.some(r => r.stage === 'oll' && r.oneLook)).toBe(false);
+      expect(alt.some(r => r.stage === 'oll' && r.oneLook && r.technique !== 'zbll')).toBe(false);
       replayAndVerify(llCube, alt);
     }
 
-    // Even if a shorter 1LLL or 2LLL candidate is passed to refine/pickShorterChoice, profile guards reject it!
+    // Even if a shorter non-ZBLL 1LLL candidate is passed to refine/pickShorterChoice, profile guards reject it!
     expect(xxPlan.best[0]!.oneLook).toBe(true);
     expect(moveCount(xxPlan.best)).toBeLessThan(moveCount(stdPlan.best));
     expect(moveCount(xxPlan.best)).toBeLessThan(moveCount(xPlan.best));
@@ -308,7 +326,7 @@ describe('coach-cfop-profiles: isolation across Cách khác, refine, Ngắn hơn
     });
 
     const stdRows = buildLivePlan(makeReq('standard'));
-    const xRows = buildLivePlan(makeReq('xcross-2lll'));
+    const xRows = buildLivePlan(makeReq('xcross-zbll'));
     const xxRows = buildLivePlan(makeReq('xxcross-1lll'));
 
     // Start in xxcross-1lll
@@ -319,18 +337,18 @@ describe('coach-cfop-profiles: isolation across Cách khác, refine, Ngắn hơn
     expect(guide.rows).toHaveLength(1);
     expect(guide.rows[0]!.oneLook).toBe(true);
 
-    // Rapid switch to standard while xcross-2lll is transiently in-flight -> stale xcross reply must be ignored!
-    guide.sync(makeReq('xcross-2lll'), false);
+    // Rapid switch to standard while xcross-zbll is transiently in-flight -> stale xcross reply must be ignored!
+    guide.sync(makeReq('xcross-zbll'), false);
     vi.advanceTimersByTime(1);
     const xJobId = posted.at(-1)!.id;
-    expect(posted.at(-1)!.request.cfopProfile).toBe('xcross-2lll');
+    expect(posted.at(-1)!.request.cfopProfile).toBe('xcross-zbll');
 
     guide.sync(makeReq('standard'), false);
     vi.advanceTimersByTime(1);
     expect(guide.rows).toEqual([]);
     expect(guide.shorterOffer).toBeUndefined();
 
-    // Late reply from xcross-2lll arrives after switching to standard -> discarded and drains latest standard job!
+    // Late reply from xcross-zbll arrives after switching to standard -> discarded and drains latest standard job!
     reply({ id: xJobId, kind: 'plan', rows: xRows, pool: [xRows] });
     expect(guide.rows).toEqual([]);
     expect(posted.at(-1)!.request.cfopProfile).toBe('standard');
@@ -342,8 +360,8 @@ describe('coach-cfop-profiles: isolation across Cách khác, refine, Ngắn hơn
     expect(guide.rows.some(r => r.oneLook || r.technique === 'oll1')).toBe(false);
   });
 
-  it('preserves strict 2LLL / 1LLL across locked explicitSlot, restoreSlots recovery, prefix, and Cách khác on OLL & PLL', () => {
-    // 1. Locked slot (explicitSlot) + focused pool on an F2L position in xcross-2lll and xxcross-1lll
+  it('preserves strict ZBLL / 1LLL across locked explicitSlot, restoreSlots recovery, prefix, and Cách khác on OLL & PLL', () => {
+    // 1. Locked slot (explicitSlot) + focused pool on an F2L position in xcross-zbll and xxcross-1lll
     const f2lCube = new Cube(3)
       .applyMove('z2')
       .applyMoves("R U R' U' F' U F U' L' U L U2 R U2 R' U' R U R'");
@@ -353,7 +371,7 @@ describe('coach-cfop-profiles: isolation across Cách khác, refine, Ngắn hơn
     expect(open.length).toBeGreaterThanOrEqual(2);
     const lockedSlot = open[0]!.id;
 
-    for (const cfopProfile of ['xcross-2lll', 'xxcross-1lll'] as const) {
+    for (const cfopProfile of ['xcross-zbll', 'xxcross-1lll'] as const) {
       const slotReq: LiveRequest = {
         state: f2lCube.toString(),
         goal: 'pll',
@@ -390,22 +408,22 @@ describe('coach-cfop-profiles: isolation across Cách khác, refine, Ngắn hơn
       expect(recovered[0]!.goal).toBe(lockedSlot);
       expect(recovered[0]!.recovery).toBe(true);
       expect(matchesCFOPProfile(recovered, restoreReq)).toBe(true);
-      if (cfopProfile === 'xcross-2lll') {
-        expect(recovered.some(r => r.stage === 'oll' && r.oneLook)).toBe(false);
-        expect(recovered.filter(r => r.stage === 'oll').every(r => r.technique === 'oll1')).toBe(true);
+      if (cfopProfile === 'xcross-zbll') {
+        expect(recovered.some(r => r.stage === 'oll' && r.oneLook && r.technique !== 'zbll')).toBe(false);
+        expect(recovered.filter(r => r.stage === 'oll').every(r => r.technique === 'zbll' || r.technique === 'oll1')).toBe(true);
         expect(recovered.filter(r => r.stage === 'pll').every(r => r.oneLook === true)).toBe(true);
       }
       replayAndVerify(f2lCube, recovered);
     }
 
-    // 3. Mid-sequence prefix keeps exact first row and finishes subsequent LL in strict 2LLL
+    // 3. Mid-sequence prefix keeps exact first row and finishes subsequent LL in strict xcross-zbll
     const prefixCube = new Cube(3).applyMove('z2').applyMoves(invert("R U' L' U R' U' L".split(' ')));
     const prefixReq: LiveRequest = {
       state: prefixCube.toString(),
       goal: 'pll',
       trainer: false,
       full: true,
-      cfopProfile: 'xcross-2lll',
+      cfopProfile: 'xcross-zbll',
       prefix: { stage: 'oll', moves: ['R', 'U', "R'", 'U', 'R', 'U2', "R'"], technique: 'oll1' },
     };
     const withPrefix = buildLivePlan(prefixReq);
@@ -414,9 +432,9 @@ describe('coach-cfop-profiles: isolation across Cách khác, refine, Ngắn hơn
     expect(matchesCFOPProfile(withPrefix, prefixReq)).toBe(true);
     replayAndVerify(prefixCube, withPrefix);
 
-    // 4. Cách khác on OLL and PLL in xcross-2lll & xxcross-1lll must NEVER pad with 2-look OLL/PLL!
+    // 4. Cách khác on OLL and PLL in xcross-zbll & xxcross-1lll must NEVER pad with 2-look OLL/PLL!
     const pllCube = new Cube(3).applyMove('z2').applyMoves("R U R' U' R' F R2 U' R' U' R U R' F'");
-    for (const cfopProfile of ['xcross-2lll', 'xxcross-1lll'] as const) {
+    for (const cfopProfile of ['xcross-zbll', 'xxcross-1lll'] as const) {
       const pllReq: LiveRequest = { state: pllCube.toString(), goal: 'pll', trainer: false, full: true, cfopProfile };
       const pllBuilt = buildLivePlanWithAlts(pllReq);
       expect(matchesCFOPProfile(pllBuilt.best, pllReq)).toBe(true);
@@ -438,11 +456,11 @@ describe('coach-cfop-profiles: isolation across Cách khác, refine, Ngắn hơn
       }
     }
 
-    // 5. matchesCFOPProfile rejects 2-look OLL/PLL downgrade candidates in xcross-2lll and xxcross-1lll
+    // 5. matchesCFOPProfile rejects 2-look OLL/PLL downgrade candidates in xcross-zbll and xxcross-1lll
     const twoLookOllRow: PlanRow = { stage: 'oll', pattern: 'corner_sune', moves: ['R', 'U', "R'", 'U', 'R', 'U2', "R'"] };
     const twoLookPllRow: PlanRow = { stage: 'pll', pattern: 'edge_ua', moves: ['R', "U'", 'R', 'U', 'R', 'U', 'R', "U'", "R'", "U'", 'R2'] };
-    expect(matchesCFOPProfile([twoLookOllRow], { full: true, cfopProfile: 'xcross-2lll' })).toBe(false);
-    expect(matchesCFOPProfile([twoLookPllRow], { full: true, cfopProfile: 'xcross-2lll' })).toBe(false);
+    expect(matchesCFOPProfile([twoLookOllRow], { full: true, cfopProfile: 'xcross-zbll' })).toBe(false);
+    expect(matchesCFOPProfile([twoLookPllRow], { full: true, cfopProfile: 'xcross-zbll' })).toBe(false);
     expect(matchesCFOPProfile([twoLookOllRow], { full: true, cfopProfile: 'xxcross-1lll' })).toBe(false);
     expect(matchesCFOPProfile([twoLookPllRow], { full: true, cfopProfile: 'xxcross-1lll' })).toBe(false);
     expect(matchesCFOPProfile([twoLookOllRow, twoLookPllRow], { full: true, cfopProfile: 'standard' })).toBe(true);

@@ -518,6 +518,11 @@ export function explainPlanRow(
         ? `Sledgehammer / Edge Control: vừa chèn cặp ${slotTag} vừa điều khiển hướng cạnh tầng trên cho OLL thuận lợi hơn.`
         : `Sledgehammer / Edge Control: inserts ${slotTag} while orienting top-layer edges for a cleaner OLL.`) + note;
     }
+    if (row.technique === 'eo') {
+      return (vi
+        ? `Edge Control: chèn cặp cuối ${slotTag} đồng thời định hướng cả 4 cạnh tầng trên (không cần đúng vị trí) để vào thẳng ZBLL.`
+        : `Edge Control: inserts the last pair ${slotTag} while orienting all 4 top edges (regardless of permutation) to set up ZBLL.`) + note;
+    }
 
     const rec = recognizeF2L(cube.state, targetCenter);
     if (!rec.crossSolved) {
@@ -569,6 +574,12 @@ export function explainPlanRow(
   }
 
   if (row.stage === 'oll') {
+    if (row.technique === 'zbll') {
+      const zbllTag = row.llCaseId || 'ZBLL';
+      return (vi
+        ? `${zbllTag}: cả 4 cạnh mặt trên đã đúng hướng (tạo dấu cộng, chưa cần đúng vị trí); công thức một lượt này giải trọn tầng cuối mà không cần thêm PLL.`
+        : `${zbllTag}: all 4 top edges are oriented (regardless of permutation); this single algorithm solves the entire last layer with no PLL needed.`) + note;
+    }
     const idLabel = row.llCaseId ? formatLLIdentity(row.llCaseId, lang) : '';
     if (row.oneLook) {
       return (vi
@@ -576,6 +587,16 @@ export function explainPlanRow(
         : `1LLL${idLabel ? ` (${idLabel})` : ''}: one-look algorithm that orients the top face and solves the entire last layer.`) + note;
     }
     if (row.technique === 'oll1' || (row.llCaseId && !row.pattern)) {
+      if (row.zbllFallback === 'no_eo') {
+        return (vi
+          ? `OLL một lượt${idLabel ? ` (${idLabel})` : ''}: chưa đủ 4 cạnh mặt trên đúng hướng (EO) cho ZBLL nên giải OLL rồi PLL chuẩn.`
+          : `1-look OLL${idLabel ? ` (${idLabel})` : ''}: top edges are not all oriented for ZBLL yet, so solve OLL then PLL.`) + note;
+      }
+      if (row.zbllFallback === 'unmapped') {
+        return (vi
+          ? `OLL một lượt${idLabel ? ` (${idLabel})` : ''}: 4 cạnh mặt trên đã đúng hướng nhưng mẫu ZBLL này chưa có trong kho hiện tại, nên giải OLL rồi PLL chuẩn.`
+          : `1-look OLL${idLabel ? ` (${idLabel})` : ''}: top edges are oriented, but this ZBLL case is outside the current bank, so solve OLL then PLL.`) + note;
+      }
       return (vi
         ? `OLL một lượt${idLabel ? ` (${idLabel})` : ''}: lật toàn bộ mặt trên đồng màu trong một công thức, giữ nguyên F2L.`
         : `1-look OLL${idLabel ? ` (${idLabel})` : ''}: orients the entire top face in one algorithm while preserving F2L.`) + note;
