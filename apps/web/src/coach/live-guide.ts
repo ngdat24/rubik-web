@@ -26,9 +26,26 @@ function goalKey(request: LiveRequest) {
   return JSON.stringify([request.goal, request.fourPairs, request.full, request.trainer]);
 }
 
+function cloneRows(rows: readonly PlanRow[]): PlanRow[] {
+  return rows.map(row => ({ ...row, moves: row.moves.slice() }));
+}
+
 function cloneAnchors(anchors: readonly Anchor[]): Anchor[] {
   return anchors.map(a => ({state: a.state, rows: a.rows, movesSince: a.movesSince.slice(), scope: a.scope}));
 }
+
+export type AltNotice = 'none' | 'mid_sequence' | 'failed';
+
+type WorkerJob =
+  | { id: number; kind: 'plan'; request: LiveRequest; apply: (rows: PlanRow[] | null) => void }
+  | { id: number; kind: 'alternatives'; request: LiveRequest; currentRows: PlanRow[]; apply: (alts: PlanRow[][] | null) => void };
+
+type WorkerOutbound = {
+  id: number;
+  kind?: 'plan' | 'alternatives';
+  rows?: PlanRow[] | null;
+  alternatives?: PlanRow[][] | null;
+};
 
 function label(row:PlanRow, lang:CoachLang, trainer:boolean) {
   const crossName = row.xxCross ? 'XX-Cross' : row.xCross ? 'X-Cross' : 'Cross';
@@ -85,16 +102,34 @@ export class LiveGuide {
     goalScope:string;
     anchors:Anchor[];
     completedSlot?:string;
+    altRing:PlanRow[][];
+    altIndex:number;
+    altState:string;
+    altScope:string;
+    altLoaded:boolean;
   }[] = [];
   private played:string[] = [];
   private continued = false;
   private anchors:Anchor[] = [];
+  private altRing:PlanRow[][] = [];
+  private altIndex = 0;
+  private altState = '';
+  private altScope = '';
+  private altLoaded = false;
+  private altLoading = false;
+  private altNotice: AltNotice | undefined;
 
   get following() { return this.played.length > 0; }
 
   get lockedStage():CFOPStep | undefined {
     return this.rows.length && (this.played.length > 0 || this.continued) ? this.rows[0]!.stage : undefined;
   }
+
+  get altCount(): number { return this.altRing.length; }
+  get altPosition(): number { return this.altIndex; }
+  get isAltLoading(): boolean { return this.altLoading; }
+  get altExhausted(): boolean { return this.altLoaded && this.altRing.length <= 1; }
+  get altStatusNotice(): AltNotice | undefined { return this.altNotice; }
 
   get queue():PlanRow[] {
     const first = this.rows[0];
@@ -104,8 +139,8 @@ export class LiveGuide {
 
   private worker?:Worker;
   private workerBusy = false;
-  private activeJob: { id:number; apply:(rows:PlanRow[]|null)=>void } | undefined;
-  private pendingJob: { id:number; request:LiveRequest; apply:(rows:PlanRow[]|null)=>void } | undefined;
+  private activeJob: WorkerJob | undefined;
+  private pendingJob: WorkerJob | undefined;
   private seq = 0;
   private timer = 0;
   private key = '';
@@ -116,6 +151,26 @@ export class LiveGuide {
   private painted = '';
 
   constructor(private onChange:()=>void) {}
+
+  private clearAlternatives() {
+    this.altRing = [];
+    this.altIndex = 0;
+    this.altState = '';
+    this.altScope = '';
+    this.altLoaded = false;
+    this.altLoading = false;
+    this.altNotice = undefined;
+  }
+
+  /** Cancel any in-flight alternative search (e.g., when switching to Try Solo / Spot Piece). */
+  cancelAlternatives() {
+    if (this.altLoading) {
+      this.seq++;
+      this.pendingJob = undefined;
+    }
+    this.altLoading = false;
+    this.altNotice = undefined;
+  }
 
   private rememberAnchor(state:string, rows:PlanRow[], scope:string) {
     if (!state || !rows.length || !scope) return;
@@ -132,7 +187,7 @@ export class LiveGuide {
     this.pendingJob = undefined;
   }
 
-  private sendToWorker(job:{ id:number; request:LiveRequest; apply:(rows:PlanRow[]|null)=>void }) {
+  private sendToWorker(job: WorkerJob) {
     const fail = () => {
       const current = this.activeJob;
       const queued = this.pendingJob;
@@ -141,20 +196,28 @@ export class LiveGuide {
         // Error happened on a superseded job: immediately dispatch the latest pending job on a fresh worker.
         this.sendToWorker(queued);
       } else if (current && current.id === this.seq) {
-        this.failed = true;
-        this.onChange();
+        if (current.kind === 'alternatives') {
+          current.apply(null);
+        } else {
+          this.failed = true;
+          this.onChange();
+        }
       }
     };
     try {
       const worker = this.worker ??= new Worker(new URL('./live-worker.ts',import.meta.url),{type:'module'});
-      worker.onmessage = ({data}:MessageEvent<{id:number;rows:PlanRow[]|null}>) => {
+      worker.onmessage = ({data}:MessageEvent<WorkerOutbound>) => {
         const finished = this.activeJob;
         // Ignore stray/stale messages that do not match the currently active job.
         if (!finished || data.id !== finished.id) return;
         this.workerBusy = false;
         this.activeJob = undefined;
         if (data.id === this.seq) {
-          finished.apply(data.rows);
+          if (finished.kind === 'alternatives') {
+            finished.apply(data.alternatives ?? null);
+          } else {
+            finished.apply(data.rows ?? null);
+          }
         }
         // Drain at most ONE latest pending job (prevents FIFO backlog during rapid bursts).
         const next = this.pendingJob;
@@ -165,14 +228,96 @@ export class LiveGuide {
       };
       worker.onerror = worker.onmessageerror = fail;
       this.workerBusy = true;
-      this.activeJob = { id: job.id, apply: job.apply };
-      worker.postMessage({ id: job.id, request: job.request });
+      this.activeJob = job;
+      if (job.kind === 'alternatives') {
+        worker.postMessage({ id: job.id, kind: 'alternatives', request: job.request, currentRows: job.currentRows });
+      } else {
+        worker.postMessage({ id: job.id, request: job.request });
+      }
     } catch {
       this.terminateWorker();
       if (job.id === this.seq) {
-        this.failed = true;
+        if (job.kind === 'alternatives') {
+          job.apply(null);
+        } else {
+          this.failed = true;
+          this.onChange();
+        }
+      }
+    }
+  }
+
+  /**
+   * Cycle through verified, genuinely distinct alternatives for the current cube state,
+   * preserving the exact original optimal route at index 0 so cycling returns to it cleanly.
+   */
+  cycleAlternative(request: LiveRequest, blockedReason?: 'mid_sequence') {
+    if (blockedReason === 'mid_sequence' || this.following || this.rows[0]?.recovery || !this.rows.length) {
+      this.altNotice = 'mid_sequence';
+      this.onChange();
+      return;
+    }
+    const scope = scopeKey(request);
+    if (this.altLoaded && this.altState === request.state && this.altScope === scope) {
+      if (this.altRing.length > 1) {
+        this.altIndex = (this.altIndex + 1) % this.altRing.length;
+        this.rows = cloneRows(this.altRing[this.altIndex]!);
+        this.altNotice = undefined;
+        this.rememberAnchor(request.state, this.rows, this.goalScope || goalKey(request));
+        this.onChange();
+      } else {
+        this.altNotice = 'none';
         this.onChange();
       }
+      return;
+    }
+    if (this.altLoading && this.altState === request.state && this.altScope === scope) {
+      return;
+    }
+
+    const original = cloneRows(this.rows);
+    const id = ++this.seq;
+    this.altState = request.state;
+    this.altScope = scope;
+    this.altLoaded = false;
+    this.altLoading = true;
+    this.altNotice = undefined;
+    this.onChange();
+
+    const job: WorkerJob = {
+      id,
+      kind: 'alternatives',
+      request,
+      currentRows: original,
+      apply: (alts) => {
+        if (id !== this.seq || this.state !== request.state || this.scope !== scope) return;
+        this.altLoading = false;
+        if (!alts) {
+          this.altNotice = 'failed';
+          this.onChange();
+          return;
+        }
+        this.altLoaded = true;
+        if (alts.length > 0) {
+          this.altRing = [original, ...alts.map(cloneRows)];
+          this.altIndex = 1;
+          this.rows = cloneRows(this.altRing[1]!);
+          this.altNotice = undefined;
+          this.rememberAnchor(request.state, this.rows, this.goalScope || goalKey(request));
+        } else {
+          this.altRing = [original];
+          this.altIndex = 0;
+          this.rows = original;
+          this.altNotice = 'none';
+        }
+        this.onChange();
+      },
+    };
+
+    if (this.workerBusy) {
+      this.pendingJob = job;
+    } else {
+      this.sendToWorker(job);
     }
   }
 
@@ -194,6 +339,7 @@ export class LiveGuide {
     this.played = [];
     this.continued = false;
     this.failed = false;
+    this.clearAlternatives();
   }
 
   clearAnchors() {
@@ -214,6 +360,11 @@ export class LiveGuide {
     const prevGoalScope = this.goalScope;
     const prevContinued = this.continued;
     const prevAnchors = cloneAnchors(this.anchors);
+    const prevAltRing = this.altRing.map(cloneRows);
+    const prevAltIndex = this.altIndex;
+    const prevAltState = this.altState;
+    const prevAltScope = this.altScope;
+    const prevAltLoaded = this.altLoaded;
     const tail = before && rows.length ? followRoute(before,rows,move,after) : undefined;
     const completedSlot = tail && tail.length < rows.length && head?.stage === 'f2l' ? head.goal : undefined;
     this.past.push({
@@ -225,6 +376,11 @@ export class LiveGuide {
       goalScope: prevGoalScope,
       anchors: prevAnchors,
       ...(completedSlot ? {completedSlot} : {}),
+      altRing: prevAltRing,
+      altIndex: prevAltIndex,
+      altState: prevAltState,
+      altScope: prevAltScope,
+      altLoaded: prevAltLoaded,
     });
 
     const legal = Boolean(before && Cube.fromString(before).applyMove(move).toString() === after);
@@ -272,6 +428,11 @@ export class LiveGuide {
       this.scope = old.scope;
       this.goalScope = old.goalScope;
       this.anchors = cloneAnchors(old.anchors);
+      this.altRing = old.altRing.map(cloneRows);
+      this.altIndex = old.altIndex;
+      this.altState = old.altState;
+      this.altScope = old.altScope;
+      this.altLoaded = old.altLoaded;
     } else {
       this.anchors = [];
     }
@@ -308,6 +469,7 @@ export class LiveGuide {
     this.continued = false;
     this.failed = false;
     this.pendingJob = undefined;
+    this.clearAlternatives();
     const id = ++this.seq;
     const candidateAnchors = cloneAnchors(this.anchors);
     const delay = request.full || request.fourPairs ? 25 : 15;
@@ -358,7 +520,7 @@ export class LiveGuide {
         this.onChange();
       };
 
-      const job = { id, request: payload, apply };
+      const job: WorkerJob = { id, kind: 'plan', request: payload, apply };
       if (this.workerBusy) {
         // Coalesce: keep ONLY the latest pending request so rapid bursts never build a FIFO backlog.
         this.pendingJob = job;

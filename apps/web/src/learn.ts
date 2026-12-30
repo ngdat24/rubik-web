@@ -1,7 +1,7 @@
 import { f2lNumber } from './coach/f2l-cases.js';
 import { lastLayerName, pllDrillNames, slotCode } from './coach/case-names.js';
 import { LiveGuide } from './coach/live-guide.js';
-import type { PlanRow } from './coach/live-route.js';
+import type { LiveRequest, PlanRow } from './coach/live-route.js';
 import {
   formatLLVisibleMoves, formatRecoveryStatus, formatViewMove, viewFacesKey,
 } from './coach/view-notation.js';
@@ -694,6 +694,9 @@ function syncViewNotation(faces: ViewFaces): void {
   if (lessonReady) guide.paint(lang, showPlan, false, finished, false, undefined, faces);
   if (finished) return;
   const statusBox = el('coach-status');
+  if (showPlan && guide.altStatusNotice) {
+    return;
+  }
   if (showPlan && guide.rows[0]?.recovery) {
     const row = guide.rows[0];
     statusBox.textContent = formatRecoveryStatus(row.stage, row.moves[0]!, lang, faces);
@@ -1133,15 +1136,14 @@ function renderCFOPSummary(visible: boolean): void {
 
 function renderAlternativeLabel(): void {
   const c = copy();
-  const isF2L = isF2LLesson(lessonKind);
-  const isOLL = lessonKind === 'oll';
-  const isPLL = lessonKind === 'pll';
-  const ringLen = isPLL ? pllAltRing.length : isOLL ? ollAltRing.length : isF2L ? f2lAltRing.length : stepRing.length;
-  const ringPos = isPLL ? pllAltIndex : isOLL ? ollAltIndex : isF2L ? f2lAltIndex : ringIndex;
-  button('coach-alt').textContent = ringLen > 1
-    ? c.altBtnCount(ringPos + 1, ringLen)
-    : c.altBtn;
-
+  const btn = button('coach-alt');
+  if (guide.isAltLoading) {
+    btn.textContent = c.altBtnLoading;
+  } else if (guide.altCount > 1) {
+    btn.textContent = c.altBtnCount(guide.altPosition + 1, guide.altCount);
+  } else {
+    btn.textContent = c.altBtn;
+  }
 }
 
 function resolveCurrentVisuals(cube: Cube, finished: boolean) {
@@ -1414,7 +1416,7 @@ function guidedPrefix(): PlanRow | undefined {
   if (lessonKind === 'cross' && currentStep && explicitAltActive) return {stage:'cross',moves:currentStep.moves};
 }
 
-function updateGuide(cube:Cube, finished:boolean, faces:ViewFaces = readViewFaces()) {
+function buildLiveRequest(cube: Cube): LiveRequest {
   const prefix = !llTrainer && assistance >= 1 ? guidedPrefix() : undefined;
   const goal = llTrainer ? llKind : fullRun ? 'pll' : lessonKind === 'f2l-four' ? 'f2l' : lessonKind;
   const inF2L = !llTrainer && (isF2LLesson(lessonKind) || (fullRun && cfopStage === 'f2l'));
@@ -1433,17 +1435,21 @@ function updateGuide(cube:Cube, finished:boolean, faces:ViewFaces = readViewFace
       slot = selectedF2LSlotId;
     }
   }
-  guide.sync({
+  return {
     state: cube.toString(),
     goal,
     trainer: llTrainer,
     full: fullRun,
     fourPairs: lessonKind === 'f2l-four',
-    ...(prefix ? {prefix} : {}),
-    ...(slot ? {slot} : {}),
-    ...(explicitSlot ? {explicitSlot: true} : {}),
-    ...(restoreSlots.length ? {restoreSlots} : {}),
-  }, finished);
+    ...(prefix ? { prefix } : {}),
+    ...(slot ? { slot } : {}),
+    ...(explicitSlot ? { explicitSlot: true } : {}),
+    ...(restoreSlots.length ? { restoreSlots } : {}),
+  };
+}
+
+function updateGuide(cube:Cube, finished:boolean, faces:ViewFaces = readViewFaces()) {
+  guide.sync(buildLiveRequest(cube), finished);
   const guessing = llTrainer && canGuessLLRound(llMode,llRound);
   guide.paint(lang,llTrainer ? Boolean(llRound) : showPlan,llTrainer,finished,guessing,undefined,faces);
 }
@@ -1511,17 +1517,10 @@ function renderState(): void {
     button('level-2').disabled = true;
   }
 
-  const prereqBlocked = (isF2L && !crossDone) || (isOLL && !f2lDone) || (isPLL && !pllReady);
-  const altExhausted = isPLL
-    ? (pllAltLoadedForRev === revision && pllAltRing.length <= 1)
-    : isOLL
-      ? (ollAltLoadedForRev === revision && ollAltRing.length <= 1)
-      : isF2L
-        ? (f2lAltLoadedForRev === revision && f2lAltRing.length <= 1)
-        : (altLoadedForRev === revision && stepRing.length <= 1);
-  const canShowAlt = !finished && (showPlan || assistance >= 1) && !prereqBlocked && !guide.rows[0]?.recovery && !altExhausted;
+  const canShowAlt = !finished && (showPlan || assistance >= 1) && !guide.altExhausted;
   const altBtn = button('coach-alt');
   altBtn.hidden = !canShowAlt;
+  altBtn.disabled = busy || Boolean(demo) || !guide.rows.length || guide.isAltLoading;
 
   const lastMove = lastPlayerMove();
   const hasPlayerMoves = Boolean(lastMove) && !demo;
@@ -1559,6 +1558,9 @@ function renderState(): void {
     statusText = guide.failed ? c.statusPlanFailed : c.statusAnalyzing;
     if (guide.failed) statusBox.dataset.tone = 'warn';
     retryWrap.hidden = !guide.failed;
+  } else if (showPlan && guide.altStatusNotice === 'mid_sequence') {
+    statusText = c.altMidSequence;
+    statusBox.dataset.tone = 'warn';
   } else if (showPlan && guide.rows[0]?.recovery) {
     const row = guide.rows[0];
     statusText = formatRecoveryStatus(row.stage, row.moves[0]!, lang, faces);
@@ -1581,7 +1583,10 @@ function renderState(): void {
   } else if (lastStatus === 'unsupported') {
     statusText = c.statusUnsupported;
     statusBox.dataset.tone = 'warn';
-  } else if (noAltNotice) {
+  } else if (showPlan && guide.altStatusNotice === 'failed') {
+    statusText = c.statusPlanFailed;
+    statusBox.dataset.tone = 'warn';
+  } else if (noAltNotice || (showPlan && guide.altStatusNotice === 'none')) {
     statusText = c.altNone;
   } else if (showPlan && guide.rows.length > 0) {
     statusText = explainPlanRow(guide.rows[0], cube, lang, faces, targetCenter, frontCenter);
@@ -2570,6 +2575,7 @@ async function setAssistanceLevel(level: 0 | 1 | 2): Promise<void> {
   assistance = level;
   if (level === 0) {
     client.cancel();
+    guide.cancelAlternatives();
     explicitAltActive = false;
     noAltNotice = false;
     renderState();
@@ -2577,6 +2583,9 @@ async function setAssistanceLevel(level: 0 | 1 | 2): Promise<void> {
   }
   bumpAssistance(level);
   noAltNotice = false;
+  if (level === 1) {
+    guide.cancelAlternatives();
+  }
   if (level === 2) {
     client.cancel();
     lastStatus = 'idle';
@@ -3046,67 +3055,27 @@ button('level-1').onclick = () => { void setAssistanceLevel(1); };
 button('level-2').onclick = () => { void setAssistanceLevel(2); };
 button('coach-demo').onclick = () => { void startDemo(); };
 
-button('coach-alt').onclick = async () => {
+button('coach-alt').onclick = () => {
   if (demo || renderer.isAnimating || !controller.inputEnabled) return;
+  if (!showPlan && assistance === 0) return;
+  const cube = controller.cube;
+  if (isLessonFinished(cube) || !guide.rows.length || guide.isAltLoading) return;
   showPlan = true;
-  if (assistance < 1) assistance = 1;
-  bumpAssistance(1);
-  if (lessonKind === 'pll') {
-    if (pllAltLoadedForRev === revision && pllAltRing.length > 1 && pllAltBaseCube) {
-      pllAltIndex = (pllAltIndex + 1) % pllAltRing.length;
-      pllPlan = createPLLPlanState(pllAltRing[pllAltIndex]!, pllAltBaseCube);
-      explicitAltActive = true;
-      noAltNotice = false;
-      peekReturnPose = undefined;
-      renderState();
-      return;
-    }
-    peekReturnPose = undefined;
-    await requestPLLAnalysis('alternative');
-    return;
-  }
-  if (lessonKind === 'oll') {
-    if (ollAltLoadedForRev === revision && ollAltRing.length > 1 && ollAltBaseCube) {
-      ollAltIndex = (ollAltIndex + 1) % ollAltRing.length;
-      ollPlan = createOLLPlanState(ollAltRing[ollAltIndex]!, ollAltBaseCube);
-      explicitAltActive = true;
-      noAltNotice = false;
-      peekReturnPose = undefined;
-      renderState();
-      return;
-    }
-    peekReturnPose = undefined;
-    await requestOLLAnalysis('alternative');
-    return;
-  }
-  if (isF2LLesson(lessonKind)) {
-    if (f2lAltLoadedForRev === revision && f2lAltRing.length > 1 && f2lAltBaseCube) {
-      f2lAltIndex = (f2lAltIndex + 1) % f2lAltRing.length;
-      f2lPlan = createF2LPlanState(f2lAltRing[f2lAltIndex]!, f2lAltBaseCube);
-      explicitAltActive = true;
-      noAltNotice = false;
-      peekReturnPose = undefined;
-      renderState();
-      return;
-    }
-    peekReturnPose = undefined;
-    const altSlot = explicitF2LSlotId ?? (guide.rows[0]?.stage === 'f2l' ? guide.rows[0].goal : selectedF2LSlotId);
-    await requestF2LAnalysis('alternative', altSlot);
-    return;
-  }
-  // If ring is already loaded for this revision, cycle immediately like a circular queue.
-  if (altLoadedForRev === revision && stepRing.length > 1) {
-    ringIndex = (ringIndex + 1) % stepRing.length;
-    currentStep = stepRing[ringIndex];
-    pickedGoal = currentStep?.goal;
-    explicitAltActive = true;
-    noAltNotice = false;
-    peekReturnPose = undefined;
-    renderState();
-    return;
-  }
+  if (assistance < 2) assistance = 2;
+  bumpAssistance(2);
+  client.cancel();
+  explicitAltActive = false;
+  noAltNotice = false;
   peekReturnPose = undefined;
-  await requestAnalysis('alternative');
+  const isF2L = isF2LLesson(lessonKind);
+  const f2lRec = isF2L ? recognizeF2L(cube.state, targetCenter) : undefined;
+  const ollRec = lessonKind === 'oll' ? recognizeOLL(cube.state, targetCenter, frontCenter) : undefined;
+  const pllRec = lessonKind === 'pll' ? recognizePLL(cube.state, targetCenter, frontCenter) : undefined;
+  const prereqBlocked = (isF2L && !f2lRec?.crossSolved)
+    || (lessonKind === 'oll' && !ollRec?.f2lSolved)
+    || (lessonKind === 'pll' && !(pllRec?.f2lSolved && pllRec?.ollSolved));
+  const blocked = prereqBlocked || guide.following || Boolean(guide.rows[0]?.recovery);
+  guide.cycleAlternative(buildLiveRequest(cube), blocked ? 'mid_sequence' : undefined);
 };
 
 button('coach-retry').onclick = () => {

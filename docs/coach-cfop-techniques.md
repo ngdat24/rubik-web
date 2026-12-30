@@ -232,11 +232,46 @@ Mục tiêu của đợt này là triệt tiêu triệt để lỗi lệch ngu�
 - Ở chế độ `Tìm viên (level-1)` khi người dùng tự xoay giữa chừng một công thức OLL/PLL mà không bật `Chỉ nước`, hệ thống vẫn giữ hành vi bảo vệ không lộ nước đi; lời giải thích chi tiết chỉ mở khi bật `Chỉ nước (level-2)`.
 - Khi người dùng chọn `Cách khác`, `LiveGuide` vẫn dùng phương án thay thế từ `CoachClient` (2-look / 1-pair) như thiết kế sẵn; mở rộng nguồn `Cách khác` sang nhiều biến thể 1-look/nâng cao hơn là việc của đợt sau.
 
-### 5.3. Đang làm
-- Hoàn tất bàn giao Đợt 3 (`feat/coach-guidance-sync`) sang Codex review (`REVIEW_READONLY`), Pre-Push Gate và merge lên `main`.
+### 5.3. Đã làm (Đợt 4 — `Cách khác` giữ tuyến gốc & đổi cách giải linh hoạt trên 6 chế độ, nhánh `feat/coach-live-alternatives`)
+Mục tiêu của đợt này là thay thế luồng `Cách khác` cũ qua `CoachClient` (vốn tách rời `LiveGuide`, dễ trả trùng công thức đang hiển thị và làm mất lộ trình tối ưu gốc khi xoay vòng) bằng cơ chế `Cách khác` chạy trực tiếp trong Worker của `LiveGuide`:
 
-### 5.4. Sẽ làm (các đợt tiếp theo)
-1. **Mở rộng tốc độ & độ mượt khi gõ nhanh ở bài CFOP:** Cân nhắc cắt sớm theo ngân sách thời gian trong `buildLivePlan` hoặc tìm kiếm 2 pha khi đo thực tế trên máy yếu.
-2. **Mở rộng `Cách khác` cho kỹ thuật nâng cao & highlight khe mượn:** Cho phép chuyển đổi nhiều phương án tối ưu (ví dụ đổi giữa chèn thường và Keyhole/Pseudoslot) và cân nhắc hiển thị chú thích trực quan hơn cho khe mượn nếu cần.
+1. **Bộ sinh phương án thay thế xác minh 100% bằng `Cube` replay ([`live-alternatives.ts`](../apps/web/src/coach/live-alternatives.ts)):**
+   - So sánh mọi ứng viên với **chính dãy nước đang hiển thị** (sau `joinFullRunTurns` ở CFOP) ở cả toàn chuỗi lẫn bước đầu để loại bỏ tuyệt đối phương án trùng lặp.
+   - Tận dụng các bộ giải sẵn có trên từng chế độ: Cross ngắn / `X-Cross` / `XX-Cross` / Cross bắt đầu từ mặt khác; F2L nâng cao đúng khe (`Keyhole`, `Sledgehammer`, `Pseudoslot`, `Multislot`, `Winter Variation`, góc chèn khác, và đổi khe mở khác khi F2L 4 cặp / CFOP không khóa khe); OLL 1 lượt / COLL / Mirror OLLCP / `1LLL` / 2-look OLL; PLL 1 lượt (kèm biến thể speedcubing chuẩn như MU-gen/R2-gen được kiểm chứng replay) và 2-look PLL.
+   - Mọi ứng viên đều đi qua `verifyCandidateRoute()` kiểm tra replay từ trạng thái thực, bảo toàn 100% Cross và các khe F2L đã giải, tôn trọng khe khóa (`explicitSlot`) và mục tiêu từng bài chuyên biệt; không bịa cách khác cho `AUF`, trạng thái giữa công thức hay `recovery`.
+2. **Vòng xoay giữ tuyến gốc & chống kết quả cũ trên Worker ([`live-worker.ts`](../apps/web/src/coach/live-worker.ts), [`live-guide.ts`](../apps/web/src/coach/live-guide.ts)):**
+   - Mở rộng `live-worker.ts` xử lý `kind: 'alternatives'` với LRU cache 64 mục (không chạy tìm kiếm nặng ở luồng UI, 0 request máy chủ).
+   - `LiveGuide.cycleAlternative()` lưu đúng tuyến tối ưu gốc tại vị trí `0` (`1/N`) để xoay vòng `1/N → 2/N → … → N/N → 1/N` luôn trả lại chính xác lộ trình ban đầu; lưu cả trạng thái vòng xoay vào lịch sử `undo` để Undo sau khi thử đi 1 nước vẫn giữ đúng vòng xoay.
+   - Chống kết quả cũ (race conditions) bằng `seq` chung + đối chiếu `(state, scope)`: tự hủy/bỏ qua kết quả cũ khi nhấn nhanh liên tiếp, đổi khe/bài, tự xoay, Undo, hoặc đổi mức về Tự thử/Tìm viên (`cancelAlternatives()`), và giữ nguyên tuyến gốc nếu Worker lỗi hoặc hết cách khác.
+3. **Đồng bộ UI & thông báo rõ ràng ([`learn.ts`](../apps/web/src/learn.ts), [`copy.ts`](../apps/web/src/coach/copy.ts)):**
+   - Tự động đồng bộ tên case, chip nước đi, phím gợi ý, mũi tên 3D, viền F2L, Demo và lời giải thích VI/EN khi chuyển phương án; giữ nguyên phương án và thông báo khi xoay camera Orbit.
+   - Ẩn hoàn toàn nút `Cách khác` trong `Tự thử (level-0)` và khi đã hết phương án (`altExhausted`); khi đang giữa công thức hoặc thiếu điều kiện tầng trước thì giữ nguyên tuyến hiện tại và thông báo rõ bằng VI/EN.
+4. **Kiểm thử tự động, đo đạc & xác minh Chrome:**
+   - Thêm [`apps/web/test/coach-live-alternatives.test.ts`](../apps/web/test/coach-live-alternatives.test.ts) (12 test hồi quy qua 6 chế độ, `explicitSlot`, `AUF`/mid-sequence/recovery, vòng xoay giữ tuyến gốc, Undo, nhấn nhanh, kết quả cũ và lỗi Worker).
+   - `npm.cmd run check:ui`, `lint`, `build`, `VITEST_MAX_WORKERS=2 npm.cmd test --workspace=@rubik/web`: **35/35 file test (218/218 tests PASS)**.
+   - Playwright system Chrome trên bản production build (`vite preview`, đã tắt dev server) qua desktop `1280×800` và mobile `390×844` ở cả 6 chế độ học (VI/EN, xoay đủ vòng về đúng tuyến gốc, Tự thử ẩn nút, mid-sequence giữ tuyến & báo rõ, Demo trên PLL 1 lượt): **0 lỗi console/pageerror, 0 tràn ngang**.
+
+#### Số liệu đo thực tế `buildLiveAlternatives` (20 mẫu ngẫu nhiên/chế độ = 120 bài thử thật)
+
+| Chế độ | Số mẫu có `Cách khác` | Kích thước vòng xoay TB | Xác minh replay hợp lệ | Trùng dãy hiển thị | Thời gian TB (Worker) | p95 (Worker) |
+|---|---:|---:|---:|---:|---:|---:|
+| `cross` | 20 / 20 (100%) | 4.00 tuyến | 60 / 60 (100%) | 0 | 12.13 ms | 30.82 ms |
+| `f2l` (1 cặp) | 20 / 20 (100%) | 3.15 tuyến | 43 / 43 (100%) | 0 | 1.31 ms | 2.14 ms |
+| `f2l-four` | 20 / 20 (100%) | 4.00 tuyến | 60 / 60 (100%) | 0 | 14.37 ms | 31.27 ms |
+| `oll` | 20 / 20 (100%) | 3.45 tuyến | 49 / 49 (100%) | 0 | 0.91 ms | 3.04 ms |
+| `pll` | 20 / 20 (100%) | 4.00 tuyến | 60 / 60 (100%) | 0 | 4.96 ms | 13.50 ms |
+| `cfop` (trọn khối) | 20 / 20 (100%) | 4.00 tuyến | 60 / 60 (100%) | 0 | 120.79 ms | 172.24 ms |
+
+#### Giới hạn thực tế còn lại của Đợt 4
+- Ở bài `cfop` trọn khối khi đang ở chặng Cross, việc nối hậu tố F2L+LL tối ưu cho tối đa 3 ứng viên Cross khác nhau khiến thời gian tính trên Worker đạt trung bình `120.79 ms` (`p95 = 172.24 ms`) trên máy phát triển (không chặn luồng UI vì chạy trong Worker và được cache cho các lần xoay vòng kế tiếp, nhưng trên thiết bị di động yếu người học có thể thấy nhãn `Đang tìm cách khác…` thoáng qua ở lần nhấn đầu tiên).
+- Một số trường hợp biên đặc biệt (như chỉ còn `AUF`, hoặc một số thế F2L/OLL đặc thù đã chỉ có 1 công thức ngắn hợp lệ trong kho ứng viên hiện có) có thể trả về ít hơn 3 cách khác hoặc báo hết cách khác — đây là hành vi trung thực theo thiết kế.
+- Số liệu bảng trên đo trong môi trường Node/Vite SSR trên máy phát triển (sau bước khởi động nóng bảng lookup); chưa đo trực tiếp hiệu năng Worker trên phần cứng điện thoại cấu hình thấp.
+
+### 5.4. Đang làm
+- Hoàn tất bàn giao Đợt 4 (`feat/coach-live-alternatives`) sang Codex review (`REVIEW_READONLY`), Pre-Push Gate và merge lên `main`.
+
+### 5.5. Sẽ làm (các đợt tiếp theo)
+1. **Giảm thêm độ trễ `Cách khác` ở chặng Cross của CFOP:** Cân nhắc cắt sớm hoặc đánh giá hậu tố CFOP theo ngân sách thời gian khi tìm 3 ứng viên Cross thay thế nếu đo thực tế trên điện thoại cấu hình thấp cần nhanh hơn.
+2. **Mở rộng tốc độ & độ mượt khi gõ nhanh ở bài CFOP:** Cân nhắc cắt sớm theo ngân sách thời gian trong `buildLivePlan` hoặc tìm kiếm 2 pha cho máy yếu.
 3. **Chế độ luyện chuyên đề & mô hình công thái học (Speed-Optimal vs Move-Optimal):** Bổ sung drill cho Keyhole / Pseudoslot / Backslot / X-Cross / WV và điểm công thái học ưu tiên `<R, U, F, L>` song song với tối ưu số nước HTM.
 4. **Nâng cấp tầng cuối & X-Cross sâu hơn:** Mở rộng bộ COLL/ZBLL (nhóm T/U/L/H/Pi), VLS rộng hơn và Pseudo-X-Cross theo lộ trình ở Mục 4.
