@@ -210,11 +210,33 @@ Mục tiêu của đợt này là giúp AI Coach ở **Cross, F2L 1 cặp, F2L 4
 - LRU cache 64 mục trong `live-worker.ts` giúp tránh tính lại khi quay về đúng trạng thái đã có trong cache, nhưng chưa có phép đo thời gian thực riêng trên thiết bị di động yếu.
 - Chế độ nhận diện bước đi tương đương mới dừng ở mặt đối diện giao hoán và tách nửa vòng; khi người dùng đổi hẳn sang một thuật toán khác (ví dụ đổi công thức OLL/PLL khác hoàn toàn giữa chừng), Coach sẽ tính lại từ trạng thái hiện tại qua Worker thay vì ghép chuỗi giữa chừng.
 
-### 5.2. Đang làm
-- Hoàn thiện bàn giao PR cho đợt **phản hồi theo từng nước ở mọi chế độ học** (`feat/coach-live-adaptive`) sang Codex review, Pre-Push Gate và merge lên `main`.
+### 5.2. Đã làm (Đợt 3 — Đồng bộ mũi tên, phím, Demo & giải thích VI/EN trên cả 6 chế độ học, nhánh `feat/coach-guidance-sync`)
+Mục tiêu của đợt này là triệt tiêu triệt để lỗi lệch nguồn giữa luồng lập kế hoạch chính (`LiveGuide`) và luồng hiển thị 3D (`applyVisualOverlays`), bảo vệ mũi tên 3D với mọi nước đặc biệt, đồng thời bổ sung lời giải thích ngắn gọn có bằng chứng bằng tiếng Việt và tiếng Anh ngay trong `#coach-status`:
 
-### 5.3. Sẽ làm (các đợt tiếp theo)
-1. **Giải thích trực quan (Explainable Coach) cho kỹ thuật nâng cao:** Hiển thị giải thích ngắn theo từng nước khi Coach đề xuất `XX-Cross`, `Keyhole`, `Pseudoslot`, `Multislot` hoặc `WV · OLL Skip`, kèm highlight phân biệt khe mượn và cặp giả.
-2. **Mở rộng tốc độ & độ mượt khi gõ nhanh ở bài CFOP:** Cân nhắc cắt sớm theo ngân sách thời gian trong `buildLivePlan` khi có yêu cầu mới hơn hoặc tách lớp tìm kiếm 2 pha (trả lời nhanh ở pha đầu rồi tinh chỉnh sâu) nếu đo thực tế thấy cần thiết trên máy yếu.
+1. **Hợp nhất một nguồn sự thật duy nhất khi xem hướng dẫn ([`guidance-sync.ts`](../apps/web/src/coach/guidance-sync.ts), [`learn.ts`](../apps/web/src/learn.ts)):**
+   - Trước đây khi `showPlan === true`, chip nước đi (`#plan-moves`), phím gợi ý (`#key-hint`) và Demo (`#coach-demo`) đọc từ `guide.rows[0]`, nhưng `applyVisualOverlays()`, `peekStickerId` và `renderF2LSlots` lại ưu tiên biến `currentStep` / `f2lPlan` / `ollPlan` / `pllPlan` từ `CoachClient` cũ (2-look / 1 cạnh), gây thiếu mũi tên khi mới mở bài hoặc lệch khe/lệch nước giữa mũi tên 3D và chip/phím/Demo (ví dụ khi `LiveGuide` đề xuất X-Cross, Keyhole, Pseudoslot, 1-look OLL/PLL hoặc 1LLL).
+   - Nay tách hàm thuần `resolveCoachVisuals()` làm nguồn duy nhất cho cả mũi tên 3D, viền highlight/đích và nút Nhìn mặt khuất: khi `showPlan === true`, mọi lớp hiển thị bám chặt `guide.rows[0]` và `controller.cube.state` (xóa sạch mũi tên/overlay khi `!guide.rows.length` để không hiện dữ liệu cũ); `CoachClient` chỉ chạy cho `Tìm viên` (`level-1`) và nút `Cách khác` (`explicitAltActive`).
+   - Giữ nguyên tuyệt đối bất biến các chế độ: **Tự thử (`level-0`)** kín hoàn toàn, **Tìm viên (`level-1`)** chỉ tô viên/đích không lộ mũi tên xoay hay chuỗi nước, giữ nguyên **viền vuông cam/xanh & màu sticker sáng rõ của F2L (#156)**, hỗ trợ tiếp tục giữ mũi tên chính xác ở giữa công thức OLL/PLL khi F2L tạm mở.
+2. **Bảo vệ mũi tên 3D khỏi slice / wide / rotation ([`piece-arrow.ts`](../apps/web/src/coach/piece-arrow.ts), [`guidance-sync.ts`](../apps/web/src/coach/guidance-sync.ts)):**
+   - Bổ sung `isSingleFaceTurn()` (`/^[URFDLB]['2]?$/`) kiểm soát ở cả `resolveCoachVisuals()` lẫn `mountPieceArrow(...).show()`: không bao giờ vẽ mũi tên sai hay ném `RangeError` cho nước lớp giữa (`M/E/S`), nước 2 lớp (`Rw/Fw/Lw/...`) hay xoay cả khối (`x/y/z`).
+3. **Lời giải thích ngắn gọn VI/EN có bằng chứng trong `#coach-status` ([`guidance-sync.ts`](../apps/web/src/coach/guidance-sync.ts), [`live-guide.ts`](../apps/web/src/coach/live-guide.ts), [`learn.ts`](../apps/web/src/learn.ts)):**
+   - Bổ sung `explainPlanRow()` hiển thị 1–2 câu ngắn gọn đúng bằng chứng thật từ `PlanRow` và `cube.state` (không bịa số nước tiết kiệm, không thêm quiz hay hộp UI phụ, không lộ ở Tự thử/Tìm viên, không đè cảnh báo/lỗi/khôi phục).
+   - Bao phủ đầy đủ VI/EN cho `Cross`, `X-Cross`, `XX-Cross`, `Keyhole`, `Pseudoslot`, `Multislot`, `WV · OLL Skip`, `OLL Skip`, `Sledgehammer / Edge Control` (đồng bộ thêm nhãn `Sledgehammer` trên chip trong `live-guide.ts`), F2L tiêu chuẩn theo `caseType`, `1LLL`, OLL 1 lượt/2 lượt, PLL 1 lượt/2 lượt và `AUF` (tự cập nhật ký hiệu theo góc nhìn camera Orbit khi xoay), kèm ghi chú ngắn khi nước kế là slice/wide/rotation.
+4. **Kiểm thử tự động & xác minh trình duyệt Chrome đa màn hình:**
+   - Thêm [`apps/web/test/coach-guidance-sync.test.ts`](../apps/web/test/coach-guidance-sync.test.ts) (17 test hồi quy chứng minh lệch nguồn đã triệt tiêu trên cả 6 chế độ, bảo vệ mũi tên cho `M/E/S`/`Rw`/`x/y/z`, bất biến Tự thử/Tìm viên/Hoàn thành, chạy từng nước theo `buildLivePlan` thật, và kiểm chứng giải thích VI/EN không bịa số liệu).
+   - Chạy `npm.cmd run check:ui`, `npm.cmd run lint --workspace=@rubik/web`, `npm.cmd run build --workspace=@rubik/web`, `VITEST_MAX_WORKERS=2 npm.cmd test --workspace=@rubik/web` đạt **34/34 file test (206/206 tests PASS)**.
+   - Kiểm tra trực quan bằng Playwright Chrome trên bản production build (`vite preview`, đã tắt dev server) ở cả **desktop (`1280×800`)** và **màn hình hẹp (`390×844`)** qua cả 6 chế độ học (`cross`, `f2l`, `f2l-four`, `oll`, `pll`, `cfop`), kiểm tra thêm tiếng Anh (`lang=en`), PLL `H-perm` (`M2`), đổi khe F2L, đi nước + Undo, và Demo: **0 lỗi console/pageerror, 0 tràn ngang, viền F2L cam/xanh #156 giữ nguyên**.
+
+#### Giới hạn thực tế còn lại của Đợt 3
+- Mũi tên 3D hiện hỗ trợ chuẩn hóa cho 6 mặt ngoài (`U/R/F/D/L/B` kèm `'`/`2`); với nước lớp giữa (`M/E/S`), nước 2 lớp (`Rw/Fw/...`) và xoay cả khối (`x/y/z`), hệ thống chủ động tắt mũi tên 3D và hướng dẫn qua chip, phím gợi ý cùng ghi chú ngắn trong `#coach-status` thay vì vẽ mũi tên ước lượng dễ gây nhầm.
+- Ở chế độ `Tìm viên (level-1)` khi người dùng tự xoay giữa chừng một công thức OLL/PLL mà không bật `Chỉ nước`, hệ thống vẫn giữ hành vi bảo vệ không lộ nước đi; lời giải thích chi tiết chỉ mở khi bật `Chỉ nước (level-2)`.
+- Khi người dùng chọn `Cách khác`, `LiveGuide` vẫn dùng phương án thay thế từ `CoachClient` (2-look / 1-pair) như thiết kế sẵn; mở rộng nguồn `Cách khác` sang nhiều biến thể 1-look/nâng cao hơn là việc của đợt sau.
+
+### 5.3. Đang làm
+- Hoàn tất bàn giao Đợt 3 (`feat/coach-guidance-sync`) sang Codex review (`REVIEW_READONLY`), Pre-Push Gate và merge lên `main`.
+
+### 5.4. Sẽ làm (các đợt tiếp theo)
+1. **Mở rộng tốc độ & độ mượt khi gõ nhanh ở bài CFOP:** Cân nhắc cắt sớm theo ngân sách thời gian trong `buildLivePlan` hoặc tìm kiếm 2 pha khi đo thực tế trên máy yếu.
+2. **Mở rộng `Cách khác` cho kỹ thuật nâng cao & highlight khe mượn:** Cho phép chuyển đổi nhiều phương án tối ưu (ví dụ đổi giữa chèn thường và Keyhole/Pseudoslot) và cân nhắc hiển thị chú thích trực quan hơn cho khe mượn nếu cần.
 3. **Chế độ luyện chuyên đề & mô hình công thái học (Speed-Optimal vs Move-Optimal):** Bổ sung drill cho Keyhole / Pseudoslot / Backslot / X-Cross / WV và điểm công thái học ưu tiên `<R, U, F, L>` song song với tối ưu số nước HTM.
 4. **Nâng cấp tầng cuối & X-Cross sâu hơn:** Mở rộng bộ COLL/ZBLL (nhóm T/U/L/H/Pi), VLS rộng hơn và Pseudo-X-Cross theo lộ trình ở Mục 4.
