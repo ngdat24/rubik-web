@@ -372,9 +372,13 @@ export function extendedCrossPlans(
   const found = new Map<string, CrossPlanCandidate>();
   const deadline = performance.now() + budgetMs;
 
-  function evaluate(state: number[], prefix: string[], tail: string[]) {
-    let c0 = state[4]!, c1 = state[5]!, c2 = state[6]!, c3 = state[7]!;
-    let e0 = state[8]!, e1 = state[9]!, e2 = state[10]!, e3 = state[11]!;
+  function evaluatePieces(
+    c0: number, c1: number, c2: number, c3: number,
+    e0: number, e1: number, e2: number, e3: number,
+    prefix: string[],
+    extraMove: string | undefined,
+    tail: string[],
+  ) {
     for (let i = tail.length - 1; i >= 0; i--) {
       const perm = inverseTurnPerm.get(tail[i]!)!;
       c0 = perm[c0]!; c1 = perm[c1]!; c2 = perm[c2]!; c3 = perm[c3]!;
@@ -386,7 +390,8 @@ export function extendedCrossPlans(
       Number(c2 === cTarget[2] && e2 === eTarget[2]) +
       Number(c3 === cTarget[3] && e3 === eTarget[3]);
     if (solvedPairs === 0 && !options.includeZeroPair) return;
-    const moves = simplify([...prefix, ...invert(tail)]);
+    const raw = extraMove ? [...prefix, extraMove, ...invert(tail)] : [...prefix, ...invert(tail)];
+    const moves = simplify(raw);
     if (!moves.length || moves.length > cap) return;
     const key = moves.join(' ');
     if (found.has(key)) return;
@@ -397,12 +402,24 @@ export function extendedCrossPlans(
     const alts = multi.get(eKey);
     if (alts) {
       if (depth + alts[0]!.length <= cap) {
-        for (let i = 0; i < alts.length; i++) evaluate(state, prefix, alts[i]!);
+        for (let i = 0; i < alts.length; i++) {
+          evaluatePieces(
+            state[4]!, state[5]!, state[6]!, state[7]!,
+            state[8]!, state[9]!, state[10]!, state[11]!,
+            prefix, undefined, alts[i]!,
+          );
+        }
       }
       return;
     }
     const tail = paths.get(eKey);
-    if (tail && depth + tail.length <= cap) evaluate(state, prefix, tail);
+    if (tail && depth + tail.length <= cap) {
+      evaluatePieces(
+        state[4]!, state[5]!, state[6]!, state[7]!,
+        state[8]!, state[9]!, state[10]!, state[11]!,
+        prefix, undefined, tail,
+      );
+    }
   }
 
   interface Node { state: number[]; prefix: string[]; lastFace: number }
@@ -426,21 +443,19 @@ export function extendedCrossPlans(
         const perm = turn.permutation;
         const n0 = perm[s[0]!]!, n1 = perm[s[1]!]!, n2 = perm[s[2]!]!, n3 = perm[s[3]!]!;
         if (atPenultimate) {
-          // Zero-allocation leaf probe at depth = maxPrefix: only evaluate when Cross hits reverse frontier!
+          // Zero-allocation leaf probe at depth = maxPrefix: only allocate when a solved pair is actually found!
           const leafKey = ((n0 * 54 + n1) * 54 + n2) * 54 + n3;
           const leafAlts = multi.get(leafKey);
           const leafTail = leafAlts ? leafAlts[0] : paths.get(leafKey);
           if (leafTail && maxPrefix + leafTail.length <= cap) {
-            const leafState = [
-              n0, n1, n2, n3,
-              perm[s[4]!]!, perm[s[5]!]!, perm[s[6]!]!, perm[s[7]!]!,
-              perm[s[8]!]!, perm[s[9]!]!, perm[s[10]!]!, perm[s[11]!]!,
-            ];
-            const leafPrefix = [...node.prefix, turn.move];
+            const c0 = perm[s[4]!]!, c1 = perm[s[5]!]!, c2 = perm[s[6]!]!, c3 = perm[s[7]!]!;
+            const e0 = perm[s[8]!]!, e1 = perm[s[9]!]!, e2 = perm[s[10]!]!, e3 = perm[s[11]!]!;
             if (leafAlts) {
-              for (let i = 0; i < leafAlts.length; i++) evaluate(leafState, leafPrefix, leafAlts[i]!);
+              for (let i = 0; i < leafAlts.length; i++) {
+                evaluatePieces(c0, c1, c2, c3, e0, e1, e2, e3, node.prefix, turn.move, leafAlts[i]!);
+              }
             } else {
-              evaluate(leafState, leafPrefix, leafTail);
+              evaluatePieces(c0, c1, c2, c3, e0, e1, e2, e3, node.prefix, turn.move, leafTail);
             }
           }
           continue;

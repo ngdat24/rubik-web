@@ -1,9 +1,9 @@
 import { buildLiveAlternatives } from './live-alternatives';
-import { buildLivePlan } from './live-plan';
+import { buildLivePlanWithAlts } from './live-plan';
 import type { LiveRequest, PlanRow } from './live-route';
 
 const MAX_CACHE = 64;
-const planCache = new Map<string, PlanRow[]>();
+const planCache = new Map<string, { rows: PlanRow[]; pool: PlanRow[][] }>();
 const altCache = new Map<string, PlanRow[][]>();
 
 function cloneRows(rows: PlanRow[]): PlanRow[] {
@@ -17,14 +17,16 @@ type WorkerInbound =
 self.onmessage = ({ data }: MessageEvent<WorkerInbound>) => {
   if (data.kind === 'alternatives') {
     try {
+      const reqKey = JSON.stringify(data.request);
       const displayedSeq = data.currentRows.flatMap(r => r.moves).join(' ');
-      const key = `${JSON.stringify(data.request)}|${displayedSeq}`;
+      const key = `${reqKey}|${displayedSeq}`;
       let alternatives = altCache.get(key);
       if (alternatives) {
         altCache.delete(key);
         altCache.set(key, alternatives);
       } else {
-        alternatives = buildLiveAlternatives(data.request, data.currentRows);
+        const pooled = planCache.get(reqKey)?.pool;
+        alternatives = buildLiveAlternatives(data.request, data.currentRows, 3, pooled);
         altCache.set(key, alternatives);
         if (altCache.size > MAX_CACHE) {
           const oldest = altCache.keys().next().value;
@@ -44,20 +46,21 @@ self.onmessage = ({ data }: MessageEvent<WorkerInbound>) => {
 
   try {
     const key = JSON.stringify(data.request);
-    let rows = planCache.get(key);
-    if (rows) {
+    let entry = planCache.get(key);
+    if (entry) {
       // Refresh LRU recency
       planCache.delete(key);
-      planCache.set(key, rows);
+      planCache.set(key, entry);
     } else {
-      rows = buildLivePlan(data.request);
-      planCache.set(key, rows);
+      const built = buildLivePlanWithAlts(data.request);
+      entry = { rows: built.best, pool: built.pool };
+      planCache.set(key, entry);
       if (planCache.size > MAX_CACHE) {
         const oldest = planCache.keys().next().value;
         if (oldest !== undefined) planCache.delete(oldest);
       }
     }
-    self.postMessage({ id: data.id, kind: 'plan', rows: cloneRows(rows) });
+    self.postMessage({ id: data.id, kind: 'plan', rows: cloneRows(entry.rows) });
   } catch {
     self.postMessage({ id: data.id, kind: 'plan', rows: null });
   }

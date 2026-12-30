@@ -267,11 +267,64 @@ Mục tiêu của đợt này là thay thế luồng `Cách khác` cũ qua `Coac
 - Một số trường hợp biên đặc biệt (như chỉ còn `AUF`, hoặc một số thế F2L/OLL đặc thù đã chỉ có 1 công thức ngắn hợp lệ trong kho ứng viên hiện có) có thể trả về ít hơn 3 cách khác hoặc báo hết cách khác — đây là hành vi trung thực theo thiết kế.
 - Số liệu bảng trên đo trong môi trường Node/Vite SSR trên máy phát triển (sau bước khởi động nóng bảng lookup); chưa đo trực tiếp hiệu năng Worker trên phần cứng điện thoại cấu hình thấp.
 
-### 5.4. Đang làm
-- Hoàn tất bàn giao Đợt 4 (`feat/coach-live-alternatives`) sang Codex review (`REVIEW_READONLY`), Pre-Push Gate và merge lên `main`.
+### 5.4. Đã làm (Đợt 5 — Đo và giảm độ trễ thực tế AI Coach, nhánh `feat/coach-live-latency`)
+Mục tiêu của đợt này là đo điểm chậm thực tế sau Đợt 4 bằng tập đề có seed cố định, tối ưu các thao tác nóng và tái sử dụng kết quả hợp lệ giữa tuyến chính với `Cách khác` mà **không đánh đổi chất lượng lời giải, không giảm số phương án và không dùng cache vô hạn**:
 
-### 5.5. Sẽ làm (các đợt tiếp theo)
-1. **Giảm thêm độ trễ `Cách khác` ở chặng Cross của CFOP:** Cân nhắc cắt sớm hoặc đánh giá hậu tố CFOP theo ngân sách thời gian khi tìm 3 ứng viên Cross thay thế nếu đo thực tế trên điện thoại cấu hình thấp cần nhanh hơn.
-2. **Mở rộng tốc độ & độ mượt khi gõ nhanh ở bài CFOP:** Cân nhắc cắt sớm theo ngân sách thời gian trong `buildLivePlan` hoặc tìm kiếm 2 pha cho máy yếu.
-3. **Chế độ luyện chuyên đề & mô hình công thái học (Speed-Optimal vs Move-Optimal):** Bổ sung drill cho Keyhole / Pseudoslot / Backslot / X-Cross / WV và điểm công thái học ưu tiên `<R, U, F, L>` song song với tối ưu số nước HTM.
-4. **Nâng cấp tầng cuối & X-Cross sâu hơn:** Mở rộng bộ COLL/ZBLL (nhóm T/U/L/H/Pi), VLS rộng hơn và Pseudo-X-Cross theo lộ trình ở Mục 4.
+1. **Tái sử dụng `altPool` giữa tuyến chính và `Cách khác` ([`live-plan.ts`](../apps/web/src/coach/live-plan.ts), [`live-alternatives.ts`](../apps/web/src/coach/live-alternatives.ts), [`live-worker.ts`](../apps/web/src/coach/live-worker.ts)):**
+   - Tách `buildLivePlanWithAlts()` thu thập tối đa 6 lộ trình hoàn chỉnh khác bước đầu ngay ở tầng `solved === 4` của chính lượt Beam Search tuyến chính (giữ nguyên điều kiện beam `layers[0..3]` của tuyến chính), lưu kèm trong `planCache` có giới hạn cứng (`MAX_CACHE = 64` mục LRU) của Worker.
+   - Khi người dùng nhấn `Cách khác`, `live-worker.ts` truyền `planCache.get(reqKey)?.pool` vào `buildLiveAlternatives()`, mọi lộ trình vẫn đi qua `verifyCandidateRoute()` kiểm chứng replay 100% từ `request.state` thật. Khi pool đã đủ 3 cách khác thì trả về không cần chạy lại `buildLivePlan`; khi cần bổ sung thêm hậu tố, dùng cấu hình `fastBeam` nhẹ hơn riêng cho hậu tố phụ (vẫn giữ đủ các kỹ thuật nâng cao).
+2. **Loại bỏ tính thừa & cấp phát bộ nhớ trong lõi F2L và X-Cross ([`f2l-solver.ts`](../apps/web/src/coach/f2l-solver.ts), [`cross-solver.ts`](../apps/web/src/coach/cross-solver.ts)):**
+   - Trong `searchFlat()`: phát hiện lỗi chạy BFS thừa +3 độ sâu ở khe cuối (`open.length === 1`, vốn chỉ có tối đa 2 mặt chèn nhưng `maxSolutions = 3`) và sửa bằng `targetSolutions = Math.min(maxSolutions, distinctInsertFaces)`; thay cấp phát mảng cục bộ mỗi lần gọi bằng buffer tái sử dụng cấp module + `Uint32Array` stamp (`flatVisited`), thay `permutation.indexOf()` O(54) trong `insertsPair()` bằng `invPerm` O(1).
+   - Bổ sung bounded LRU `f2lCandMemo` (tối đa `1024` mục) trong `planF2LCandidates()` đánh khóa thuần theo bất biến hình học `(crossFace, solvedMask, slot, cStart, eStart, flags)` (trả bản sao bất biến, chỉ bắt đúng `timeout` và **không ghi cache khi hết thời gian** để tránh đầu độc kết quả các lần sau), và loại cấp phát mảng lá không cần thiết trong `extendedCrossPlans()`.
+3. **Bỏ debounce 25 ms thừa khi mở bài / đổi đề mới ([`live-guide.ts`](../apps/web/src/coach/live-guide.ts)):**
+   - Khi `this.past.length === 0` (mở bài mới, đổi đề hoặc đổi khe chưa có chuỗi gõ liên tiếp), gửi job Worker ở `delay = 0`; khi đã có lịch sử gõ tay (`this.past.length > 0`), giữ debounce `15 ms` (đơn) / `20 ms` (F2L4 & CFOP) kết hợp hàng đợi single-flight + latest-pending.
+4. **Kiểm thử hồi quy & xác minh đa màn hình:**
+   - Thêm [`apps/web/test/coach-live-latency.test.ts`](../apps/web/test/coach-live-latency.test.ts) (5 test hồi quy: đối chiếu `buildLivePlanWithAlts` vs `buildLivePlan`, từ chối `pool` stale / sai góc cầm qua replay verification, cô lập bản sao `f2lCandMemo` qua nhiều góc xoay `z2`/`y`/`x`, không ghi memo khi `searchFlat` hết thời gian `budgetMs=0` trên khóa mới, và kiểm tra `delay = 0` mở bài mới vs gom gõ nhanh).
+   - `npm.cmd run check:ui`, `lint`, `build`, `VITEST_MAX_WORKERS=2 npm.cmd test --workspace=@rubik/web`: **36/36 file test (223/223 tests PASS)**.
+   - Playwright system Chrome trên bản build (`vite preview`, đã tắt dev server) qua desktop `1280×800` và mobile `390×844` ở cả 6 chế độ học + gõ nhanh 4 phím liên tiếp cách 45 ms: **0 lỗi console/pageerror, 0 tràn ngang**.
+
+#### Cách đo & chỉ dẫn tái lập
+- **Microbenchmark bộ giải (Node v26 + Vite SSR, máy phát triển Windows):** Sinh scramble xác định bằng PRNG Mulberry32: seed `1000` (cold start), 40 seed `2001..2040` (CFOP 18 nước + `z2`, kèm 40 pha đi lệch 1 nước), 30 seed `3001..3030` (F2L 4 cặp), 20 seed `4001..4020` (Cross), 20 ca OLL (`10 cases × 2 AUF`), 18 ca PLL (`6 non-AUF cases × 3 góc`). Chạy cùng tập đề trên `main @ a3a28f1` (trước sửa) và `feat/coach-live-latency` (sau sửa).
+- **Thời gian thực người học chờ trên Chrome (`1280×800`, production build `vite preview`):** Đo từ sự kiện đầu vào (`goto` / click `#new-scramble` / click `#coach-alt` / `keydown` nước lệch) cho tới khi `#plan-moves` cập nhật xong và không còn trạng thái đang tính.
+
+#### Số liệu so sánh trước / sau trên cùng tập seed cố định (Microbenchmark bộ giải)
+
+| Kịch bản đo (cùng tập seed) | Trước (`a3a28f1`) | Sau (`feat/coach-live-latency`) | Thay đổi | Chất lượng / Hợp lệ |
+|---|---:|---:|---:|---|
+| `cfop` (40 seeds) · `planMs` TB / p95 | 85.37 / 167.58 ms | **53.20 / 73.16 ms** | **-37.7% / -56.3%** | 40/40 valid · TB 38.60 moves *(100 seeds `5001..5100`: 38.01 moves, 56.65 ms)* |
+| `cfop` (40 seeds) · `detourPlanMs` TB / p95 | 89.64 / 176.30 ms | **52.57 / 83.02 ms** | **-41.4% / -52.9%** | Gõ lệch 1 nước tính lại toàn tuyến |
+| `cfop` (40 seeds) · `Cách khác` TB / p50 / p95 | 175.46 / 164.21 / 346.20 ms | **19.11 / 0.17 / 98.37 ms** | **-89.1% TB / -71.6% p95** | 120/120 valid · vòng xoay TB **4.00 tuyến** |
+| `f2l-four` (30 seeds) · `planMs` TB / p95 | 7.65 / 17.20 ms | **5.48 / 8.75 ms** | **-28.4% / -49.1%** | TB **18.73 moves** *(giữ nguyên 100%)* |
+| `f2l-four` (30 seeds) · `Cách khác` TB / p95 | 9.44 / 19.84 ms | **2.35 / 6.40 ms** | **-75.1% / -67.7%** | 90/90 valid · vòng xoay TB **4.00 tuyến** |
+| Cold start CFOP (seed `1000`) · Plan / Alt | 157.50 / 156.84 ms | **147.98 / 64.96 ms** | **-6.0% / -58.6%** | 3/3 cách khác hợp lệ |
+| `cross` (20) · `oll` (20) · `pll` (18) · Alt TB | 6.51 / 0.31 / 3.00 ms | **6.80 / 0.30 / 3.09 ms** | Tương đương | Vòng xoay TB 4.0 / 3.7 / 4.0 tuyến |
+
+#### Thời gian thực người học chờ trên Chrome Playwright (`vite preview` build, desktop `1280×800`)
+
+| Thao tác người dùng trên Chrome | Mẫu đo (5 lượt warm) | Trung bình | Ghi chú |
+|---|---:|---:|---|
+| Mở trang `learn.html?lesson=cfop` lần đầu (cold load $\rightarrow$ hiện chip) | 1 lượt cold | **748.5 ms** | Gồm tải bundle, khởi tạo WebGL, boot Worker và giải CFOP đầu tiên |
+| Bấm `Đề mới` trên CFOP (click $\rightarrow$ hiện lộ trình mới) | 108.6 – 234.0 ms | **163.0 ms** | Gồm sinh đề, cập nhật UI/lưu tiến độ, Worker và render 3D |
+| Bấm `Cách khác` lần đầu ở Cross của CFOP | 25.8 – 34.2 ms *(4/5 lượt hit pool)*; 134.5 ms *(1/5 lượt bổ sung)* | **49.7 ms** | Gồm vòng đi-về Worker + cập nhật chip, phím, mũi tên, giải thích |
+| Bấm `Cách khác` lần 2 (xoay vòng sang `3/4`) | 18.6 – 30.6 ms | **21.7 ms** | Đọc trực tiếp từ vòng xoay đã lưu trên `LiveGuide` |
+| Bấm phím đi lệch trên CFOP (`keydown` $\rightarrow$ hiện hướng dẫn mới) | 72.3 – 145.8 ms | **97.7 ms** | Gồm debounce 20 ms, Worker replan và cập nhật hiển thị |
+
+#### Ưu, nhược điểm & giới hạn thực tế của Đợt 5
+- **Ưu điểm:** Giảm ~89% thời gian tính `Cách khác` trung bình ở CFOP (p50 còn `0.17 ms` trong Worker, E2E trên Chrome TB `49.7 ms`) và giảm ~38–41% độ trễ `buildLivePlan` CFOP + detour, đồng thời giữ nguyên số phương án (`4.00 tuyến/vòng`) và độ chính xác 100% replay; tổng bộ nhớ cache có giới hạn cứng (`64` plan + `64` alt + `1024` F2L hình học, ước tính < 0.5 MB RAM trong Worker).
+- **Nhược điểm / giới hạn:**
+  - `extendedCrossPlans` dùng ngân sách thời gian thực `budgetMs: 6` ms nên dưới biến thiên tải CPU nhẹ có thể chênh ~0.1–0.15 moves trung bình giữa các lần chạy trên 40 seed (`38.45` vs `38.60`, trên 100 seed vẫn đạt `38.01` moves).
+  - Trong ~20% ca CFOP mà 1 nhánh X-Cross quá ngắn áp đảo toàn bộ beam tầng 3–4, `altPool` chỉ có 1–2 `headKey` khác nhau nên `buildLiveAlternatives` vẫn cần chạy thêm 1–2 hậu tố `fastBeam` (`p95 = 98.37 ms` trong Worker, ~135 ms E2E trên Chrome).
+  - Thời gian tải lạnh lần đầu trên Chrome (`748.5 ms`) vẫn chủ yếu đến từ khởi tạo WebGL + nạp bundle + dựng bảng lookup `reverse.paths` lần đầu trong Worker.
+
+#### Việc cần xác minh thêm trên thiết bị yếu
+- Toàn bộ số liệu microbenchmark và Chrome E2E ở trên được đo trên máy phát triển Windows; **chưa đo thực tế trên điện thoại cấu hình thấp hoặc CPU bị throttle 4×–6×**.
+- Trên thiết bị di động yếu, cần theo dõi riêng: (1) thời gian cold start Worker khi mở bài CFOP lần đầu, (2) mức sử dụng RAM với `f2lCandMemo` (1024 mục) + `planCache` (64 mục) khi luyện nhiều phiên liên tục, và (3) liệu `budgetMs: 6` của `extendedCrossPlans` có quá chật trên CPU chậm làm giảm tỉ lệ X-Cross hay không.
+
+### 5.5. Đang theo dõi
+- Theo dõi độ trễ thực tế và tỉ lệ X-Cross của AI Coach trên điện thoại cấu hình thấp / máy CPU chậm, đặc biệt ở lần mở trang đầu tiên (cold start) và thao tác gõ nhanh liên tiếp trên bài CFOP trọn khối.
+- Theo dõi sự cân bằng giữa số nước tối ưu (HTM) và độ dễ bấm công thái học (`<R, U, F, L>`) trong các lộ trình CFOP và `Cách khác`.
+
+### 5.6. Sẽ làm (các đợt tiếp theo)
+1. **Chế độ luyện chuyên đề & mô hình công thái học (Speed-Optimal vs Move-Optimal):** Bổ sung drill cho Keyhole / Pseudoslot / Backslot / X-Cross / WV và điểm công thái học ưu tiên `<R, U, F, L>` song song với tối ưu số nước HTM.
+2. **Nâng cấp tầng cuối & X-Cross sâu hơn:** Mở rộng bộ COLL/ZBLL (nhóm T/U/L/H/Pi), VLS rộng hơn và Pseudo-X-Cross theo lộ trình ở Mục 4.
+3. **Tối ưu thêm cold start nếu cần trên thiết bị yếu:** Đánh giá tách tải / khởi tạo lười bảng tra cứu khi có số liệu đo thực tế trên phần cứng di động yếu.

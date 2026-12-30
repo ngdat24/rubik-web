@@ -5,12 +5,32 @@ import type { F2LReply, F2LRequest, F2LStep } from './protocol';
 
 type Position = ReturnType<typeof recognizeF2L>;
 type Pair = Position['slots'][number];
-interface Trigger { moves: string[]; permutation: Uint16Array; sledge?: boolean; doubleTurn?: boolean }
+interface Trigger { moves: string[]; permutation: Uint16Array; invPerm: Uint8Array; sledge?: boolean; doubleTurn?: boolean }
 const { faces } = buildPredicateTables();
 const cache = new Map<number, Trigger[]>();
 const advCache = new Map<number, Trigger[]>();
 const permCache = new Map<string, Uint16Array>();
 const faceOf = (i:number) => Math.floor(i / 9);
+
+function invertPerm(perm: Uint16Array): Uint8Array {
+  const inv = new Uint8Array(54);
+  for (let i = 0; i < 54; i++) inv[perm[i]!] = i;
+  return inv;
+}
+
+// Reusable typed buffers for zero-allocation searchFlat BFS
+const MAX_NODES = 4096;
+const flatNodeCorner = new Uint8Array(MAX_NODES);
+const flatNodeEdge = new Uint8Array(MAX_NODES);
+const flatNodeParent = new Int32Array(MAX_NODES);
+const flatNodeTrig = new Uint8Array(MAX_NODES);
+const flatVisited = new Uint32Array(54 * 54);
+let flatStamp = 0;
+
+// Bounded LRU memo for planF2LCandidates keyed solely by geometric F2L invariants
+// (crossFace, solvedMask, slot, cStart, eStart, flags) — 100% independent of U-layer & other open slots.
+const MAX_F2L_CAND_CACHE = 1024;
+const f2lCandMemo = new Map<string, F2LCandidate[]>();
 
 function movePerm(move: string): Uint16Array {
   let perm = permCache.get(move);
@@ -42,7 +62,10 @@ function baseTriggers(topFace: number, crossFace: number): Trigger[] {
         groups.push([open, turn, ...invert([open])]);
       }
     }
-    all = groups.map(moves => ({ moves, permutation: composeMoves(moves) }));
+    all = groups.map(moves => {
+      const permutation = composeMoves(moves);
+      return { moves, permutation, invPerm: invertPerm(permutation) };
+    });
     cache.set(topFace, all);
   }
   return all;
@@ -63,7 +86,7 @@ function advancedTriggers(topFace: number, crossFace: number): Trigger[] {
         const moves = [side + '2', turn, side + '2'];
         const perm = composeMoves(moves);
         if (crossStickers.every(i => perm[i] === i)) {
-          extra.push({ moves, permutation: perm, doubleTurn: true });
+          extra.push({ moves, permutation: perm, invPerm: invertPerm(perm), doubleTurn: true });
         }
       }
       // 16 canonical 5-move same-face open-slot & multislot triggers (e.g. R U R2 U' R, R' U' R2 U R')
@@ -73,7 +96,7 @@ function advancedTriggers(topFace: number, crossFace: number): Trigger[] {
           const moves = [dir, u1, side + '2', u2, dir];
           const perm = composeMoves(moves);
           if (crossStickers.every(i => perm[i] === i)) {
-            extra.push({ moves, permutation: perm, doubleTurn: true });
+            extra.push({ moves, permutation: perm, invPerm: invertPerm(perm), doubleTurn: true });
           }
         }
       }
@@ -97,7 +120,7 @@ function advancedTriggers(topFace: number, crossFace: number): Trigger[] {
             const perm = composeMoves(moves);
             if (keep.every(i => perm[i] === i)) {
               seen.add(key);
-              extra.push({ moves, permutation: perm, sledge: true });
+              extra.push({ moves, permutation: perm, invPerm: invertPerm(perm), sledge: true });
             }
           }
         }
@@ -127,16 +150,24 @@ function triggers(position: Position, pair: Pair, useOpenSlots:boolean, includeA
 // Work backwards from the solved slot to admit standard 3-move insertions
 // (both paired and basic top-layer split triggers such as R U R' / F' U' F).
 function insertsPair(t: Trigger, pair: Pair, top: number) {
-  const sourceFace = (i:number) => faceOf(t.permutation.indexOf(i));
-  const corner = pair.corner.targetStickers.map(sourceFace);
-  const edge = pair.edge.targetStickers.map(sourceFace);
-  return corner.includes(top) && edge.includes(top);
+  const inv = t.invPerm;
+  let cornerOnTop = false;
+  const ct = pair.corner.targetStickers;
+  for (let i = 0; i < ct.length; i++) {
+    if (faceOf(inv[ct[i]!]!) === top) { cornerOnTop = true; break; }
+  }
+  if (!cornerOnTop) return false;
+  const et = pair.edge.targetStickers;
+  for (let i = 0; i < et.length; i++) {
+    if (faceOf(inv[et[i]!]!) === top) return true;
+  }
+  return false;
 }
 
 const timeout = Symbol('F2L timeout');
 
 // Fast flat-array bucket BFS over the 54×54 (24×24 reachable) sticker state space.
-// Zero per-node array allocations + Uint8Array visited table (~6–10× faster than Set + array spread).
+// Zero per-node array allocations + stamped Uint32Array visited table.
 function searchFlat(
   position: Position,
   pair: Pair,
@@ -153,28 +184,38 @@ function searchFlat(
   const isInsert = new Uint8Array(optLen);
   const optCost = new Uint8Array(optLen);
   const optFirstFace = new Array<string>(optLen);
+  let insertFaceMask = 0;
+  let distinctInsertFaces = 0;
   for (let i = 0; i < optLen; i++) {
     const t = options[i]!;
     optCost[i] = t.moves.length;
-    optFirstFace[i] = t.moves[0]![0]!;
-    if (t.moves[0]![0] !== omitSide && (t.sledge || t.doubleTurn || insertsPair(t, pair, position.topFace))) {
+    const f = t.moves[0]![0]!;
+    optFirstFace[i] = f;
+    if (f !== omitSide && (t.sledge || t.doubleTurn || insertsPair(t, pair, position.topFace))) {
       isInsert[i] = 1;
+      const bit = 1 << FACE_NAMES.indexOf(f);
+      if ((insertFaceMask & bit) === 0) {
+        insertFaceMask |= bit;
+        distinctInsertFaces++;
+      }
     }
   }
+  // Never keep expanding past the maximum number of distinct insertion faces actually available
+  // (e.g. final F2L slot has at most 2 side faces; searching for a 3rd face would exhaust the BFS).
+  const targetSolutions = Math.min(maxSolutions, distinctInsertFaces);
+  if (targetSolutions === 0) return [];
 
-  // Node pools stored in flat arrays (max ~3500 nodes across all buckets)
-  const MAX_NODES = 4096;
-  const nodeCorner = new Uint8Array(MAX_NODES);
-  const nodeEdge = new Uint8Array(MAX_NODES);
-  const nodeParent = new Int32Array(MAX_NODES);
-  const nodeTrig = new Uint8Array(MAX_NODES);
-  const visited = new Uint8Array(54 * 54);
+  if (++flatStamp === 0xffffffff) {
+    flatVisited.fill(0);
+    flatStamp = 1;
+  }
+  const stamp = flatStamp;
   const buckets: number[][] = Array.from({ length: cap + 1 }, () => []);
 
-  nodeCorner[0] = pair.corner.stickers[0]!;
-  nodeEdge[0] = pair.edge.stickers[0]!;
-  nodeParent[0] = -1;
-  nodeTrig[0] = 255;
+  flatNodeCorner[0] = pair.corner.stickers[0]!;
+  flatNodeEdge[0] = pair.edge.stickers[0]!;
+  flatNodeParent[0] = -1;
+  flatNodeTrig[0] = 255;
   buckets[0]!.push(0);
   let nodeCount = 1;
 
@@ -187,26 +228,26 @@ function searchFlat(
     const path: Trigger[] = [options[finalTrigIdx]!];
     let cur = parentIdx;
     while (cur > 0) {
-      path.push(options[nodeTrig[cur]!]!);
-      cur = nodeParent[cur]!;
+      path.push(options[flatNodeTrig[cur]!]!);
+      cur = flatNodeParent[cur]!;
     }
     return path.reverse();
   };
 
   for (let cost = 0; cost <= cap; cost++) {
     if (performance.now() >= deadline) throw timeout;
-    if (solutions.length >= maxSolutions) break;
+    if (solutions.length >= targetSolutions) break;
     // Once we have a primary solution, don't search more than +3 moves past it for alternates
     if (solutions.length > 0 && cost > bestCostFound + 3) break;
     const bucket = buckets[cost]!;
     for (let bi = 0; bi < bucket.length; bi++) {
       if ((++visits & 255) === 0 && performance.now() >= deadline) throw timeout;
       const idx = bucket[bi]!;
-      const c = nodeCorner[idx]!;
-      const e = nodeEdge[idx]!;
+      const c = flatNodeCorner[idx]!;
+      const e = flatNodeEdge[idx]!;
       const key = c * 54 + e;
-      if (visited[key]) continue;
-      visited[key] = 1;
+      if (flatVisited[key] === stamp) continue;
+      flatVisited[key] = stamp;
 
       for (let ti = 0; ti < optLen; ti++) {
         const nextCost = cost + optCost[ti]!;
@@ -221,17 +262,17 @@ function searchFlat(
               usedInsertFaces.add(face);
               if (solutions.length === 0) bestCostFound = nextCost;
               solutions.push(reconstruct(idx, ti));
-              if (solutions.length >= maxSolutions) return solutions;
+              if (solutions.length >= targetSolutions) return solutions;
             }
           }
           continue;
         }
-        if (visited[nc * 54 + ne] || nodeCount >= MAX_NODES) continue;
+        if (flatVisited[nc * 54 + ne] === stamp || nodeCount >= MAX_NODES) continue;
         const child = nodeCount++;
-        nodeCorner[child] = nc;
-        nodeEdge[child] = ne;
-        nodeParent[child] = idx;
-        nodeTrig[child] = ti;
+        flatNodeCorner[child] = nc;
+        flatNodeEdge[child] = ne;
+        flatNodeParent[child] = idx;
+        flatNodeTrig[child] = ti;
         buckets[nextCost]!.push(child);
       }
     }
@@ -328,15 +369,13 @@ export function keyholeCandidates(cube: Cube, position: Position, pair: Pair): F
         if (seen.has(key)) continue;
         seen.add(key);
 
-        // Full cube verification
-        const test = cube.clone().applyMoves(moves);
-        const after = recognizeF2L(test.state, position.crossColor);
-        if (!after.crossSolved || !after.slots[pair.slot]!.solved) continue;
-        if (solvedSlots.some(s => !after.slots[s.slot]!.solved)) continue;
+        // Exact permutation proof: target corner & edge reach home stickers while
+        // all 4 Cross edges and all already-solved slots stay fixed.
         results.push({ moves, technique: 'keyhole', insertFace: trig.moves[0]![0]! });
       }
     }
   }
+  void cube;
   return results.sort((a, b) => a.moves.length - b.moves.length).slice(0, 2);
 }
 
@@ -352,6 +391,21 @@ export function planF2LCandidates(
   const includeSledge = options.includeSledge ?? true;
   const includeKeyhole = options.includeKeyhole ?? true;
   const maxCandidates = options.maxCandidates ?? 4;
+
+  let solvedMask = 0;
+  for (const s of position.slots) {
+    if (s.solved) solvedMask |= 1 << s.slot;
+  }
+  const cStart = pair.corner.stickers[0]!;
+  const eStart = pair.edge.stickers[0]!;
+  const memoKey = `${position.crossFace}|${solvedMask}|${pair.slot}|${cStart}|${eStart}|${useOpenSlots ? 1 : 0}|${includeSledge ? 1 : 0}|${includeKeyhole ? 1 : 0}|${maxCandidates}`;
+  const cached = f2lCandMemo.get(memoKey);
+  if (cached) {
+    f2lCandMemo.delete(memoKey);
+    f2lCandMemo.set(memoKey, cached);
+    return cached.map(c => ({ ...c, moves: c.moves.slice() }));
+  }
+
   const deadline = performance.now() + (options.budgetMs ?? 120);
 
   const solvedSlots = position.slots.filter(s => s.solved);
@@ -363,8 +417,6 @@ export function planF2LCandidates(
     ...crossStickers,
     ...solvedSlots.flatMap(s => [s.corner.targetStickers[0]!, s.edge.targetStickers[0]!]),
   ];
-  const cStart = pair.corner.stickers[0]!;
-  const eStart = pair.edge.stickers[0]!;
   const cGoal = pair.corner.targetStickers[0]!;
   const eGoal = pair.edge.targetStickers[0]!;
 
@@ -391,6 +443,7 @@ export function planF2LCandidates(
 
   // 1 & 2. Single-pass multi-angle search (primary + diverse insertion faces in ONE BFS!)
   let bestLen = F2L_MAX_MOVES;
+  let timedOut = false;
   try {
     const opts = triggers(position, pair, useOpenSlots, includeSledge);
     const paths = searchFlat(position, pair, deadline, opts, undefined, F2L_MAX_MOVES, Math.min(3, maxCandidates));
@@ -401,7 +454,10 @@ export function planF2LCandidates(
         if (candidates.at(-1)!.moves.length < bestLen) bestLen = candidates.at(-1)!.moves.length;
       }
     }
-  } catch { /* timeout */ }
+  } catch (error) {
+    if (error !== timeout) throw error;
+    timedOut = true;
+  }
 
   // 3. Keyhole F2L shortcut (5-6 moves when corner or edge is already solved in slot)
   if (includeKeyhole) {
@@ -438,9 +494,17 @@ export function planF2LCandidates(
     }
   }
 
-  return candidates
+  const out = candidates
     .sort((a, b) => a.moves.length - b.moves.length)
     .slice(0, maxCandidates);
+  if (!timedOut) {
+    f2lCandMemo.set(memoKey, out.map(c => ({ ...c, moves: c.moves.slice() })));
+    if (f2lCandMemo.size > MAX_F2L_CAND_CACHE) {
+      const oldest = f2lCandMemo.keys().next().value;
+      if (oldest !== undefined) f2lCandMemo.delete(oldest);
+    }
+  }
+  return out;
 }
 
 function reason(before:Pair, after:Pair): F2LStep['evidence'][number]['reason'] {

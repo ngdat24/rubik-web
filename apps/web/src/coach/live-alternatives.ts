@@ -11,7 +11,7 @@ import { recognizeF2L } from './f2l-recognition';
 import { planF2L, planF2LCandidates } from './f2l-solver';
 import { findOLLVariants } from './ll-advanced';
 import { recognizeLLCase } from './ll-trainer';
-import { buildLivePlan } from './live-plan';
+import { buildLivePlanWithAlts } from './live-plan';
 import { joinFullRunTurns, moveCount } from './live-route';
 import type { LiveRequest, PlanRow } from './live-route';
 import { OLL_ALGORITHMS, recognizeOLL, topTurn } from './oll';
@@ -295,7 +295,7 @@ function buildSuffix(afterFirst: Cube, request: LiveRequest): PlanRow[] {
     full: request.full,
     ...(request.fourPairs ? { fourPairs: true } : {}),
   };
-  return buildLivePlan(subReq);
+  return buildLivePlanWithAlts(subReq, { fastBeam: true }).best;
 }
 
 /**
@@ -309,6 +309,7 @@ export function buildLiveAlternatives(
   request: LiveRequest,
   displayedRows: readonly PlanRow[],
   maxAlternatives = 3,
+  precomputedPool?: readonly PlanRow[][],
 ): PlanRow[][] {
   if (request.trainer || maxAlternatives <= 0) return [];
   const cube = Cube.fromString(request.state);
@@ -345,6 +346,19 @@ export function buildLiveAlternatives(
     seenHead.add(headSeq);
     accepted.push({ rows: finalized, cost: moveCount(finalized), priority });
   };
+
+  // Reuse verified distinct routes already discovered during the primary beam search
+  // (e.g. X-Cross / XX-Cross / alternate Cross / alternate F2L starts for CFOP and F2L4).
+  if (precomputedPool?.length) {
+    for (const pooledRows of precomputedPool) {
+      if (accepted.length >= maxAlternatives) break;
+      tryAccept(pooledRows, 0);
+    }
+    if (accepted.length >= maxAlternatives) {
+      accepted.sort((a, b) => a.priority - b.priority || a.cost - b.cost);
+      return accepted.slice(0, maxAlternatives).map(a => a.rows);
+    }
+  }
 
   if (startStage === 'cross') {
     const shortMoves = shortestCross(cube);
