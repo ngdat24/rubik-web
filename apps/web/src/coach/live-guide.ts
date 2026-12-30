@@ -14,6 +14,7 @@ import {
   joinFullRunTurns,
   madeRealProgress,
   moveCount,
+  pickBestRefinedRoute,
   pickMatchedKnownRoute,
 } from './live-route';
 import type { KnownRoute, LiveRequest, PlanRow } from './live-route';
@@ -55,12 +56,12 @@ function cloneKnownRoutes(routes: readonly KnownRoute[]): KnownRoute[] {
 export type AltNotice = 'none' | 'mid_sequence' | 'failed';
 
 type WorkerJob =
-  | { id: number; kind: 'plan'; request: LiveRequest; apply: (rows: PlanRow[] | null, pool?: PlanRow[][]) => void }
+  | { id: number; kind: 'plan' | 'refine'; request: LiveRequest; apply: (rows: PlanRow[] | null, pool?: PlanRow[][]) => void }
   | { id: number; kind: 'alternatives'; request: LiveRequest; currentRows: PlanRow[]; apply: (alts: PlanRow[][] | null) => void };
 
 type WorkerOutbound = {
   id: number;
-  kind?: 'plan' | 'alternatives';
+  kind?: 'plan' | 'refine' | 'alternatives';
   rows?: PlanRow[] | null;
   pool?: PlanRow[][] | null;
   alternatives?: PlanRow[][] | null;
@@ -168,6 +169,8 @@ export class LiveGuide {
   private pendingJob: WorkerJob | undefined;
   private seq = 0;
   private timer = 0;
+  private refineTimer = 0;
+  private needsRefine = false;
   private key = '';
   private scope = '';
   private goalScope = '';
@@ -191,6 +194,35 @@ export class LiveGuide {
     this.knownRoutes = [];
     this.knownState = '';
     this.knownScope = '';
+  }
+
+  private mergeKnownPool(state: string, scope: string, request: LiveRequest, candidates: readonly PlanRow[][], join: boolean) {
+    if (!state || !scope || !candidates.length || this.rows[0]?.recovery) return;
+    const base = this.knownState === state && this.knownScope === scope ? this.knownRoutes : [];
+    const currentKey = this.rows.map(r => `${r.stage}:${r.goal ?? ''}:${r.moves.join(' ')}`).join('|');
+    const seen = new Set<string>([currentKey]);
+    const list: KnownRoute[] = [];
+    for (const raw of candidates) {
+      const norm = join ? joinFullRunTurns(raw) : cloneRows(raw);
+      if (!norm.length || norm[0]?.recovery) continue;
+      if (request.explicitSlot && request.slot && (norm[0]?.stage !== 'f2l' || norm[0]?.goal !== request.slot)) continue;
+      if (request.slot && !request.full && !request.fourPairs && norm[0]?.stage === 'f2l' && norm[0]?.goal !== request.slot) continue;
+      const k = norm.map(r => `${r.stage}:${r.goal ?? ''}:${r.moves.join(' ')}`).join('|');
+      if (seen.has(k)) continue;
+      seen.add(k);
+      list.push({ rows: norm, played: [] });
+      if (list.length >= 8) break;
+    }
+    for (const existing of base) {
+      if (list.length >= 8) break;
+      const k = existing.rows.map(r => `${r.stage}:${r.goal ?? ''}:${r.moves.join(' ')}`).join('|');
+      if (seen.has(k)) continue;
+      seen.add(k);
+      list.push(existing);
+    }
+    this.knownRoutes = list;
+    this.knownState = list.length ? state : '';
+    this.knownScope = list.length ? scope : '';
   }
 
   private storeKnownPool(state: string, scope: string, request: LiveRequest, candidates: readonly PlanRow[][], join: boolean) {
@@ -235,15 +267,39 @@ export class LiveGuide {
   }
 
   private terminateWorker() {
-    this.worker?.terminate();
-    delete this.worker;
+    if (this.worker) {
+      this.worker.onmessage = null;
+      this.worker.onerror = null;
+      this.worker.onmessageerror = null;
+      this.worker.terminate();
+      delete this.worker;
+    }
     this.workerBusy = false;
     this.activeJob = undefined;
     this.pendingJob = undefined;
   }
 
+  /**
+   * Dispatch a foreground user job (`plan` or `alternatives`).
+   * Preempts an obsolete background `refine` job immediately so real user input
+   * never waits behind background refinement, while preserving single-flight
+   * and warm cache for normal foreground jobs.
+   */
+  private dispatchForeground(job: WorkerJob) {
+    if (this.workerBusy && this.activeJob?.kind === 'refine') {
+      this.terminateWorker();
+      this.sendToWorker(job);
+    } else if (this.workerBusy) {
+      this.pendingJob = job;
+    } else {
+      this.sendToWorker(job);
+    }
+  }
+
   private sendToWorker(job: WorkerJob) {
+    let workerRef: Worker | undefined;
     const fail = () => {
+      if (!workerRef || this.worker !== workerRef) return;
       const current = this.activeJob;
       const queued = this.pendingJob;
       this.terminateWorker();
@@ -253,6 +309,8 @@ export class LiveGuide {
       } else if (current && current.id === this.seq) {
         if (current.kind === 'alternatives') {
           current.apply(null);
+        } else if (current.kind === 'refine') {
+          // Silent fallback: keep the already-displayed verified route intact.
         } else {
           this.failed = true;
           this.onChange();
@@ -261,7 +319,9 @@ export class LiveGuide {
     };
     try {
       const worker = this.worker ??= new Worker(new URL('./live-worker.ts',import.meta.url),{type:'module'});
+      workerRef = worker;
       worker.onmessage = ({data}:MessageEvent<WorkerOutbound>) => {
+        if (this.worker !== worker) return;
         const finished = this.activeJob;
         // Ignore stray/stale messages that do not match the currently active job.
         if (!finished || data.id !== finished.id) return;
@@ -287,14 +347,14 @@ export class LiveGuide {
       if (job.kind === 'alternatives') {
         worker.postMessage({ id: job.id, kind: 'alternatives', request: job.request, currentRows: job.currentRows });
       } else {
-        worker.postMessage({ id: job.id, request: job.request });
+        worker.postMessage({ id: job.id, kind: job.kind, request: job.request });
       }
     } catch {
       this.terminateWorker();
       if (job.id === this.seq) {
         if (job.kind === 'alternatives') {
           job.apply(null);
-        } else {
+        } else if (job.kind !== 'refine') {
           this.failed = true;
           this.onChange();
         }
@@ -312,6 +372,8 @@ export class LiveGuide {
       this.onChange();
       return;
     }
+    clearTimeout(this.refineTimer);
+    this.needsRefine = false;
     const scope = scopeKey(request);
     if (this.altLoaded && this.altState === request.state && this.altScope === scope) {
       if (this.altRing.length > 1) {
@@ -369,11 +431,7 @@ export class LiveGuide {
       },
     };
 
-    if (this.workerBusy) {
-      this.pendingJob = job;
-    } else {
-      this.sendToWorker(job);
-    }
+    this.dispatchForeground(job);
   }
 
   reset(clearHistory = true) {
@@ -383,6 +441,8 @@ export class LiveGuide {
       this.scope = this.goalScope = '';
     }
     clearTimeout(this.timer);
+    clearTimeout(this.refineTimer);
+    this.needsRefine = false;
     this.seq++;
     // Hard-reset / lesson switch cancels an in-flight worker so an old slow job
     // never blocks the new lesson. Mid-lesson advance/undo keeps the warm worker alive
@@ -537,6 +597,8 @@ export class LiveGuide {
       );
       this.rememberAnchor(after, switched.rows, prevGoalScope);
       storeSurvivingBackups(switched.rows, switched);
+      // Only consider silent background tail refinement after an unprompted pool switch.
+      this.needsRefine = !switched.fromAltRing && switched.rows.length > 0 && !switched.rows[0]?.recovery;
     } else if (prevGoalScope) {
       const returned = [...this.anchors].reverse().find(a =>
         a.scope === prevGoalScope && a.movesSince.length === 0 && a.state === after && a.rows.length > 0);
@@ -597,8 +659,80 @@ export class LiveGuide {
     this.key = key;
     this.scope = scope;
     this.goalScope = gScope;
-    if (retained) return;
+    if (retained) {
+      if (
+        this.needsRefine
+        && (request.full || request.fourPairs)
+        && !request.explicitSlot
+        && !request.prefix
+        && !request.trainer
+        && !this.altLoaded
+        && !this.altLoading
+        && !this.rows[0]?.recovery
+      ) {
+        this.needsRefine = false;
+        clearTimeout(this.refineTimer);
+        // Never silently refine past an actual broken completed-slot restore requirement.
+        const pastSlots = this.past.flatMap(item => item.completedSlot ?? []);
+        const recNow = recognizeF2L(Cube.fromString(request.state).state);
+        const hasActiveRestore = [...new Set([...(request.restoreSlots ?? []), ...pastSlots])]
+          .some(slotId => recNow.slots.some(s => !s.solved && s.id === slotId));
+        if (hasActiveRestore) return;
+        const refineState = request.state;
+        const refineScope = scope;
+        const refineGoalScope = gScope;
+        const { restoreSlots: _drop, ...cleanReq } = request;
+        // Wait briefly so rapid consecutive moves cancel refinement at zero Worker cost.
+        this.refineTimer = window.setTimeout(() => {
+          if (
+            this.state !== refineState
+            || this.scope !== refineScope
+            || this.workerBusy
+            || this.altLoaded
+            || this.altLoading
+            || !this.rows.length
+            || this.rows[0]?.recovery
+          ) return;
+          const id = ++this.seq;
+          const join = Boolean(cleanReq.full && !cleanReq.prefix && !cleanReq.explicitSlot);
+          const job: WorkerJob = {
+            id,
+            kind: 'refine',
+            request: cleanReq,
+            apply: (rows, pool) => {
+              if (
+                id !== this.seq
+                || this.state !== refineState
+                || this.scope !== refineScope
+                || this.altLoaded
+                || this.altLoading
+                || !rows?.length
+                || !this.rows.length
+                || this.rows[0]?.recovery
+              ) return;
+              const refinedDisp = join ? joinFullRunTurns(rows) : rows;
+              const refinedPoolDisp = (pool ?? []).map(r => (join ? joinFullRunTurns(r) : r));
+              const chosenRefined = pickBestRefinedRoute(this.rows, this.played, [refinedDisp, ...refinedPoolDisp]);
+              if (chosenRefined) {
+                this.rows = chosenRefined;
+                this.rememberAnchor(refineState, this.rows, refineGoalScope);
+                this.storeKnownPool(refineState, refineScope, cleanReq, [rows, ...(pool ?? [])], join);
+                this.onChange();
+              } else {
+                // Keep the learner's upcoming move untouched, but cache the shorter routes
+                // in knownRoutes so if they naturally branch into one next, Coach follows immediately.
+                this.mergeKnownPool(refineState, refineScope, cleanReq, [rows, ...(pool ?? [])], join);
+              }
+            },
+          };
+          this.sendToWorker(job);
+        }, 50);
+      }
+      return;
+    }
     clearTimeout(this.timer);
+    clearTimeout(this.refineTimer);
+    this.needsRefine = false;
     this.state = request.state;
     this.rows = [];
     this.played = [];
@@ -664,12 +798,7 @@ export class LiveGuide {
       };
 
       const job: WorkerJob = { id, kind: 'plan', request: payload, apply };
-      if (this.workerBusy) {
-        // Coalesce: keep ONLY the latest pending request so rapid bursts never build a FIFO backlog.
-        this.pendingJob = job;
-      } else {
-        this.sendToWorker(job);
-      }
+      this.dispatchForeground(job);
     }, delay);
   }
 

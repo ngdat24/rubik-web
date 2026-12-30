@@ -360,3 +360,52 @@ export function pickMatchedKnownRoute(
   }
   return best;
 }
+
+/**
+ * Check whether a background-refined route from the Worker can safely replace the
+ * currently displayed route without jolting the learner's upcoming move or
+ * hijacking a mid-algorithm / slot-locked sequence.
+ */
+export function canApplyRefinedRoute(
+  currentRows: readonly PlanRow[],
+  played: readonly string[],
+  refinedRows: readonly PlanRow[],
+): boolean {
+  const curHead = currentRows[0];
+  const refHead = refinedRows[0];
+  if (!curHead || !refHead || curHead.recovery || refHead.recovery) return false;
+  if (!curHead.moves.length || !refHead.moves.length) return false;
+  // Must strictly shorten the actually displayed move count.
+  if (moveCount(refinedRows as PlanRow[]) >= moveCount(currentRows as PlanRow[])) return false;
+  // Never change the immediate next turn the learner is about to execute.
+  if (refHead.moves[0] !== curHead.moves[0]) return false;
+  // If already mid-row, never hijack stage, F2L slot goal, or mid-LL algorithm.
+  if (played.length > 0) {
+    if (refHead.stage !== curHead.stage) return false;
+    if (curHead.stage === 'oll' || curHead.stage === 'pll') return false;
+    if (curHead.stage === 'f2l' && curHead.goal && refHead.goal !== curHead.goal) return false;
+  }
+  return true;
+}
+
+/**
+ * Pick the shortest candidate among Worker-refined routes (`best` and its `pool`)
+ * that safely shortens `currentRows` without changing the upcoming move.
+ */
+export function pickBestRefinedRoute(
+  currentRows: readonly PlanRow[],
+  played: readonly string[],
+  candidates: readonly PlanRow[][],
+): PlanRow[] | undefined {
+  let best: PlanRow[] | undefined;
+  let bestLen = Infinity;
+  for (const cand of candidates) {
+    if (!canApplyRefinedRoute(currentRows, played, cand)) continue;
+    const len = moveCount(cand);
+    if (!best || len < bestLen || (len === bestLen && cand.length < best.length)) {
+      best = cand;
+      bestLen = len;
+    }
+  }
+  return best;
+}
