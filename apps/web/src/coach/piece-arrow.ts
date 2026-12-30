@@ -11,6 +11,13 @@ export interface PieceArrowGeometry {
   endSticker: number;
 }
 
+export const SINGLE_FACE_TURN_RE = /^[URFDLB]['2]?$/;
+
+/** True only for standard 3×3 outer single-face turns (U/R/F/D/L/B with optional ' or 2). */
+export function isSingleFaceTurn(move: string | null | undefined): move is string {
+  return Boolean(move && SINGLE_FACE_TURN_RE.test(move));
+}
+
 /**
  * Compute a 3D arc on the rotating face starting directly from the moving piece's
  * current sticker (`from`, or `to` for slot-setup turns) and ending at the exact
@@ -22,7 +29,7 @@ export function computePieceArrow(
   to: readonly number[],
   layout: CubeLayout = buildLayout(3),
 ): PieceArrowGeometry {
-  if (!/^[URFDLB]['2]?$/.test(move)) throw new RangeError('Expected a 3x3 face turn');
+  if (!isSingleFaceTurn(move)) throw new RangeError('Expected a 3x3 face turn');
   const turnFace = 'URFDLB'.indexOf(move[0]!);
   const parsed = parseMove(move, 3);
   const { axis: rawAxis, angle } = rotationFor(parsed);
@@ -103,8 +110,8 @@ export function mountPieceArrow(renderer: CubeRenderer) {
     shaft = undefined;
   }
 
-  function show(move: string | null, from: readonly number[], to: readonly number[]): void {
-    if (!move) {
+  function show(move: string | null | undefined, from: readonly number[], to: readonly number[]): void {
+    if (!isSingleFaceTurn(move)) {
       if (group.children.length > 0) clear();
       return;
     }

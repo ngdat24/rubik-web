@@ -61,6 +61,7 @@ function label(row:PlanRow, lang:CoachLang, trainer:boolean) {
     const tag = row.technique === 'keyhole' ? 'Keyhole'
       : row.technique === 'pseudo' ? 'Pseudoslot'
       : row.technique === 'multislot' ? 'Multislot'
+      : row.technique === 'sledge' ? 'Sledgehammer'
       : row.technique === 'wv' ? 'WV · OLL Skip'
       : row.technique === 'ollSkip' ? 'OLL Skip'
       : undefined;

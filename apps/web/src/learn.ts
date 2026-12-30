@@ -25,9 +25,10 @@ import type { CoachLang } from './coach/copy.js';
 import { recognizeF2L } from './coach/f2l-recognition.js';
 import {
   advanceF2LPlan, canProceedToOll, createF2LPlanState, extractF2LPairCheckpoints,
-  f2lCarryOverHistory, f2lMoveHighlights, f2lNeedsInitialZ2, f2lPieceCues,
+  f2lCarryOverHistory, f2lNeedsInitialZ2,
   f2lRestartMoves, isF2LLesson, pickF2LSlot,
 } from './coach/f2l-ui.js';
+import { explainPlanRow, resolveCoachVisuals } from './coach/guidance-sync.js';
 import type { CoachLessonKind, F2LPlanState } from './coach/f2l-ui.js';
 import {
   cfopMoves, clearHandoffIfCommitted, clearTabProgress, newCoachSessionId, readActiveSessionId, readHandoff, readTabBackup, saveActiveSessionId, saveTabBackup,
@@ -55,17 +56,17 @@ import { recognizeOLL } from './coach/oll.js';
 import {
   advanceOLLPlan, buildOLLPracticeScramble, createOLLPlanState, formatEquivalentAufList,
   isOLLComplete, OLL_CASE_MINI_GRID, OLL_CORNER_CASES, OLL_EDGE_CASES,
-  ollMoveHighlights, shouldCarryOverToOLL,
+  shouldCarryOverToOLL,
 } from './coach/oll-ui.js';
 import type { OLLPlanState } from './coach/oll-ui.js';
 import { recognizePLL } from './coach/pll.js';
 import {
   advancePLLPlan, buildPLLPracticeScramble, createPLLPlanState,
   PLL_AUF_CASES, PLL_CASE_GLYPH, PLL_CORNER_CASES, PLL_EDGE_CASES,
-  pllMoveHighlights, shouldCarryOverToPLL,
+  shouldCarryOverToPLL,
 } from './coach/pll-ui.js';
 import type { PLLPlanState } from './coach/pll-ui.js';
-import { landingStickers, mountPieceArrow } from './coach/piece-arrow.js';
+import { mountPieceArrow } from './coach/piece-arrow.js';
 import type {
   CoachReply, F2LReply, F2LStep, OLLCase, OLLReply, OLLStep, PLLCase, PLLReply, PLLStep, ProgressRecord, VerifiedStep,
 } from './coach/protocol.js';
@@ -698,6 +699,12 @@ function syncViewNotation(faces: ViewFaces): void {
     statusBox.textContent = formatRecoveryStatus(row.stage, row.moves[0]!, lang, faces);
     return;
   }
+  if (showPlan && guide.rows.length > 0 && !noAltNotice && statusBox.dataset.tone !== 'warn') {
+    const explanation = explainPlanRow(guide.rows[0], cube, lang, faces, targetCenter, frontCenter);
+    statusBox.textContent = explanation;
+    statusBox.hidden = !explanation;
+    return;
+  }
   const canUpdateLevel1Status = !showPlan && assistance === 1 && lastStatus !== 'loading' && !noAltNotice && statusBox.dataset.tone !== 'warn';
   if (assistance >= 1 && lessonKind === 'oll') {
     const rec = recognizeOLL(cube.state, targetCenter, frontCenter);
@@ -808,7 +815,9 @@ function renderF2LSlots(busy: boolean, finished: boolean): void {
   section.hidden = false;
   el('f2l-progress').textContent = c.f2lProgressCount(rec.solvedCount);
   const guideGoal = showPlan && guide.rows[0]?.stage === 'f2l' ? guide.rows[0].goal : undefined;
-  const activeId = explicitF2LSlotId ?? f2lPlan?.step.goal ?? guideGoal ?? selectedF2LSlotId ?? picked?.id;
+  const activeId = showPlan
+    ? (explicitF2LSlotId ?? guideGoal ?? f2lPlan?.step.goal ?? selectedF2LSlotId ?? picked?.id)
+    : (explicitF2LSlotId ?? f2lPlan?.step.goal ?? selectedF2LSlotId ?? picked?.id);
 
   const grid = el('f2l-slots');
   grid.innerHTML = '';
@@ -858,7 +867,7 @@ function renderF2LSlots(busy: boolean, finished: boolean): void {
         f2lAltLoadedForRev = -1;
         noAltNotice = false;
         peekReturnPose = undefined;
-        if (assistance >= 1 && rec.crossSolved) {
+        if (!showPlan && assistance === 1 && rec.crossSolved) {
           void requestAnalysis('hint', slot.id);
         } else {
           renderState();
@@ -941,7 +950,8 @@ function renderOLLPanel(busy: boolean): void {
   else badge.textContent = c.ollPhaseCorners(rec.cornerOrientedCount);
 
   // Never reveal the active case highlight in Try Solo (level 0).
-  const revealCaseId = assistance >= 1 ? (ollPlan?.step.caseId ?? rec.caseId) : undefined;
+  const guideOllPattern = showPlan && guide.rows[0]?.stage === 'oll' ? guide.rows[0].pattern : undefined;
+  const revealCaseId = (showPlan || assistance >= 1) ? (guideOllPattern ?? ollPlan?.step.caseId ?? rec.caseId) : undefined;
 
   const renderGroup = (hostId: string, cases: readonly OLLCase[]) => {
     const host = el(hostId);
@@ -1134,146 +1144,37 @@ function renderAlternativeLabel(): void {
 
 }
 
+function resolveCurrentVisuals(cube: Cube, finished: boolean) {
+  return resolveCoachVisuals({
+    cube,
+    lessonKind,
+    showPlan,
+    assistance,
+    finished,
+    targetCenter,
+    frontCenter,
+    guideRow: guide.rows[0],
+    explicitF2LSlotId,
+    selectedF2LSlotId,
+    currentStep,
+    f2lPlan,
+    ollPlan,
+    pllPlan,
+  });
+}
+
 function applyVisualOverlays(): void {
   if (demo || renderer.isAnimating || !controller.inputEnabled) return;
   const cube = controller.cube;
-  const finished = isLessonFinished(cube);
-  const visualAssist = showPlan ? 2 : assistance;
-  if (finished || visualAssist === 0) {
-    pieceArrow.clear();
-    renderer.clearCoachOverlays();
-    return;
-  }
-  if (lessonKind === 'pll') {
-    let focus: number[] = [];
-    let target: number[] = [];
-    let m0: string | undefined;
-    if (pllPlan) {
-      focus = pllPlan.focus;
-      target = pllPlan.target;
-      m0 = pllPlan.remaining[0];
-    } else {
-      const rec = recognizePLL(cube.state, targetCenter, frontCenter);
-      if (rec.f2lSolved && rec.ollSolved && rec.phase !== 'done') {
-        focus = rec.focus;
-      }
-    }
-    if (!focus.length && !target.length) {
-      pieceArrow.clear();
-      renderer.clearCoachOverlays();
-      return;
-    }
-    if (visualAssist >= 2 && m0) {
-      const h = pllMoveHighlights(m0, focus, target);
-      if (/^[URFDLB]['2]?$/.test(m0)) pieceArrow.show(m0, h.arrowFrom, h.arrowTo);
-      else pieceArrow.clear();
-      renderer.setCoachHighlight({ highlight: h.highlight, target: h.target, dim: true, outline: true });
-    } else {
-      pieceArrow.clear();
-      renderer.setCoachHighlight({ highlight: focus, target, dim: true, outline: true });
-    }
-    return;
-  }
-  if (lessonKind === 'oll') {
-    let focus: number[] = [];
-    let target: number[] = [];
-    let m0: string | undefined;
-    if (ollPlan) {
-      focus = ollPlan.focus;
-      target = ollPlan.target;
-      m0 = ollPlan.remaining[0];
-    } else {
-      const rec = recognizeOLL(cube.state, targetCenter, frontCenter);
-      if (rec.f2lSolved && !rec.ollSolved) {
-        focus = rec.focus;
-        target = rec.target;
-      }
-    }
-    if (!focus.length && !target.length) {
-      pieceArrow.clear();
-      renderer.clearCoachOverlays();
-      return;
-    }
-    if (visualAssist >= 2 && m0) {
-      const h = ollMoveHighlights(m0, focus, target);
-      pieceArrow.show(m0, h.arrowFrom, h.arrowTo);
-      renderer.setCoachHighlight({ highlight: h.highlight, target: h.target, dim: true, outline: true });
-    } else {
-      pieceArrow.clear();
-      renderer.setCoachHighlight({ highlight: focus, target, dim: true, outline: true });
-    }
-    return;
-  }
-
-  if (isF2LLesson(lessonKind)) {
-    let corner: number[] = [];
-    let edge: number[] = [];
-    let targetCorner: number[] = [];
-    let targetEdge: number[] = [];
-    let m0: string | undefined;
-    if (f2lPlan) {
-      corner = f2lPlan.corner;
-      edge = f2lPlan.edge;
-      targetCorner = f2lPlan.targetCorner;
-      targetEdge = f2lPlan.targetEdge;
-      m0 = f2lPlan.remaining[0];
-    } else {
-      const rec = recognizeF2L(cube.state, targetCenter);
-      const guideRow = showPlan && guide.rows[0]?.stage === 'f2l' ? guide.rows[0] : undefined;
-      const slot = pickF2LSlot(rec, explicitF2LSlotId ?? guideRow?.goal ?? selectedF2LSlotId);
-      if (slot && !slot.solved) {
-        corner = slot.corner.stickers;
-        edge = slot.edge.stickers;
-        targetCorner = slot.corner.targetStickers;
-        targetEdge = slot.edge.targetStickers;
-        if (!m0 && guideRow && guideRow.goal === slot.id) m0 = guideRow.moves[0];
-      }
-    }
-    if (!corner.length && !edge.length) {
-      pieceArrow.clear();
-      renderer.clearCoachOverlays();
-      return;
-    }
-    if (visualAssist >= 2 && m0) {
-      const h = f2lMoveHighlights(m0, corner, edge, targetCorner, targetEdge);
-      pieceArrow.show(m0, h.arrowFrom, h.arrowTo);
-    } else {
-      pieceArrow.clear();
-    }
-    const cues = f2lPieceCues(corner, edge, targetCorner, targetEdge);
-    if (!cues.highlight.length && !cues.target.length && !cues.twist.length) {
-      renderer.clearCoachOverlays();
-      return;
-    }
-    // Keep full cube colors un-dimmed in F2L for lookahead/sightread;
-    // solved piece has no outline, misoriented piece nests orange inside blue.
-    renderer.setCoachHighlight({
-      highlight: cues.highlight,
-      target: [...cues.target, ...cues.twist],
-      dim: false,
-      f2l: true,
-    });
-    return;
-  }
-
-  if (!currentStep) {
-    pieceArrow.clear();
-    renderer.clearCoachOverlays();
-    return;
-  }
-  const focus = currentStep.focus[0];
-  const m0 = currentStep.moves[0];
-  if (focus) {
-    if (visualAssist >= 2 && m0) {
-      const rings = landingStickers(m0, focus.from, focus.to);
-      pieceArrow.show(m0, focus.from, focus.to);
-      renderer.setCoachHighlight({ highlight: rings.highlight, target: rings.target, dim: true, outline: true });
-    } else {
-      pieceArrow.clear();
-      renderer.setCoachHighlight({ highlight: focus.from, target: focus.to, dim: true, outline: true });
-    }
+  const visuals = resolveCurrentVisuals(cube, isLessonFinished(cube));
+  if (visuals.arrow) {
+    pieceArrow.show(visuals.arrow.move, visuals.arrow.from, visuals.arrow.to);
   } else {
     pieceArrow.clear();
+  }
+  if (visuals.highlight) {
+    renderer.setCoachHighlight(visuals.highlight);
+  } else {
     renderer.clearCoachOverlays();
   }
 }
@@ -1501,13 +1402,13 @@ function renderLLTrainerState(busy: boolean): void {
 }
 
 function guidedPrefix(): PlanRow | undefined {
-  if (lessonKind === 'pll' && pllPlan && (explicitAltActive || pllPlan.completedCount > 0)) return {
+  if (lessonKind === 'pll' && pllPlan && (explicitAltActive || (!showPlan && pllPlan.completedCount > 0))) return {
     stage:pllPlan.step.phase === 'auf' ? 'auf' : 'pll', pattern:pllPlan.step.caseId, moves:pllPlan.remaining,
   };
-  if (lessonKind === 'oll' && ollPlan && (explicitAltActive || ollPlan.completedCount > 0)) {
+  if (lessonKind === 'oll' && ollPlan && (explicitAltActive || (!showPlan && ollPlan.completedCount > 0))) {
     return {stage:'oll',pattern:ollPlan.step.caseId,moves:ollPlan.remaining};
   }
-  if (isF2LLesson(lessonKind) && f2lPlan && (explicitAltActive || f2lPlan.completedCount > 0)) {
+  if (isF2LLesson(lessonKind) && f2lPlan && (explicitAltActive || (!showPlan && f2lPlan.completedCount > 0))) {
     return {stage:'f2l',goal:f2lPlan.step.goal,moves:f2lPlan.remaining};
   }
   if (lessonKind === 'cross' && currentStep && explicitAltActive) return {stage:'cross',moves:currentStep.moves};
@@ -1627,14 +1528,8 @@ function renderState(): void {
   const controlsEl = document.querySelector<HTMLElement>('.controls');
   if (controlsEl) controlsEl.hidden = !hasPlayerMoves;
   button('undo').hidden = !hasPlayerMoves;
-  const peekStickerId = isPLL
-    ? (pllPlan?.focus[0] ?? pllRec?.focus[0])
-    : isOLL
-      ? (ollPlan?.focus[0] ?? ollRec?.focus[0])
-      : isF2L
-        ? (f2lPlan?.corner[0] ?? pickF2LSlot(f2lRec!, selectedF2LSlotId)?.corner.stickers[0])
-        : currentStep?.focus[0]?.from[0];
-  const canPeek = !finished && assistance >= 1 && peekStickerId !== undefined;
+  const peekStickerId = resolveCurrentVisuals(cube, finished).peekStickerId;
+  const canPeek = !finished && (showPlan || assistance >= 1) && peekStickerId !== undefined;
   const peekBtn = button('peek');
   peekBtn.hidden = !canPeek && !peekReturnPose;
   el('peek-label').textContent = peekReturnPose ? c.peekBack : c.peekOpen;
@@ -1689,8 +1584,7 @@ function renderState(): void {
   } else if (noAltNotice) {
     statusText = c.altNone;
   } else if (showPlan && guide.rows.length > 0) {
-    // Playlist below the cube already displays the live sequence and next move.
-    statusText = '';
+    statusText = explainPlanRow(guide.rows[0], cube, lang, faces, targetCenter, frontCenter);
   } else if (lastStatus === 'loading') {
     statusText = c.statusAnalyzing;
   } else if (isPLL) {
@@ -2683,6 +2577,12 @@ async function setAssistanceLevel(level: 0 | 1 | 2): Promise<void> {
   }
   bumpAssistance(level);
   noAltNotice = false;
+  if (level === 2) {
+    client.cancel();
+    lastStatus = 'idle';
+    renderState();
+    return;
+  }
   if (lessonKind === 'pll') {
     if (pllPlan?.remaining.length) {
       renderState();
@@ -2806,7 +2706,7 @@ controller.onMoveApplied(({ move }) => {
     if (fullRun) {
       syncFullRunStage(true);
       persistProgress();
-      if (assistance >= 1) {
+      if (!showPlan && assistance === 1) {
         void requestAnalysis('hint', isF2LLesson(lessonKind) ? explicitF2LSlotId : undefined);
       } else {
         lastStatus = 'idle';
@@ -2826,7 +2726,7 @@ controller.onMoveApplied(({ move }) => {
       renderState();
       return;
     }
-    if (assistance >= 1) {
+    if (!showPlan && assistance === 1) {
       void requestPLLAnalysis('hint');
     } else {
       lastStatus = 'idle';
@@ -2880,7 +2780,7 @@ controller.onMoveApplied(({ move }) => {
       }
       syncFullRunStage(true);
       persistProgress();
-      if (assistance >= 1) {
+      if (!showPlan && assistance === 1) {
         void requestAnalysis('hint', isF2LLesson(lessonKind) ? explicitF2LSlotId : undefined);
       } else {
         lastStatus = 'idle';
@@ -2900,7 +2800,7 @@ controller.onMoveApplied(({ move }) => {
       renderState();
       return;
     }
-    if (assistance >= 1) {
+    if (!showPlan && assistance === 1) {
       void requestOLLAnalysis('hint');
     } else {
       lastStatus = 'idle';
@@ -2973,7 +2873,7 @@ controller.onMoveApplied(({ move }) => {
         selectedF2LSlotId = explicitF2LSlotId;
       }
       persistProgress();
-      if (assistance >= 1) {
+      if (!showPlan && assistance === 1) {
         void requestAnalysis('hint', isF2LLesson(lessonKind) ? explicitF2LSlotId : undefined);
       } else {
         lastStatus = 'idle';
@@ -2996,7 +2896,7 @@ controller.onMoveApplied(({ move }) => {
       renderState();
       return;
     }
-    if (assistance >= 1) {
+    if (!showPlan && assistance === 1) {
       void requestF2LAnalysis('hint', explicitF2LSlotId);
     } else {
       lastStatus = 'idle';
@@ -3041,7 +2941,7 @@ controller.onMoveApplied(({ move }) => {
     }
     syncFullRunStage(true);
     persistProgress();
-    if (assistance >= 1) {
+    if (!showPlan && assistance === 1) {
       void requestAnalysis('hint', isF2LLesson(lessonKind) ? explicitF2LSlotId : followedGoal);
     } else {
       lastStatus = 'idle';
@@ -3058,7 +2958,7 @@ controller.onMoveApplied(({ move }) => {
     return;
   }
   persistProgress();
-  if (assistance >= 1) {
+  if (!showPlan && assistance === 1) {
     void requestAnalysis('hint', followedGoal);
   } else {
     lastStatus = 'idle';
@@ -3218,17 +3118,9 @@ button('peek').onclick = () => {
   if (peekReturnPose) {
     renderer.setCameraPose(peekReturnPose);
     peekReturnPose = undefined;
-  } else if (lessonKind === 'pll') {
-    const sticker = pllPlan?.focus[0] ?? recognizePLL(controller.cube.state, targetCenter, frontCenter).focus[0];
+  } else {
+    const sticker = resolveCurrentVisuals(controller.cube, isLessonFinished(controller.cube)).peekStickerId;
     if (sticker !== undefined) peekReturnPose = renderer.peekSticker(sticker);
-  } else if (lessonKind === 'oll') {
-    const sticker = ollPlan?.focus[0] ?? recognizeOLL(controller.cube.state, targetCenter, frontCenter).focus[0];
-    if (sticker !== undefined) peekReturnPose = renderer.peekSticker(sticker);
-  } else if (isF2LLesson(lessonKind)) {
-    const sticker = f2lPlan?.corner[0] ?? pickF2LSlot(recognizeF2L(controller.cube.state, targetCenter), selectedF2LSlotId)?.corner.stickers[0];
-    if (sticker !== undefined) peekReturnPose = renderer.peekSticker(sticker);
-  } else if (currentStep?.focus[0]?.from[0] !== undefined) {
-    peekReturnPose = renderer.peekSticker(currentStep.focus[0].from[0]);
   }
   resetViewHint();
   renderState();
@@ -3308,7 +3200,7 @@ button('undo').onclick = () => {
   }
   noAltNotice = false;
   persistProgress();
-  if (assistance >= 1 && !isLessonFinished(controller.cube)) {
+  if (!showPlan && assistance === 1 && !isLessonFinished(controller.cube)) {
     void requestAnalysis('hint', isF2LLesson(lessonKind) ? explicitF2LSlotId : undefined);
   } else {
     lastStatus = 'idle';
