@@ -83,6 +83,7 @@ export function buildLivePlanWithAlts(
 
   let best = route;
   let bestCost = moveCount(route);
+  let bestRawCost = bestCost;
   let bestJoined = request.full ? moveCount(joinFullRunTurns(route)) : bestCost;
   const altPool = new Map<string, { rows: PlanRow[]; cost: number; joined: number }>();
 
@@ -102,13 +103,27 @@ export function buildLivePlanWithAlts(
     if (cost <= bestCost + 6) {
       recordAlt(rows, cost, joined);
     }
+    if (request.full) {
+      if (joined > bestJoined) return;
+      if (
+        joined < bestJoined ||
+        (joined === bestJoined && cost < bestRawCost) ||
+        (joined === bestJoined && cost === bestRawCost && rows.length < best.length)
+      ) {
+        best = rows;
+        bestRawCost = cost;
+        bestCost = Math.min(bestCost, cost);
+        bestJoined = joined;
+      }
+      return;
+    }
     if (cost > bestCost) return;
     if (
       cost < bestCost ||
-      (cost === bestCost && joined < bestJoined) ||
-      (cost === bestCost && joined === bestJoined && rows.length < best.length)
+      (cost === bestCost && rows.length < best.length)
     ) {
       best = rows;
+      bestRawCost = cost;
       bestCost = cost;
       bestJoined = joined;
     }
@@ -433,9 +448,25 @@ export function buildLivePlanWithAlts(
       }
     }
   }
-  let pool = [...altPool.values()]
+  // Keep top 6 by joined move count first (strict superset of baseline pool),
+  // then add up to 2 extra shortest routes with uncovered first moves (cap 8).
+  const sortedPool = [...altPool.values()].sort((a, b) => a.joined - b.joined || a.cost - b.cost);
+  const pickedEntries = new Set(sortedPool.slice(0, 6));
+  const seenFirstMove = new Set<string>();
+  for (const entry of pickedEntries) {
+    const firstMove = (request.full ? joinFullRunTurns(entry.rows) : entry.rows)[0]?.moves[0] ?? '';
+    if (firstMove) seenFirstMove.add(firstMove);
+  }
+  for (const entry of sortedPool) {
+    if (pickedEntries.size >= 8) break;
+    if (pickedEntries.has(entry)) continue;
+    const firstMove = (request.full ? joinFullRunTurns(entry.rows) : entry.rows)[0]?.moves[0] ?? '';
+    if (!firstMove || seenFirstMove.has(firstMove)) continue;
+    seenFirstMove.add(firstMove);
+    pickedEntries.add(entry);
+  }
+  let pool: PlanRow[][] = [...pickedEntries]
     .sort((a, b) => a.joined - b.joined || a.cost - b.cost)
-    .slice(0, 6)
     .map(entry => entry.rows);
   if (effectiveReq.full && rec0.crossSolved && rec0.solvedCount === 4 && pool.length < 3) {
     const extra = safeFocusedPool(cube, effectiveReq, best);

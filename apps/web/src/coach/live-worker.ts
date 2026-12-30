@@ -11,7 +11,7 @@ function cloneRows(rows: PlanRow[]): PlanRow[] {
 }
 
 type WorkerInbound =
-  | { id: number; kind?: 'plan'; request: LiveRequest }
+  | { id: number; kind?: 'plan' | 'refine'; request: LiveRequest }
   | { id: number; kind: 'alternatives'; request: LiveRequest; currentRows: PlanRow[] };
 
 self.onmessage = ({ data }: MessageEvent<WorkerInbound>) => {
@@ -44,6 +44,7 @@ self.onmessage = ({ data }: MessageEvent<WorkerInbound>) => {
     return;
   }
 
+  const replyKind = data.kind === 'refine' ? 'refine' : 'plan';
   try {
     const key = JSON.stringify(data.request);
     let entry = planCache.get(key);
@@ -62,11 +63,11 @@ self.onmessage = ({ data }: MessageEvent<WorkerInbound>) => {
     }
     self.postMessage({
       id: data.id,
-      kind: 'plan',
+      kind: replyKind,
       rows: cloneRows(entry.rows),
       pool: entry.pool.map(cloneRows),
     });
   } catch {
-    self.postMessage({ id: data.id, kind: 'plan', rows: null });
+    self.postMessage({ id: data.id, kind: replyKind, rows: null });
   }
 };
