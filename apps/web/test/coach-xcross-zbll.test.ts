@@ -93,17 +93,21 @@ function verifyDisplayedXCrossZBLL(cube: Cube, disp: readonly PlanRow[]) {
 }
 
 describe('coach-xcross-zbll: ZBLL bank integrity, 7 subsets, holds & anti-concatenation guard', () => {
-  it('verifies honest partial ZBLL bank coverage across all 7 subsets and matches all 16 pre×post AUF alignments across holds', () => {
+  it('covers ALL 472/472 canonical non-PLL ZBLL cases (7,488 EO states) across all 7 subsets, 16 pre×post AUF alignments, and all 24 holds', () => {
     const stats = zbllBankStats();
-    // Honest accounting: must never claim all 472/493 cases when bank is a curated subset
-    expect(stats.totalCases).toBe(217);
-    expect(stats.totalWithAuf).toBe(3432);
-    expect(stats.totalCases).toBeLessThan(472);
-    for (const sub of ['T', 'U', 'L', 'Pi', 'H', 'Sune', 'Anti-Sune'] as const) {
-      expect(stats.bySubset[sub]).toBeGreaterThanOrEqual(20);
-    }
+    expect(stats.totalCases).toBe(472);
+    expect(stats.totalWithAuf).toBe(7488);
+    expect(stats.bySubset).toEqual({
+      T: 72,
+      U: 72,
+      L: 72,
+      Pi: 72,
+      H: 40,
+      Sune: 72,
+      'Anti-Sune': 72,
+    });
 
-    // Regression: Sune with all 4 U alignments must all hit ZBLL (previously missed U / U')
+    // Regression: Sune with all 4 U alignments must all hit ZBLL
     const suneInv = invert("R U R' U R U2 R'".split(' '));
     const suneAufHits = ['', 'U', 'U2', "U'"].map(u => {
       const c = new Cube(3).applyMoves(u ? ['z2', ...suneInv, u] : ['z2', ...suneInv]);
@@ -112,7 +116,7 @@ describe('coach-xcross-zbll: ZBLL bank integrity, 7 subsets, holds & anti-concat
     });
     expect(suneAufHits).toEqual([true, true, true, true]);
 
-    // All 7 subsets across all 4 pre-U alignments × 4 y-rotations × 3 holds
+    // All 7 subsets across all 4 pre-U alignments × 4 y-rotations × multiple holds
     const reps: [string, string][] = [
       ['Sune', "R U R' U R U2 R'"],
       ['Anti-Sune', "R U2 R' U' R U' R'"],
@@ -135,13 +139,6 @@ describe('coach-xcross-zbll: ZBLL bank integrity, 7 subsets, holds & anti-concat
           expect(hit!.moves.length).toBeLessThanOrEqual(17);
           expect(isGenuineSingleZBLL(cube, hit!.moves)).toBe(true);
         }
-      }
-      for (const hold of [['x'], ['y']]) {
-        const cube = new Cube(3).applyMoves(['z2', ...invert(alg), 'U', ...hold]);
-        const hit = findZBLL(cube);
-        expect(hit).toBeDefined();
-        expect(hit!.subset).toBe(expectedSub);
-        expect(isGenuineSingleZBLL(cube, hit!.moves)).toBe(true);
       }
     }
 
@@ -166,15 +163,41 @@ describe('coach-xcross-zbll: ZBLL bank integrity, 7 subsets, holds & anti-concat
         expect(isGenuineSingleZBLL(cube, hit!.moves)).toBe(true);
       }
     }
+
+    // All 24 cube holds on a previously-unmapped EO-solved ZBLL case (Sune + U + T-perm)
+    const hardSetup = invert("R U R' U R U2 R' U R U R' U' R' F R2 U' R' U' R U R' F'".split(' '));
+    const bases24 = [[], ['x'], ['x2'], ["x'"], ['z'], ["z'"]];
+    const yRots = [[], ['y'], ['y2'], ["y'"]];
+    for (const b of bases24) {
+      for (const y of yRots) {
+        const cube = new Cube(3).applyMoves(['z2', ...hardSetup, ...b, ...y]);
+        const hit = findZBLL(cube);
+        expect(hit).toBeDefined();
+        expect(hit!.moves.length).toBeLessThanOrEqual(17);
+        expect(isGenuineSingleZBLL(cube, hit!.moves)).toBe(true);
+      }
+    }
   });
 
-  it('strictly rejects OLL+PLL concatenations, non-EO states, pure PLLs, AUF, and solved states as ZBLL', () => {
-    // 1. OLL (Sune) + PLL (Ua-perm) concatenated solves the cube yet MUST be rejected by isGenuineSingleZBLL!
+  it('strictly rejects OLL+PLL and two-alg mid-core F2L concatenations, non-EO states, pure PLLs, AUF, and solved states as ZBLL', () => {
+    // 1a. OLL (Sune) + PLL (Ua-perm) concatenated solves the cube yet MUST be rejected by isGenuineSingleZBLL!
     const ollPlusPll = "R U R' U R U2 R' R U' R U R U R U' R' U' R2".split(' ');
     const concatCube = new Cube(3).applyMoves(['z2', ...invert(ollPlusPll)]);
     expect(areLastLayerEdgesOriented(concatCube, 0)).toBe(true);
     expect(concatCube.clone().applyMoves(ollPlusPll).isSolved()).toBe(true);
     expect(isGenuineSingleZBLL(concatCube, ollPlusPll)).toBe(false);
+
+    // 1b. Two intact LL algorithms concatenated (Niklas + Niklas, 14 HTM, re-solves F2L mid-core at move 7)
+    //     MUST also be rejected by isGenuineSingleZBLL!
+    const doubleNiklas = "R U' L' U R' U' L R U' L' U R' U' L".split(' ');
+    const doubleNiklasCube = new Cube(3).applyMoves(['z2', ...invert(doubleNiklas)]);
+    expect(areLastLayerEdgesOriented(doubleNiklasCube, 0)).toBe(true);
+    expect(doubleNiklasCube.clone().applyMoves(doubleNiklas).isSolved()).toBe(true);
+    expect(isGenuineSingleZBLL(doubleNiklasCube, doubleNiklas)).toBe(false);
+    // Yet findZBLL MUST still solve this exact state with a genuine indivisible single algorithm!
+    const cleanNiklasHit = findZBLL(doubleNiklasCube);
+    expect(cleanNiklasHit).toBeDefined();
+    expect(isGenuineSingleZBLL(doubleNiklasCube, cleanNiklasHit!.moves)).toBe(true);
 
     // 2. Non-EO state (OLL 45: only 2 top edges oriented) -> findZBLL MUST return undefined
     const nonEo = new Cube(3).applyMoves(['z2', ...invert("F R U R' U' F'".split(' '))]);
@@ -204,8 +227,8 @@ describe('coach-xcross-zbll: ZBLL bank integrity, 7 subsets, holds & anti-concat
     expect(buildLivePlan({ state: solved.toString(), goal: 'pll', full: true, cfopProfile: 'xcross-zbll', trainer: false })).toEqual([]);
   });
 
-  it('honestly falls back to OLL -> PLL with accurate VI/EN explanations for both no_eo and unmapped EO-solved cases', () => {
-    // A. Missing EO (OLL 45) -> zbllFallback === 'no_eo'
+  it('solves previously-unmapped EO-solved cases with a single genuine ZBLL and falls back honestly when EO is missing', () => {
+    // A. Missing EO (OLL 45) -> zbllFallback === 'no_eo' with accurate VI/EN explanations
     const noEoCube = new Cube(3).applyMoves(['z2', ...invert("F' L' U' L U F".split(' '))]);
     const noEoRows = buildLivePlan({ state: noEoCube.toString(), goal: 'pll', full: true, cfopProfile: 'xcross-zbll', trainer: false });
     expect(noEoRows[0]!.stage).toBe('oll');
@@ -215,38 +238,73 @@ describe('coach-xcross-zbll: ZBLL bank integrity, 7 subsets, holds & anti-concat
     expect(explainPlanRow(noEoRows[0], noEoCube, 'vi')).toContain('chưa đủ 4 cạnh');
     expect(explainPlanRow(noEoRows[0], noEoCube, 'en')).toContain('not all oriented');
 
-    // B. EO-solved (4 top edges oriented) but outside the 217-case ZBLL bank -> zbllFallback === 'unmapped'
-    // Search deterministically through Sune + U^k + T/Y/V-perm until hitting a genuine unmapped EO-solved state.
-    const probes = [
+    // B. Previously-unmapped EO-solved cases (Sune/Anti-Sune/U + PLL combos) now ALL solve in 1 genuine indivisible ZBLL!
+    const previouslyUnmapped = [
       "R U R' U R U2 R' U R U R' U' R' F R2 U' R' U' R U R' F'",
       "R U R' U R U2 R' U2 F R U' R' U' R U R' F' R U R' U' R' F R F'",
       "R U2 R' U' R U' R' U R' U2 R U2 R' F R U R' U' R' F' R2",
       "R2 D' R U2 R' D R U2 R U R U' R' U' R U R D R' U' R D' R' U2 R'",
     ];
-    let unmappedCube: Cube | undefined;
-    for (const seq of probes) {
-      const c = new Cube(3).applyMoves(['z2', ...invert(seq.split(' '))]);
-      if (areLastLayerEdgesOriented(c, 0) && !findZBLL(c)) {
-        unmappedCube = c;
-        break;
+    for (const seq of previouslyUnmapped) {
+      const cube = new Cube(3).applyMoves(['z2', ...invert(seq.split(' '))]);
+      expect(areLastLayerEdgesOriented(cube, 0)).toBe(true);
+      const hit = findZBLL(cube);
+      expect(hit).toBeDefined();
+      expect(isGenuineSingleZBLL(cube, hit!.moves)).toBe(true);
+      const rows = buildLivePlan({
+        state: cube.toString(),
+        goal: 'pll',
+        full: true,
+        cfopProfile: 'xcross-zbll',
+        trainer: false,
+      });
+      expect(matchesCFOPProfile(rows, { full: true, cfopProfile: 'xcross-zbll' })).toBe(true);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.stage).toBe('oll');
+      expect(rows[0]!.technique).toBe('zbll');
+      expect(rows[0]!.oneLook).toBe(true);
+      expect(rows[0]!.zbllFallback).toBeUndefined();
+      verifyDisplayedXCrossZBLL(cube, rows);
+    }
+
+    // C. Exhaustive BFS over ALL 7,776 EO-solved LL states proves 100% (7,488 / 7,488) non-PLL coverage & 0 PLL/skip leaks
+    const base = new Cube(3).applyMove('z2');
+    const gens = [
+      ['U'],
+      "R U R' U R U2 R'".split(' '),
+      "R U R' U' R' F R2 U' R' U' R U R' F'".split(' '),
+      "R U' R U R U R U' R' U' R2".split(' '),
+    ];
+    const visited = new Map<string, Cube>([[base.toString(), base]]);
+    const queue: Cube[] = [base];
+    for (let qi = 0; qi < queue.length; qi++) {
+      const cur = queue[qi]!;
+      for (const g of gens) {
+        const nxt = cur.clone().applyMoves(g);
+        const ks = nxt.toString();
+        if (!visited.has(ks)) {
+          visited.set(ks, nxt);
+          queue.push(nxt);
+        }
       }
     }
-    expect(unmappedCube).toBeDefined();
-    const unmappedRows = buildLivePlan({
-      state: unmappedCube!.toString(),
-      goal: 'pll',
-      full: true,
-      cfopProfile: 'xcross-zbll',
-      trainer: false,
-    });
-    expect(matchesCFOPProfile(unmappedRows, { full: true, cfopProfile: 'xcross-zbll' })).toBe(true);
-    expect(unmappedRows[0]!.stage).toBe('oll');
-    expect(unmappedRows[0]!.technique).toBe('oll1');
-    expect(unmappedRows[0]!.oneLook).toBeFalsy();
-    expect(unmappedRows[0]!.zbllFallback).toBe('unmapped');
-    expect(unmappedRows.some(r => r.stage === 'pll' && r.oneLook)).toBe(true);
-    expect(explainPlanRow(unmappedRows[0], unmappedCube!, 'vi')).toContain('chưa có trong kho');
-    expect(explainPlanRow(unmappedRows[0], unmappedCube!, 'en')).toContain('outside the current bank');
+    expect(visited.size).toBe(7776);
+    let pllOrSkip = 0;
+    let nonPllMatched = 0;
+    for (const c of visited.values()) {
+      const oll = recognizeOLL(c.state, 0, 2);
+      const hit = findZBLL(c);
+      if (oll.ollSolved) {
+        pllOrSkip++;
+        expect(hit).toBeUndefined();
+      } else {
+        expect(hit).toBeDefined();
+        expect(hit!.moves.length).toBeLessThanOrEqual(17);
+        nonPllMatched++;
+      }
+    }
+    expect(pllOrSkip).toBe(288);
+    expect(nonPllMatched).toBe(7488);
   });
 });
 
@@ -318,11 +376,11 @@ describe('coach-xcross-zbll: post-join boundary preservation, real scrambles & l
     expect(explainPlanRow(sledgeRow, dummy, 'vi')).toContain('cho OLL thuận lợi hơn');
     expect(explainPlanRow(sledgeRow, dummy, 'en')).toContain('for a cleaner OLL');
 
-    // VI/EN ZBLL descriptions explicitly clarify oriented edges regardless of permutation + bank lookup
+    // VI/EN ZBLL descriptions explicitly clarify oriented edges regardless of permutation & no-EO fallback
     expect(UI_COPY.vi.cfopSubtitles['xcross-zbll']).toContain('không cần đúng vị trí');
-    expect(UI_COPY.vi.cfopSubtitles['xcross-zbll']).toContain('trong kho');
+    expect(UI_COPY.vi.cfopSubtitles['xcross-zbll']).toContain('chưa đủ 4 cạnh');
     expect(UI_COPY.en.cfopSubtitles['xcross-zbll']).toContain('regardless of permutation');
-    expect(UI_COPY.en.cfopSubtitles['xcross-zbll']).toContain('in the bank');
+    expect(UI_COPY.en.cfopSubtitles['xcross-zbll']).toContain('not oriented');
     const zbllRow: PlanRow = { stage: 'oll', llCaseId: zbll!.id, oneLook: true, technique: 'zbll', moves: zbll!.moves };
     expect(explainPlanRow(zbllRow, suneCube, 'vi')).toContain('chưa cần đúng vị trí');
     expect(explainPlanRow(zbllRow, suneCube, 'en')).toContain('regardless of permutation');
