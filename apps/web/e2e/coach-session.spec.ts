@@ -250,4 +250,91 @@ test.describe('AI Coach real session journeys', () => {
     }
     expect(errors).toEqual([]);
   });
+
+  test('opt-in shorter route on real F2L-Four seed 3010: compact VI/EN UI, zero layout shift, toggle back, sealed in Try Solo/Spot Piece, and clears after Demo', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+
+    // Exact deterministic F2L-Four seed 3010 scramble (no wall-clock cross budget, 100% reproducible on any CPU).
+    const seed3010Scramble = [
+      'L', "D'", "L'", 'D', "R'", "D'", 'R', 'D', "L'", "D'", 'L', 'D2',
+      'R', 'D2', "R'", 'D2', "R'", 'D2', 'R', 'D2', "L'", "D'", 'L', 'D', 'z2',
+    ];
+
+    await page.addInitScript((scramble: string[]) => {
+      sessionStorage.setItem('rubik.coach.handoff.v1', JSON.stringify({
+        version: 1,
+        sessionId: 'live:e2e-seed-3010',
+        scrambleMoves: scramble,
+        userMoves: [],
+      }));
+    }, seed3010Scramble);
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/learn.html?lesson=f2l-four&lang=vi');
+    await waitForCoachPlan(page);
+    await expect(page.locator('#coach-shorter')).toBeHidden();
+
+    // Diverge with U (triggers immediate pool switch to 23-move route + background refine finding a 20-move route).
+    await pressNotation(page, 'U');
+    const beforeNext = (await page.locator('#plan-moves .plan-turn.is-next').innerText()).trim();
+    const undoBefore = await page.locator('#undo').evaluate(el => Math.round(el.getBoundingClientRect().top));
+    const level2Before = await page.locator('#level-2').evaluate(el => Math.round(el.getBoundingClientRect().top));
+
+    // Wait for opt-in button to appear without altering the learner's upcoming move!
+    const shorterBtn = page.locator('#coach-shorter');
+    await expect(shorterBtn).toBeVisible({ timeout: 15000 });
+    await expect(shorterBtn).toHaveText('Ngắn hơn 3 nước');
+    await expect(shorterBtn).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('#plan-moves .plan-turn.is-next')).toHaveText(beforeNext);
+
+    // Active controls must not shift vertically when the opt-in button appears.
+    const undoAfter = await page.locator('#undo').evaluate(el => Math.round(el.getBoundingClientRect().top));
+    const level2After = await page.locator('#level-2').evaluate(el => Math.round(el.getBoundingClientRect().top));
+    expect(Math.abs(undoAfter - undoBefore)).toBeLessThanOrEqual(1);
+    expect(Math.abs(level2After - level2Before)).toBeLessThanOrEqual(1);
+
+    // Sealed in Try Solo (level-0) and Spot Piece (level-1), restored in Show Moves (level-2).
+    await page.locator('#level-0').click();
+    await expect(shorterBtn).toBeHidden();
+    await page.locator('#level-1').click();
+    await expect(shorterBtn).toBeHidden();
+    await page.locator('#level-2').click();
+    await expect(shorterBtn).toBeVisible();
+
+    // Opt in -> route switches cleanly, upcoming move & button label update; toggle back restores exact previous route.
+    const prevKeyHint = (await page.locator('#key-hint').innerText()).trim();
+    await shorterBtn.click();
+    await expect(shorterBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(shorterBtn).toHaveText('Quay lại đường trước');
+    const optedNext = (await page.locator('#plan-moves .plan-turn.is-next').innerText()).trim();
+    expect(optedNext).not.toBe(beforeNext);
+    await expect(page.locator('#key-hint')).not.toHaveText(prevKeyHint);
+
+    await shorterBtn.click();
+    await expect(shorterBtn).toHaveAttribute('aria-pressed', 'false');
+    await expect(shorterBtn).toHaveText('Ngắn hơn 3 nước');
+    await expect(page.locator('#plan-moves .plan-turn.is-next')).toHaveText(beforeNext);
+    await expect(page.locator('#key-hint')).toHaveText(prevKeyHint);
+
+    // Verify EN translation & mobile 390x844 layout (zero horizontal overflow).
+    await page.locator('#coach-lang').click();
+    await expect(shorterBtn).toHaveText('3 moves shorter');
+    await shorterBtn.click();
+    await expect(shorterBtn).toHaveText('Back to previous');
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+
+    // Starting and stopping Demo keeps the chosen shorter route and clears any stale offer.
+    await page.locator('#coach-demo').click();
+    await expect(shorterBtn).toBeHidden();
+    await expect(page.locator('#coach-demo')).toHaveAttribute('data-running', 'true');
+    await page.locator('#coach-demo').click();
+    await expect(page.locator('#coach-demo')).toHaveAttribute('data-running', 'false');
+    await expect(shorterBtn).toBeHidden();
+    await expect(page.locator('#plan-moves .plan-turn.is-next')).toHaveText(optedNext);
+
+    expect(errors).toEqual([]);
+  });
 });

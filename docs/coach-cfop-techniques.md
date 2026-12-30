@@ -406,12 +406,41 @@ Mục tiêu của đợt này là giải quyết bằng chứng Đợt 7 về c�
 - Trên 1/120 tình huống rẽ của `cfop`, do lời giải ban đầu của bản mới ngắn hơn 1 nước (`initBetter = 1`), ngưỡng `tailLen <= curLen` tự nhiên chặt hơn 1 nước nên số ca hit tự động từ pool là `8 / 120` so với `9 / 120` ở baseline (ca đó rơi an toàn về Worker tính lại tuyến tối ưu mới).
 - Thời gian hiển thị trực tiếp trên luồng UI chưa đo riêng trên Chrome trong phép đo A/B này (chỉ đo thời gian bộ giải trong Node/Vite SSR trên máy phát triển Windows, chưa đo trên điện thoại cấu hình thấp).
 
-### 5.8. Đang làm & Đang theo dõi
-- Theo dõi độ ổn định của tinh chỉnh ngầm trên phiên học thật (`cfop` và `f2l-four`): đảm bảo không tạo cảm giác nhấp nháy đuôi lộ trình và đo tỉ lệ hủy nhờ debounce `50 ms` khi người học gõ nhanh liên tiếp.
+### 5.8. Đã làm (Đợt 9 — Chủ động chọn đường giải ngắn hơn từ kết quả `refine` sẵn có, nhánh `feat/coach-shorter-choice`)
+Ở Đợt 8, khi `refine` nền tìm thấy tuyến ngắn hơn thực sự nhưng bắt đầu bằng nước **khác** nước người học sắp xoay (ví dụ ca `+9` nước trên CFOP seed `2033` hay `+3` nước trên F2L 4 cặp seed `3010`), Coach giữ nguyên tuyến đang xoay để không làm giật tay và chỉ cất tuyến ngắn hơn vào `knownRoutes`. Đợt 9 bổ sung quyền **chủ động chọn** đường giải ngắn hơn đó ngay trên giao diện học với **0 Worker job phát sinh**:
+
+1. **Lọc và xác minh replay cho đề xuất đường ngắn hơn ([`live-route.ts`](../apps/web/src/coach/live-route.ts), [`live-guide.ts`](../apps/web/src/coach/live-guide.ts)):**
+   - Thêm kiểu `ShorterChoice` và hàm thuần `pickShorterChoice(state, request, currentRows, candidates)` trong `live-route.ts`: tái dùng trực tiếp `[refinedDisp, ...refinedPoolDisp]` mà job `refine` Đợt 8 đã trả về, chỉ chọn ứng viên **ngắn hơn thực sự** về số nước hiển thị (`saved >= 1`), không phải `recovery`, đã được xác minh bằng replay `Cube` thật đạt trọn đích bài học (`f2lSolved` 4/4 cho `f2l-four`, `isSolved` cho `cfop`, giữ đúng `explicitSlot` và không làm vỡ bất kỳ khe `solvedBefore` nào).
+   - Trong `LiveGuide` (`live-guide.ts`): giữ nguyên tuyến hiện tại cho tới khi người học bấm chọn; bổ sung `shorterOffer`, `toggleShorterChoice()` (đổi qua lại giữa tuyến ngắn hơn và đúng `previousRows` + `previousPlayed` ban đầu với 0 Worker job) và `clearShorterChoice()` tự dọn sạch mọi đề xuất lỗi thời ngay khi người học đi tiếp (`advance`), `Undo`, `reset`, đổi bài/mục tiêu, bấm `Cách khác` hay chạy `Làm mẫu (Demo)`.
+2. **UI VI/EN gọn, đồng bộ hiển thị 3D và giữ kín theo mức trợ giúp ([`copy.ts`](../apps/web/src/coach/copy.ts), [`learn.html`](../apps/web/learn.html), [`learn.css`](../apps/web/src/learn.css), [`learn.ts`](../apps/web/src/learn.ts)):**
+   - Thêm nút `#coach-shorter` trong `.assist-tools` cạnh `#coach-alt` (`Cách khác`), hiển thị nhãn VI/EN gọn: `Ngắn hơn N nước` ↔ `Quay lại đường trước` (`N moves shorter` / `1 move shorter` ↔ `Back to previous`).
+   - **Chỉ hiện khi đang ở `2. Chỉ nước` (`showPlan === true`)**, không xong bài, không ở `Demo` và không ở luyện tầng cuối; luôn ẩn kín hoàn toàn trong `Tự thử (level-0)` và `1. Tìm viên (level-1)` để không rò hướng dẫn.
+   - Bố cục `.assist-tools` trên desktop đặt `width: auto; flex-wrap: nowrap; min-height: 36px` giúp cả ba nút (`Nhìn gần viên khuất`, `Cách khác`, `Ngắn hơn N nước` / `Quay lại đường trước`) nằm gọn trên đúng một hàng `36 px`, không cắt chữ, không đẩy vị trí dọc của các nút đang thao tác (`#level-0..2`, `#coach-demo`, `#undo`, `#restart`); trên màn hẹp `≤ 440 px` tự xuống dòng gọn không tràn ngang.
+   - Sau khi chọn hoặc quay lại đường trước, toàn bộ mũi tên 3D, phím gợi ý, danh sách nước, trạng thái giải thích, khung nổi bật F2L và nút `Làm mẫu (Demo)` đều tự đồng bộ theo tuyến đang chọn.
+3. **Kiểm thử hồi quy & E2E trên Chrome thật:**
+   - Thêm [`apps/web/test/coach-shorter-choice.test.ts`](../apps/web/test/coach-shorter-choice.test.ts) (4 bộ test hồi quy dùng `Cube` thật: lọc & replay xác minh mục tiêu/bảo vệ khe, nhãn VI/EN, ca CFOP thật seed `2033` tiết kiệm `9` nước từ `44 → 35` kèm chọn/quay lại/đồng bộ hiển thị/giữ kín ở `Tự thử`/dọn sau nước mới & `Undo`, và hủy đề xuất khi `Demo` / `Cách khác` / `reset` / đổi mục tiêu).
+   - Bổ sung ca E2E trên Chrome thật trong [`apps/web/e2e/coach-session.spec.ts`](../apps/web/e2e/coach-session.spec.ts) (ca F2L 4 cặp thật seed `3010` tiết kiệm `3` nước từ `23 → 20`: kiểm tra hiện nút mà không đổi nước sắp bấm, không xô vị trí `#undo`/`#level-2`, ẩn ở `Tự thử`/`Tìm viên`, chọn & quay lại đường trước, đổi EN, kiểm tra mobile `390×844` không tràn ngang, và chạy/dừng `Demo` giữ tuyến đã chọn + xóa đề xuất cũ).
+   - Kết quả xác minh: `git diff --check`, `npm.cmd run check:ui` (19 paths, 0 warnings), `lint`, `build`, `VITEST_MAX_WORKERS=2 npm.cmd test --workspace=@rubik/web` (**40/40 file, 246/246 tests PASS**), `PLAYWRIGHT_CHANNEL=chrome npm.cmd run test:e2e --workspace=@rubik/web -- e2e/coach-session.spec.ts --repeat-each=2` (**10/10 lượt PASS trong 44.9s, 0 flake**, kiểm tra trực quan desktop `1280×800` & mobile `390×844`).
+
+#### Số liệu đo trước / sau trên tập cố định Đợt 8 (`f2l-four` 30 seeds / 90 tình huống & `cfop` 40 seeds / 120 tình huống)
+*(Chạy cùng tập seed cố định Đợt 8 với `performance.now = 0`; mọi đề xuất được kiểm chứng replay `Cube` thật đạt trọn `f2lSolved` 4/4 hoặc `isSolved`, và phát sinh **0** Worker job bổ sung so với Đợt 8.)*
+
+| Chế độ | Số ca tự chuyển từ `pool` | Đợt 8 *(chỉ auto-refine cùng nước kế)* | Đợt 9 *(sau khi chọn đường ngắn hơn nếu có)* | Số đề xuất hợp lệ (`Cube` replay) | Tổng số nước tiết kiệm thêm | Ca tiêu biểu đã xác minh |
+|---|---:|---|---|---:|---:|---|
+| `f2l-four` *(30 seeds `3001..3030` / 90 thử)* | 16 hits | 2 ca auto-refine · TB `21.56` moves · delta `-0.19` · max `+3` | TB **`21.13`** moves · delta **`-0.63`** · max **`0`** | **3 / 3 (100%)** | **7 nước** | `seed 3010 / U` (`23 → 20`, `-3`), `seed 3010 / U'` (`23 → 21`, `-2`), `seed 3012 / U'` (`20 → 18`, `-2`) |
+| `cfop` *(40 seeds `2001..2040` / 120 thử)* | 9 hits | 4 ca auto-refine · TB `39.56` moves · delta `+1.89` · max `+9` | TB **`37.67`** moves · delta **`0.00`** · max **`0`** | **3 / 3 thử (2 ca duy nhất, 100%)** | **17 nước** *(13 nước theo ca duy nhất)* | **`seed 2033 / F` (`44 → 35`, `-9`)**, `seed 2018 / D` (`45 → 41`, `-4`) |
+
+#### Giới hạn thực tế của Đợt 9
+- Nút chọn đường ngắn hơn chỉ xuất hiện trong tình huống `refine` nền Đợt 8 đã chạy xong trên `cfop`/`f2l-four` (sau khi người học tự chuyển sang tuyến dự phòng từ `pool`, không bấm tiếp trong `50 ms`) và tìm thấy tuyến ngắn hơn bắt đầu bằng nước khác nước sắp bấm; các tình huống thông thường không có đề xuất nên giao diện giữ nguyên gọn gàng.
+- Trên `cfop` khi chạy lần đầu (cold JIT trên máy chậm), nếu ngân sách `6 ms` của `extendedCrossPlans` chưa kịp đưa nhánh dự phòng vào `pool` ban đầu thì bước rẽ sẽ gọi `plan` trực tiếp ra tuyến ngắn nhất ngay từ đầu (không qua auto-switch + `refine`), nên nút đề xuất ngắn hơn không cần xuất hiện trong trường hợp đó.
+- Chức năng hoàn toàn tôn trọng quyết định người học: nếu người học không bấm nút mà xoay tiếp, Coach giữ nguyên đường hiện tại và bỏ qua đề xuất cũ.
+
+### 5.9. Đang làm & Đang theo dõi
+- Theo dõi độ ổn định của tinh chỉnh ngầm và nút chọn đường ngắn hơn trên phiên học thật (`cfop` và `f2l-four`): đảm bảo không tạo cảm giác nhấp nháy đuôi lộ trình và đo tỉ lệ hủy nhờ debounce `50 ms` khi người học gõ nhanh liên tiếp.
 - Theo dõi độ trễ thực tế và tỉ lệ X-Cross của AI Coach trên điện thoại cấu hình thấp / máy CPU chậm, đặc biệt ở lần mở trang đầu tiên (cold start) và thao tác gõ nhanh liên tiếp trên bài CFOP trọn khối.
 - Theo dõi sự cân bằng giữa số nước tối ưu (HTM) và độ dễ bấm công thái học (`<R, U, F, L>`) trong các lộ trình CFOP và `Cách khác`.
 
-### 5.9. Sẽ làm (các đợt tiếp theo)
+### 5.10. Sẽ làm (các đợt tiếp theo)
 1. **Mở rộng nhận diện đường giải tự do theo từng chặng:** Nghiên cứu mở rộng pool đa dạng hơn ở tầng Cross/F2L đầu tiên (nhiều khe mở đầu ngang điểm) và phát hiện chuyển đổi giữa các công thức F2L/LL cùng độ dài khi người học đi nước thiết lập `U/U'/U2`.
 2. **Chế độ luyện chuyên đề & mô hình công thái học (Speed-Optimal vs Move-Optimal):** Bổ sung drill cho Keyhole / Pseudoslot / Backslot / X-Cross / WV và điểm công thái học ưu tiên `<R, U, F, L>` song song với tối ưu số nước HTM.
 3. **Nâng cấp tầng cuối & X-Cross sâu hơn:** Mở rộng bộ COLL/ZBLL (nhóm T/U/L/H/Pi), VLS rộng hơn và Pseudo-X-Cross theo lộ trình ở Mục 4.

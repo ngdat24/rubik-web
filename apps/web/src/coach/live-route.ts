@@ -1,4 +1,4 @@
-import { buildPredicateTables, Cube, FACE_NAMES, invert, simplify } from '@rubik/engine';
+import { buildPredicateTables, crossSolved, Cube, FACE_NAMES, invert, simplify } from '@rubik/engine';
 import { CFOP_STAGES, detectCFOPStage } from './cfop-run';
 import type { CFOPStep } from './cfop-run';
 import { recognizeF2L } from './f2l-recognition';
@@ -408,4 +408,78 @@ export function pickBestRefinedRoute(
     }
   }
   return best;
+}
+
+export interface ShorterChoice {
+  rows: PlanRow[];
+  saved: number;
+  applied: boolean;
+  previousRows: PlanRow[];
+  previousPlayed: string[];
+}
+
+/**
+ * Pick the shortest replay-verified candidate route from already-computed Worker results
+ * that is strictly shorter than `currentRows` (in displayed move count), reaches the
+ * full lesson goal on the real Cube, and preserves explicit slots and solved F2L pairs.
+ */
+export function pickShorterChoice(
+  state: string,
+  request: LiveRequest,
+  currentRows: readonly PlanRow[],
+  candidates: readonly PlanRow[][],
+): { rows: PlanRow[]; saved: number } | undefined {
+  if (!state || !currentRows.length || currentRows[0]?.recovery || !candidates.length) return undefined;
+  const curLen = moveCount(currentRows as PlanRow[]);
+  const startCube = Cube.fromString(state);
+  const f2lBefore = recognizeF2L(startCube.state, 0);
+  const solvedBefore = f2lBefore.crossSolved
+    ? f2lBefore.slots.filter(s => s.solved).map(s => s.id)
+    : [];
+
+  let best: PlanRow[] | undefined;
+  let bestLen = curLen;
+
+  for (const cand of candidates) {
+    if (!cand.length || cand[0]?.recovery) continue;
+    if (cand.some(r => !r.moves.length)) continue;
+    const len = moveCount(cand);
+    if (len >= bestLen) continue;
+    if (request.explicitSlot && request.slot && (cand[0]?.stage !== 'f2l' || cand[0]?.goal !== request.slot)) {
+      continue;
+    }
+
+    // Verify first-row F2L slot safety when starting from a Cross-solved state.
+    if (f2lBefore.crossSolved && cand[0]?.stage === 'f2l') {
+      const afterFirst = startCube.clone().applyMoves(cand[0].moves);
+      const recFirst = recognizeF2L(afterFirst.state, 0);
+      if (!recFirst.crossSolved) continue;
+      if (cand[0].goal && !recFirst.slots.find(s => s.id === cand[0]!.goal)?.solved) continue;
+      if (solvedBefore.some(id => !recFirst.slots.find(s => s.id === id)?.solved)) continue;
+    }
+
+    // Verify full lesson goal completion via real Cube replay.
+    const endCube = startCube.clone().applyMoves(cand.flatMap(r => r.moves));
+    let validGoal = false;
+    if (request.full || request.goal === 'pll') {
+      validGoal = endCube.isSolved();
+    } else if (request.goal === 'oll') {
+      const ollEnd = recognizeOLL(endCube.state, 0, 2);
+      validGoal = ollEnd.f2lSolved && ollEnd.ollSolved;
+    } else if (request.goal === 'f2l') {
+      const f2lEnd = recognizeF2L(endCube.state, 0);
+      validGoal = f2lEnd.crossSolved
+        && f2lEnd.f2lSolved
+        && solvedBefore.every(id => Boolean(f2lEnd.slots.find(s => s.id === id)?.solved));
+    } else {
+      const whiteFace = [0, 1, 2, 3, 4, 5].find(f => endCube.state[f * 9 + 4] === 0) ?? -1;
+      validGoal = whiteFace >= 0 && crossSolved(endCube.state, whiteFace);
+    }
+    if (!validGoal) continue;
+
+    best = cand.map(r => ({ ...r, moves: r.moves.slice() }));
+    bestLen = len;
+  }
+
+  return best ? { rows: best, saved: curLen - bestLen } : undefined;
 }

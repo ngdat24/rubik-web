@@ -16,8 +16,9 @@ import {
   moveCount,
   pickBestRefinedRoute,
   pickMatchedKnownRoute,
+  pickShorterChoice,
 } from './live-route';
-import type { KnownRoute, LiveRequest, PlanRow } from './live-route';
+import type { KnownRoute, LiveRequest, PlanRow, ShorterChoice } from './live-route';
 import { formatViewMove, viewFacesKey } from './view-notation';
 import type { ViewFaces } from './view-notation';
 
@@ -144,6 +145,9 @@ export class LiveGuide {
   private knownRoutes:KnownRoute[] = [];
   private knownState = '';
   private knownScope = '';
+  private shorterChoice:ShorterChoice | undefined;
+  private shorterState = '';
+  private shorterScope = '';
 
   get following() { return this.played.length > 0; }
 
@@ -156,6 +160,16 @@ export class LiveGuide {
   get isAltLoading(): boolean { return this.altLoading; }
   get altExhausted(): boolean { return this.altLoaded && this.altRing.length <= 1; }
   get altStatusNotice(): AltNotice | undefined { return this.altNotice; }
+  get shorterOffer(): { saved: number; applied: boolean } | undefined {
+    if (
+      !this.shorterChoice
+      || this.shorterState !== this.state
+      || this.shorterScope !== this.scope
+      || !this.rows.length
+      || this.rows[0]?.recovery
+    ) return undefined;
+    return { saved: this.shorterChoice.saved, applied: this.shorterChoice.applied };
+  }
 
   get queue():PlanRow[] {
     const first = this.rows[0];
@@ -194,6 +208,48 @@ export class LiveGuide {
     this.knownRoutes = [];
     this.knownState = '';
     this.knownScope = '';
+  }
+
+  /** Discard any pending/active shorter-route offer (e.g. when starting Demo or moving on). */
+  clearShorterChoice() {
+    this.shorterChoice = undefined;
+    this.shorterState = '';
+    this.shorterScope = '';
+  }
+
+  /**
+   * Toggle between the learner's current route and an already-verified shorter route
+   * discovered during background refinement, without dispatching any Worker job.
+   */
+  toggleShorterChoice(): boolean {
+    if (
+      !this.shorterChoice
+      || this.shorterState !== this.state
+      || this.shorterScope !== this.scope
+      || !this.rows.length
+      || this.rows[0]?.recovery
+    ) {
+      this.clearShorterChoice();
+      return false;
+    }
+    clearTimeout(this.refineTimer);
+    this.needsRefine = false;
+    if (!this.shorterChoice.applied) {
+      this.shorterChoice.previousRows = cloneRows(this.rows);
+      this.shorterChoice.previousPlayed = this.played.slice();
+      this.rows = cloneRows(this.shorterChoice.rows);
+      this.played = [];
+      this.continued = false;
+      this.shorterChoice.applied = true;
+    } else {
+      this.rows = cloneRows(this.shorterChoice.previousRows);
+      this.played = this.shorterChoice.previousPlayed.slice();
+      this.continued = false;
+      this.shorterChoice.applied = false;
+    }
+    this.rememberAnchor(this.state, this.rows, this.goalScope);
+    this.onChange();
+    return true;
   }
 
   private mergeKnownPool(state: string, scope: string, request: LiveRequest, candidates: readonly PlanRow[][], join: boolean) {
@@ -374,6 +430,7 @@ export class LiveGuide {
     }
     clearTimeout(this.refineTimer);
     this.needsRefine = false;
+    this.clearShorterChoice();
     const scope = scopeKey(request);
     if (this.altLoaded && this.altState === request.state && this.altScope === scope) {
       if (this.altRing.length > 1) {
@@ -456,6 +513,7 @@ export class LiveGuide {
     this.failed = false;
     this.clearAlternatives();
     this.clearKnownRoutes();
+    this.clearShorterChoice();
   }
 
   clearAnchors() {
@@ -715,13 +773,27 @@ export class LiveGuide {
               const chosenRefined = pickBestRefinedRoute(this.rows, this.played, [refinedDisp, ...refinedPoolDisp]);
               if (chosenRefined) {
                 this.rows = chosenRefined;
+                this.clearShorterChoice();
                 this.rememberAnchor(refineState, this.rows, refineGoalScope);
                 this.storeKnownPool(refineState, refineScope, cleanReq, [rows, ...(pool ?? [])], join);
                 this.onChange();
               } else {
-                // Keep the learner's upcoming move untouched, but cache the shorter routes
-                // in knownRoutes so if they naturally branch into one next, Coach follows immediately.
+                // Keep the learner's upcoming move untouched, cache the shorter routes in knownRoutes,
+                // and surface a replay-verified opt-in shorter choice if strictly shorter.
                 this.mergeKnownPool(refineState, refineScope, cleanReq, [rows, ...(pool ?? [])], join);
+                const offer = pickShorterChoice(refineState, cleanReq, this.rows, [refinedDisp, ...refinedPoolDisp]);
+                if (offer) {
+                  this.shorterChoice = {
+                    rows: offer.rows,
+                    saved: offer.saved,
+                    applied: false,
+                    previousRows: cloneRows(this.rows),
+                    previousPlayed: this.played.slice(),
+                  };
+                  this.shorterState = refineState;
+                  this.shorterScope = refineScope;
+                  this.onChange();
+                }
               }
             },
           };
@@ -741,6 +813,7 @@ export class LiveGuide {
     this.pendingJob = undefined;
     this.clearAlternatives();
     this.clearKnownRoutes();
+    this.clearShorterChoice();
     const id = ++this.seq;
     const candidateAnchors = cloneAnchors(this.anchors);
     // Fresh lesson/slot load has no rapid-turn burst to coalesce; dispatch immediately.

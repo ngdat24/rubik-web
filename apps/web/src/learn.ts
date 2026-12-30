@@ -1197,6 +1197,7 @@ function setCfopElementsHidden(hidden: boolean): void {
     const toolsEl = document.querySelector<HTMLElement>('.assist-tools');
     if (toolsEl) toolsEl.hidden = true;
     button('coach-alt').hidden = true;
+    button('coach-shorter').hidden = true;
     for (const id of [
       'handoff-bar',
       'cfop-run-section',
@@ -1507,7 +1508,7 @@ function renderState(): void {
   demoBtn.textContent = demo ? c.stopDemo : c.level3;
 
   for (const id of ['new-scramble',
-    'level-0', 'level-1', 'level-2', 'coach-alt', 'undo', 'restart', 'peek', 'coach-next-f2l', 'coach-next-oll', 'coach-next-pll', 'coach-next-cfop', 'coach-blind-next']) {
+    'level-0', 'level-1', 'level-2', 'coach-alt', 'coach-shorter', 'undo', 'restart', 'peek', 'coach-next-f2l', 'coach-next-oll', 'coach-next-pll', 'coach-next-cfop', 'coach-blind-next']) {
     button(id).disabled = busy || Boolean(demo);
   }
   demoBtn.disabled = !demo && (busy || finished || !guide.rows.length);
@@ -1522,6 +1523,15 @@ function renderState(): void {
   altBtn.hidden = !canShowAlt;
   altBtn.disabled = busy || Boolean(demo) || !guide.rows.length || guide.isAltLoading;
 
+  const shorterOffer = !finished && !llTrainer && !demo && showPlan ? guide.shorterOffer : undefined;
+  const shorterBtn = button('coach-shorter');
+  shorterBtn.hidden = !shorterOffer;
+  shorterBtn.disabled = busy || Boolean(demo) || !shorterOffer;
+  shorterBtn.setAttribute('aria-pressed', String(Boolean(shorterOffer?.applied)));
+  shorterBtn.textContent = shorterOffer
+    ? (shorterOffer.applied ? c.shorterRouteBack : c.shorterRouteBtn(shorterOffer.saved))
+    : '';
+
   const lastMove = lastPlayerMove();
   const hasPlayerMoves = Boolean(lastMove) && !demo;
   const controlsEl = document.querySelector<HTMLElement>('.controls');
@@ -1533,7 +1543,7 @@ function renderState(): void {
   peekBtn.hidden = !canPeek && !peekReturnPose;
   el('peek-label').textContent = peekReturnPose ? c.peekBack : c.peekOpen;
   const toolsEl = document.querySelector<HTMLElement>('.assist-tools');
-  if (toolsEl) toolsEl.hidden = peekBtn.hidden && altBtn.hidden;
+  if (toolsEl) toolsEl.hidden = peekBtn.hidden && altBtn.hidden && shorterBtn.hidden;
 
   // Step readout: hide duplicate suggested move row while playlist is shown or finished.
   const stepEl = document.querySelector<HTMLElement>('.step');
@@ -2553,6 +2563,7 @@ async function startDemo(): Promise<void> {
   bumpAssistance(3);
   const demoMoves = guide.rows[0]?.moves;
   if (!demoMoves?.length || disposed || renderer.isAnimating || !controller.inputEnabled) return;
+  guide.clearShorterChoice();
 
   const copyCube = controller.cube;
   demo = { camera: renderer.getCameraPose(), state: copyCube.state.slice() };
@@ -3063,6 +3074,15 @@ button('level-0').onclick = () => { void setAssistanceLevel(0); };
 button('level-1').onclick = () => { void setAssistanceLevel(1); };
 button('level-2').onclick = () => { void setAssistanceLevel(2); };
 button('coach-demo').onclick = () => { void startDemo(); };
+
+button('coach-shorter').onclick = () => {
+  if (demo || renderer.isAnimating || !controller.inputEnabled) return;
+  if (!showPlan || llTrainer || isLessonFinished(controller.cube)) return;
+  if (!guide.toggleShorterChoice()) return;
+  explicitAltActive = false;
+  noAltNotice = false;
+  renderState();
+};
 
 button('coach-alt').onclick = () => {
   if (demo || renderer.isAnimating || !controller.inputEnabled) return;
