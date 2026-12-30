@@ -250,6 +250,50 @@ export function activeEvidenceIndex(plan: F2LPlanState): number {
   return idx >= 0 ? idx : Math.max(0, plan.step.evidence.length - 1);
 }
 
+export interface F2LVisualCues {
+  /** Stickers of pieces not yet placed or misoriented in place -> soft orange glow preserving sticker color. */
+  highlight: number[];
+  /** Destination slot stickers for pieces not yet in their slot -> glowing ocean-blue dot. */
+  target: number[];
+  /** Target slot stickers for pieces already in place but misoriented -> blue twist icon instead of dot. */
+  twist: number[];
+}
+
+/**
+ * Evaluate corner and edge independently against their target slot:
+ * - In slot & oriented: turn off all effects on that piece.
+ * - In slot & misoriented: keep orange glow + show blue twist icon instead of destination dot.
+ * - Not in slot: orange glow on current stickers + glowing blue dot on destination slot.
+ */
+export function f2lPieceCues(
+  corner: readonly number[],
+  edge: readonly number[],
+  targetCorner: readonly number[],
+  targetEdge: readonly number[],
+): F2LVisualCues {
+  const highlight: number[] = [];
+  const target: number[] = [];
+  const twist: number[] = [];
+
+  const classifyPiece = (piece: readonly number[], dest: readonly number[]) => {
+    if (!piece.length || piece.length !== dest.length) return;
+    const inSlot = piece.every(s => dest.includes(s));
+    if (inSlot) {
+      const oriented = piece.every((s, idx) => s === dest[idx]);
+      if (oriented) return;
+      highlight.push(...piece);
+      twist.push(...dest);
+      return;
+    }
+    highlight.push(...piece);
+    target.push(...dest);
+  };
+
+  classifyPiece(corner, targetCorner);
+  classifyPiece(edge, targetEdge);
+  return { highlight, target, twist };
+}
+
 /**
  * Compute sticker highlights for an F2L pair move so both corner and edge stay visible
  * and the landing destination of the moving piece(s) is shown cleanly.

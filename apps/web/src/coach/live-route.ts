@@ -15,12 +15,15 @@ export interface PlanRow {
   recovery?:boolean;
   /** Last turn also starts the next row in a continuous full solve. */
   joinsNext?:boolean;
+  xCross?:boolean;
+  oneLook?:boolean;
 }
 export interface LiveRequest {
   state:string;
   goal:'cross'|'f2l'|'oll'|'pll';
   trainer:boolean;
   full:boolean;
+  fourPairs?:boolean;
   prefix?:PlanRow;
   slot?:string;
   explicitSlot?:boolean;

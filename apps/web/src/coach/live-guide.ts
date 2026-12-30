@@ -1,4 +1,5 @@
 import { Cube, simplify } from '@rubik/engine';
+import { LL_CASES, LL_GROUPS } from './ll-cases';
 import { lastLayerName } from './case-names';
 import { recognizeF2L } from './f2l-recognition';
 import type { CFOPStep } from './cfop-run';
@@ -18,11 +19,11 @@ interface Anchor {
 }
 
 function scopeKey(request: LiveRequest) {
-  return JSON.stringify([request.goal, request.full, request.trainer, request.explicitSlot ? (request.slot ?? '') : '', request.slot ?? '']);
+  return JSON.stringify([request.goal, request.fourPairs, request.full, request.trainer, request.explicitSlot ? (request.slot ?? '') : '', request.slot ?? '']);
 }
 
 function goalKey(request: LiveRequest) {
-  return JSON.stringify([request.goal, request.full, request.trainer]);
+  return JSON.stringify([request.goal, request.fourPairs, request.full, request.trainer]);
 }
 
 function cloneAnchors(anchors: readonly Anchor[]): Anchor[] {
@@ -30,15 +31,24 @@ function cloneAnchors(anchors: readonly Anchor[]): Anchor[] {
 }
 
 function label(row:PlanRow, lang:CoachLang, trainer:boolean) {
-  const parts = [row.stage === 'cross' ? 'Cross' : row.stage.toUpperCase()];
+  const parts = [row.stage === 'cross' ? (row.xCross ? 'X-Cross' : 'Cross') : row.stage.toUpperCase()];
   if (row.f2lCase) parts[0] += ' ' + row.f2lCase;
   if (row.slotCode) parts.push(row.slotCode);
   if (row.goal) parts.push(slotIdToName(row.goal,lang));
   if (row.llCaseId) {
     const name = lastLayerName(row.llCaseId);
     parts[0] = row.stage === 'pll' && !trainer ? 'PLL · ' + name : name;
-    if (row.stage === 'oll' && row.pattern?.startsWith('edge_')) {
-      parts.push(ollCaseName(row.pattern as OLLCase,lang));
+    const item = LL_CASES.find(c => c.id === row.llCaseId);
+    if (item) parts.push(LL_GROUPS[item.group][lang === 'vi' ? 0 : 1]);
+    const vi = lang === 'vi';
+    if (row.oneLook) parts.push(row.stage === 'oll' ? '1LLL' : (vi ? 'PLL một lượt' : '1-look PLL'));
+    else if (!trainer && row.pattern) {
+      const edges = row.pattern.startsWith('edge_');
+      if (row.stage === 'oll') {
+        parts.push(edges ? (vi ? 'Tạo dấu cộng' : 'Make the cross') : (vi ? 'Lật góc' : 'Orient corners'));
+      } else if (row.stage === 'pll') {
+        parts.push(edges ? (vi ? 'Đổi vị trí cạnh' : 'Permute edges') : (vi ? 'Đổi vị trí góc' : 'Permute corners'));
+      }
     }
   } else if (row.pattern && !row.f2lCase && row.stage !== 'auf') {
     if (row.stage === 'f2l') parts.push(f2lCaseLabel(row.pattern,lang));

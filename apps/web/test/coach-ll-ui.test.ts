@@ -13,9 +13,9 @@ import {
 } from '../src/coach/ll-ui';
 import { buildLivePlan } from '../src/coach/live-plan';
 
-it('unlocks Last Layer Trainer in Learning Hub alongside all CFOP tracks', () => {
+it('omits the guessing quiz from the Learning Hub', () => {
   const byId = Object.fromEntries(LEARNING_TRACKS.map(t => [t.id, t.active]));
-  expect(byId['cfop-ll-trainer']).toBe(true);
+  expect(byId['cfop-ll-trainer']).toBeUndefined();
   expect(byId['cfop-cross']).toBe(true);
   expect(byId['cfop-run']).toBe(true);
 });

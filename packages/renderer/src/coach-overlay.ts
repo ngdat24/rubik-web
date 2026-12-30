@@ -1,5 +1,5 @@
 import { parseMove } from '@rubik/engine';
-import { CatmullRomCurve3, ConeGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, TubeGeometry, Vector3 } from 'three';
+import { CatmullRomCurve3, ConeGeometry, DoubleSide, Group, RingGeometry, Mesh, MeshBasicMaterial, MeshStandardMaterial, TubeGeometry, Vector3 } from 'three';
 import type { CubeLayout } from './layout.js';
 import { rotationFor } from './layout.js';
 
@@ -9,6 +9,7 @@ export interface CoachHighlight {
   target: readonly number[];
   dim?: boolean;
   outline?: boolean;
+  f2l?: boolean;
 }
 
 export function arrowPath(move: string, layout: CubeLayout) {
@@ -35,24 +36,27 @@ export class CoachOverlay {
   private readonly highlight = new MeshBasicMaterial({color: 0x38fbea});
   private readonly target = new MeshBasicMaterial({color: 0xffbb48});
   private readonly direction = new MeshBasicMaterial({color: 0xffe468});
-  private readonly outline: TubeGeometry;
+  private readonly outline: RingGeometry;
   private readonly head: ConeGeometry;
   private shaft: TubeGeometry | undefined;
 
   constructor(private readonly layout: CubeLayout, private readonly stickers: Mesh[]) {
-    const r = layout.stickerSize * .52;
-    const points = [[1,.78],[.78,1],[-.78,1],[-1,.78],[-1,-.78],[-.78,-1],[.78,-1],[1,-.78]]
-      .map(([x,y]) => new Vector3(x!*r,y!*r,0));
-    this.outline = new TubeGeometry(new CatmullRomCurve3(points,true),64,.039*layout.cellSize,6,true);
+    // Four segments rotated 45 degrees give a square with constant-width sides.
+    const outer = Math.min(layout.stickerSize * .56, layout.cellSize * .485);
+    const inner = outer - layout.cellSize * .065;
+    this.outline = new RingGeometry(inner * Math.SQRT2, outer * Math.SQRT2, 4, 1, Math.PI / 4);
+    this.highlight.side = this.target.side = DoubleSide;
     this.head = new ConeGeometry(.19*layout.cellSize,.43*layout.cellSize,24);
     this.group.add(this.rings,this.arrow);
   }
 
-  setHighlight({highlight,target,dim,outline=true}:CoachHighlight) {
+  setHighlight({highlight,target,dim,outline=true,f2l=false}:CoachHighlight) {
     for (const index of [...highlight,...target]) {
       if (!Number.isInteger(index) || !this.stickers[index]) throw new RangeError('Invalid sticker');
     }
     this.resetHighlight();
+    this.highlight.color.setHex(f2l ? 0xff911a : 0x38fbea);
+    this.target.color.setHex(f2l ? 0x2486ff : 0xffbb48);
     this.stickers.forEach((mesh,index) => {
       const material = highlight.includes(index) ? this.highlight : target.includes(index) ? this.target : null;
       if (material) {
@@ -62,6 +66,12 @@ export class CoachOverlay {
         ring.quaternion.copy(mesh.quaternion);
         ring.translateZ(this.layout.cellSize*.035);
         this.rings.add(ring);
+        if (f2l && material === this.highlight && target.includes(index)) {
+          const destination = ring.clone();
+          destination.material = this.target;
+          ring.scale.setScalar(.80);
+          this.rings.add(destination);
+        }
       } else if (dim) {
         const base = mesh.material as MeshStandardMaterial;
         let muted = this.dim.get(base);

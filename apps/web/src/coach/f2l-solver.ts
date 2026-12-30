@@ -12,7 +12,7 @@ const faceOf = (i:number) => Math.floor(i / 9);
 
 // In the current center frame the free layer is opposite the Cross. A
 // side turn, free-layer turn and inverse side turn only opens one slot.
-function triggers(position: Position, pair: Pair) {
+function triggers(position: Position, pair: Pair, useOpenSlots:boolean) {
   const { crossFace, topFace, slots } = position;
   let all = cache.get(topFace);
   if (!all) {
@@ -35,11 +35,11 @@ function triggers(position: Position, pair: Pair) {
     });
     cache.set(topFace, all);
   }
-  // Only touch the target and slots holding either of its two pieces.
+  // In a multi-pair route we can also use another unsolved slot as workspace.
   const allowed = [pair.slot, pair.corner.slot, pair.edge.slot];
   const fixed = faces[FACE_NAMES[crossFace]!]!.crossEdges.flatMap(e => e.stickers);
   for (const s of slots) {
-    if (s.solved || !allowed.includes(s.slot)) fixed.push(...s.corner.targetStickers, ...s.edge.targetStickers);
+    if (s.solved || (!useOpenSlots && !allowed.includes(s.slot))) fixed.push(...s.corner.targetStickers, ...s.edge.targetStickers);
   }
   return all.filter(t => fixed.every(i => t.permutation[i] === i));
 }
@@ -59,8 +59,8 @@ const timeout = Symbol('F2L timeout');
 // One specific sticker per cubie determines its position and orientation.
 // Thus at most 24 × 24 states, with a static set of safe triggers. Integer
 // cost buckets prioritize fewer face turns within this teaching method.
-function search(position:Position, pair:Pair, deadline:number, omitSide?:string) {
-  const options = triggers(position, pair);
+function search(position:Position, pair:Pair, deadline:number, omitSide?:string, useOpenSlots=false) {
+  const options = triggers(position, pair, useOpenSlots);
   const insertions = new Set(options.filter(t =>
     t.moves[0]![0] !== omitSide && insertsPair(t, pair, position.topFace)));
   const buckets = Array.from({length:F2L_MAX_MOVES + 1}, ():Path[] => []);
@@ -133,7 +133,7 @@ export function solveF2L(request:F2LRequest, budgetMs=1500):F2LReply {
   return planF2L(cube, request, budgetMs);
 }
 
-export function planF2L(cube:Cube, request:Omit<F2LRequest, 'scrambleMoves' | 'userMoves'>, budgetMs=1500):F2LReply {
+export function planF2L(cube:Cube, request:Omit<F2LRequest, 'scrambleMoves' | 'userMoves'>, budgetMs=1500, useOpenSlots=false):F2LReply {
   const ticket = {...ticketOf(request), stage:'f2l' as const};
   const deadline = performance.now() + budgetMs;
   const position = recognizeF2L(cube.state, request.targetCenter);
@@ -160,7 +160,7 @@ export function planF2L(cube:Cube, request:Omit<F2LRequest, 'scrambleMoves' | 'u
     const step = verify(best.groups);
     if (!step) return {...ticket, status:'unsupported'};
     if (request.intent === 'alternative') {
-      const other = search(position, best.pair, deadline, best.groups.at(-1)![0]![0]);
+      const other = search(position, best.pair, deadline, best.groups.at(-1)![0]![0], useOpenSlots);
       const alternative = other && verify(other.map(t => t.moves));
       if (alternative) return {...ticket, status:'ready', step, alternative};
     }

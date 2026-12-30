@@ -1,3 +1,4 @@
+import { extendedCross } from '../src/coach/cross-solver';
 import { Cube, simplify } from '@rubik/engine';
 import { expect, it, vi } from 'vitest';
 import { detectCFOPStage, generateCFOPRunScramble } from '../src/coach/cfop-run';
@@ -525,4 +526,52 @@ it('groups all 150 valid FR poses into 41 F2L numbers plus solved',()=>{
   }
   expect(seen.size).toBe(150);
   expect([...numbers].sort((a,b)=>a-b)).toEqual(Array.from({length:41},(_,i)=>i+1));
+});
+it('optimizes four pairs without losing the Cross or a completed slot',()=>{
+  let saved = 0;
+  for (const preset of Object.values(F2L_FOUR_PRESETS)) {
+    const cube = new Cube().applyMoves(preset.moves).applyMove('z2');
+    const baseline = plan(cube,'f2l');
+    const rows = buildLivePlan({state:cube.toString(),goal:'f2l',fourPairs:true,full:false,trainer:false});
+    if (preset.id === 'balanced') expect(moveCount(rows)).toBeLessThanOrEqual(14);
+    if (preset.id === 'hard') expect(moveCount(rows)).toBeLessThanOrEqual(23);
+    expect(moveCount(rows)).toBeLessThanOrEqual(moveCount(baseline));
+    saved += moveCount(baseline)-moveCount(rows);
+    for (const row of rows) {
+      const before = recognizeF2L(cube.state);
+      cube.applyMoves(row.moves);
+      const after = recognizeF2L(cube.state);
+      expect(after.crossSolved).toBe(true);
+      expect(before.slots.filter(s=>s.solved || s.id === row.goal).every(s=>after.slots[s.slot]!.solved)).toBe(true);
+    }
+    expect(recognizeF2L(cube.state).f2lSolved).toBe(true);
+  }
+  expect(saved).toBeGreaterThan(0);
+});
+
+it('checks the actual last layer before offering a one-look finish',()=>{
+  const seen = new Set<string>();
+  for (const item of LL_CASES) {
+    const cube = new Cube().applyMoves(llPreset(item,1,2));
+    const rows = plan(cube,'pll',true);
+    if (rows[0]?.oneLook) {
+      seen.add(rows[0].stage);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].llCaseId).toBe(item.id);
+    }
+    expect(cube.applyMoves(rows.flatMap(r=>r.moves)).isSolved()).toBe(true);
+  }
+  expect([...seen].sort()).toEqual(['oll','pll']);
+});
+
+
+it('finds a joint Cross and pair setup within the turn limit',()=>{
+  const cube = new Cube().applyMoves(F2L_FOUR_PRESETS.balanced.moves).applyMove('z2').applyMove('R');
+  const candidates = extendedCross(cube,5);
+  expect(candidates.length).toBeGreaterThan(0);
+  for (const moves of candidates) {
+    const result = recognizeF2L(cube.clone().applyMoves(moves).state);
+    expect(moves.length).toBeLessThanOrEqual(5);
+    expect(result.crossSolved && result.slots.some(s=>s.solved)).toBe(true);
+  }
 });

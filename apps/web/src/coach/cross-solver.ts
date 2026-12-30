@@ -1,4 +1,5 @@
-import { buildPredicateTables, compileMove, crossSolved, Cube, FACE_NAMES, invert } from '@rubik/engine';
+import { recognizeF2L } from './f2l-recognition';
+import { buildPredicateTables, compileMove, crossSolved, Cube, FACE_NAMES, invert, simplify } from '@rubik/engine';
 import { isCoachRequest, ticketOf } from './protocol';
 import type { CoachReply, CoachRequest, Evidence, ReasonId, VerifiedStep } from './protocol';
 
@@ -313,4 +314,33 @@ export function shortestCross(cube:Cube) {
   const result = expand(edges.map(e=>e.from),reverse.paths);
   if (!result.moves) throw new Error('No Cross path');
   return result.moves;
+}
+
+// Meet the cached four-turn frontier after a short setup. Only return
+// paths which actually solve a pair as well as the Cross.
+export function extendedCross(cube:Cube, max:number) {
+  const edges = crossEdges(cube,faceFor(cube,0));
+  const goal = edgeKey(edges.map(e=>e.to));
+  if (reverse?.goal !== goal) reverse = {goal, paths:expand(edges.map(e=>e.to)).paths};
+  const paths = reverse.paths;
+  const results:string[][] = [];
+  let checks = 0;
+  function visit(pos:number[], prefix:string[]) {
+    const tail = paths.get(edgeKey(pos));
+    if (tail && prefix.length + tail.length <= max) {
+      const moves = simplify([...prefix,...invert(tail)]);
+      if (moves.length && !results.some(r=>r.join() === moves.join())) {
+        checks++;
+        const state = recognizeF2L(cube.clone().applyMoves(moves).state);
+        if (state.crossSolved && state.slots.some(s=>s.solved)) results.push(moves);
+      }
+    }
+    if (prefix.length >= Math.min(4,max)) return;
+    for (const turn of turns) {
+      if (results.length >= 2 || checks >= 128) return;
+      if (turn.move[0] !== prefix.at(-1)?.[0]) visit(pos.map(i=>turn.permutation[i]!),[...prefix,turn.move]);
+    }
+  }
+  visit(edges.map(e=>e.from),[]);
+  return results;
 }

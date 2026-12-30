@@ -207,11 +207,13 @@ span.plan-turn.is-next {
   content: "";
   width: 10px;
   height: 10px;
-  border-radius: 3px;
+  border-radius: 0;
   border: 2px solid #38fbea;
   vertical-align: -1px;
 }
 .legend span + span::before { border-color: #ffbb48 }
+.legend.f2l span::before { border-color: #ff911a }
+.legend.f2l span + span::before { border-color: #2486ff }
 
 .orbit { grid-row: 3; text-wrap: balance }
 .orbit svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none }
