@@ -139,7 +139,7 @@ describe('coach-shorter-choice: real CFOP seed 2033 opt-in toggle, sync, and sta
     }
   });
 
-  it('proves real CFOP seed 2033 (+9 savings): keeps current route until user opts in, syncs visuals, toggles back, and never adds Worker jobs', () => {
+  it('proves real CFOP seed 2033 (+10 savings): keeps current route until user opts in, syncs visuals, toggles back, and never adds Worker jobs', () => {
     vi.useFakeTimers();
     const { posted, reply } = installMockWorker();
     const guide = new LiveGuide(() => {});
@@ -150,10 +150,10 @@ describe('coach-shorter-choice: real CFOP seed 2033 opt-in toggle, sync, and sta
     const nowSpy = vi.spyOn(performance, 'now').mockReturnValue(0);
     let initialBuilt: ReturnType<typeof buildLivePlanWithAlts>;
     let refinedBuilt: ReturnType<typeof buildLivePlanWithAlts>;
-    const afterF = startCube.clone().applyMove('F');
+    const afterDiv = startCube.clone().applyMove("D'");
     try {
       initialBuilt = buildLivePlanWithAlts(req);
-      refinedBuilt = buildLivePlanWithAlts({ ...req, state: afterF.toString() });
+      refinedBuilt = buildLivePlanWithAlts({ ...req, state: afterDiv.toString() });
     } finally {
       nowSpy.mockRestore();
     }
@@ -163,39 +163,39 @@ describe('coach-shorter-choice: real CFOP seed 2033 opt-in toggle, sync, and sta
     expect(posted).toHaveLength(1);
     reply({ id: posted[0]!.id, kind: 'plan', rows: initialBuilt.best, pool: initialBuilt.pool });
 
-    // Learner diverges with 'F' -> immediate pool switch to 44-move route starting with B2.
-    guide.advance('F', afterF.toString());
-    guide.sync({ ...req, state: afterF.toString() }, false);
+    // Learner diverges with "D'" -> immediate pool switch to 43-move route starting with L.
+    guide.advance("D'", afterDiv.toString());
+    guide.sync({ ...req, state: afterDiv.toString() }, false);
     const immMoves = guide.rows.flatMap(r => r.moves);
     const immNext = guide.rows[0]!.moves[0]!;
-    expect(immNext).toBe('B2');
-    expect(isSolved(afterF.clone().applyMoves(immMoves).state, 3)).toBe(true);
+    expect(immNext).toBe('L');
+    expect(isSolved(afterDiv.clone().applyMoves(immMoves).state, 3)).toBe(true);
     expect(guide.shorterOffer).toBeUndefined();
 
-    // Background refine runs once after 50ms -> finds 35-move route starting with R (9 moves shorter!).
+    // Background refine runs once after 50ms -> finds 33-move route starting with L' (10 moves shorter!).
     vi.advanceTimersByTime(55);
     expect(posted).toHaveLength(2);
     expect(posted[1]!.kind).toBe('refine');
     reply({ id: posted[1]!.id, kind: 'refine', rows: refinedBuilt.best, pool: refinedBuilt.pool });
 
     // MUST NOT alter the learner's route before they actively opt in!
-    expect(guide.rows[0]!.moves[0]).toBe('B2');
-    expect(guide.queue[0]!.moves[0]).toBe('F');
-    expect(guide.shorterOffer).toEqual({ saved: 9, applied: false });
+    expect(guide.rows[0]!.moves[0]).toBe('L');
+    expect(guide.queue[0]!.moves[0]).toBe("D'");
+    expect(guide.shorterOffer).toEqual({ saved: 10, applied: false });
     const refinedDispLen = moveCount(joinFullRunTurns(refinedBuilt.best));
-    expect(moveCount(guide.rows) - refinedDispLen).toBe(9);
+    expect(moveCount(guide.rows) - refinedDispLen).toBe(10);
 
-    // Learner opts in -> switches to 35-move route starting with 'R' with ZERO extra Worker jobs!
+    // Learner opts in -> switches to 33-move route starting with "L'" with ZERO extra Worker jobs!
     expect(guide.toggleShorterChoice()).toBe(true);
     expect(posted).toHaveLength(2);
-    expect(guide.shorterOffer).toEqual({ saved: 9, applied: true });
-    expect(guide.rows[0]!.moves[0]).toBe('R');
+    expect(guide.shorterOffer).toEqual({ saved: 10, applied: true });
+    expect(guide.rows[0]!.moves[0]).toBe("L'");
     expect(moveCount(guide.rows)).toBe(refinedDispLen);
-    expect(isSolved(afterF.clone().applyMoves(guide.rows.flatMap(r => r.moves)).state, 3)).toBe(true);
+    expect(isSolved(afterDiv.clone().applyMoves(guide.rows.flatMap(r => r.moves)).state, 3)).toBe(true);
 
     // Visuals stay 100% synced in Show Moves, and 100% sealed in Try Solo!
     const visShow = resolveCoachVisuals({
-      cube: afterF,
+      cube: afterDiv,
       lessonKind: 'cross',
       showPlan: true,
       assistance: 2,
@@ -204,10 +204,10 @@ describe('coach-shorter-choice: real CFOP seed 2033 opt-in toggle, sync, and sta
       targetCenter: 0,
       frontCenter: 2,
     });
-    expect(visShow.arrow?.move).toBe('R');
+    expect(visShow.arrow?.move).toBe("L'");
 
     const visSolo = resolveCoachVisuals({
-      cube: afterF,
+      cube: afterDiv,
       lessonKind: 'cross',
       showPlan: false,
       assistance: 0,
@@ -219,22 +219,22 @@ describe('coach-shorter-choice: real CFOP seed 2033 opt-in toggle, sync, and sta
     expect(visSolo.arrow).toBeUndefined();
     expect(visSolo.highlight).toBeUndefined();
 
-    // Learner toggles back -> restores exact previous 44-move route and played ['F'] with ZERO Worker jobs!
+    // Learner toggles back -> restores exact previous 43-move route and played ["D'"] with ZERO Worker jobs!
     expect(guide.toggleShorterChoice()).toBe(true);
     expect(posted).toHaveLength(2);
-    expect(guide.shorterOffer).toEqual({ saved: 9, applied: false });
-    expect(guide.rows[0]!.moves[0]).toBe('B2');
-    expect(guide.queue[0]!.moves[0]).toBe('F');
+    expect(guide.shorterOffer).toEqual({ saved: 10, applied: false });
+    expect(guide.rows[0]!.moves[0]).toBe('L');
+    expect(guide.queue[0]!.moves[0]).toBe("D'");
     expect(moveCount(guide.rows)).toBe(immMoves.length);
 
     // Moving forward, Undo, Reset, Cách khác, or Demo clear any stale offer cleanly.
-    const afterB2 = afterF.clone().applyMove('B2');
-    guide.advance('B2', afterB2.toString());
+    const afterNext = afterDiv.clone().applyMove('L');
+    guide.advance('L', afterNext.toString());
     expect(guide.shorterOffer).toBeUndefined();
     expect(guide.toggleShorterChoice()).toBe(false);
 
-    // Undo back to afterF must NOT resurrect a stale offer.
-    guide.undo(afterF.toString());
+    // Undo back to afterDiv must NOT resurrect a stale offer.
+    guide.undo(afterDiv.toString());
     expect(guide.shorterOffer).toBeUndefined();
     expect(guide.toggleShorterChoice()).toBe(false);
 
@@ -248,13 +248,13 @@ describe('coach-shorter-choice: real CFOP seed 2033 opt-in toggle, sync, and sta
 
     const startCube = new Cube(3).applyMoves(['z2', ...seededScramble(2033, 18)]);
     const req: LiveRequest = { state: startCube.toString(), goal: 'pll', trainer: false, full: true, cfopProfile: 'xxcross-1lll' };
-    const afterF = startCube.clone().applyMove('F');
+    const afterDiv = startCube.clone().applyMove("D'");
     const nowSpy = vi.spyOn(performance, 'now').mockReturnValue(0);
     let initialBuilt: ReturnType<typeof buildLivePlanWithAlts>;
     let refinedBuilt: ReturnType<typeof buildLivePlanWithAlts>;
     try {
       initialBuilt = buildLivePlanWithAlts(req);
-      refinedBuilt = buildLivePlanWithAlts({ ...req, state: afterF.toString() });
+      refinedBuilt = buildLivePlanWithAlts({ ...req, state: afterDiv.toString() });
     } finally {
       nowSpy.mockRestore();
     }
@@ -264,11 +264,11 @@ describe('coach-shorter-choice: real CFOP seed 2033 opt-in toggle, sync, and sta
       guide.sync(req, false);
       vi.advanceTimersByTime(1);
       reply({ id: posted.at(-1)!.id, kind: 'plan', rows: initialBuilt.best, pool: initialBuilt.pool });
-      guide.advance('F', afterF.toString());
-      guide.sync({ ...req, state: afterF.toString() }, false);
+      guide.advance("D'", afterDiv.toString());
+      guide.sync({ ...req, state: afterDiv.toString() }, false);
       vi.advanceTimersByTime(55);
       reply({ id: posted.at(-1)!.id, kind: 'refine', rows: refinedBuilt.best, pool: refinedBuilt.pool });
-      expect(guide.shorterOffer?.saved).toBe(9);
+      expect(guide.shorterOffer?.saved).toBe(10);
     };
 
     // 1. Demo clears offer
@@ -279,7 +279,7 @@ describe('coach-shorter-choice: real CFOP seed 2033 opt-in toggle, sync, and sta
     // 2. Cách khác clears offer once active (after toggling to shorter route, played = [] so Cách khác runs)
     setupOffer();
     expect(guide.toggleShorterChoice()).toBe(true);
-    guide.cycleAlternative({ ...req, state: afterF.toString() });
+    guide.cycleAlternative({ ...req, state: afterDiv.toString() });
     expect(guide.shorterOffer).toBeUndefined();
 
     // 3. Reset clears offer
@@ -289,7 +289,7 @@ describe('coach-shorter-choice: real CFOP seed 2033 opt-in toggle, sync, and sta
 
     // 4. Switching lesson/goal clears offer
     setupOffer();
-    guide.sync({ state: afterF.toString(), goal: 'cross', trainer: false, full: false }, false);
+    guide.sync({ state: afterDiv.toString(), goal: 'cross', trainer: false, full: false }, false);
     expect(guide.shorterOffer).toBeUndefined();
 
     guide.dispose();

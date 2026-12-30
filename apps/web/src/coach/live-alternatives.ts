@@ -2,11 +2,11 @@ import { crossSolved, Cube, FACE_NAMES, invert, isSolved, simplify } from '@rubi
 import { slotCode } from './case-names';
 import { CFOP_STAGES, detectCFOPStage } from './cfop-run';
 import type { CFOPStage } from './cfop-run';
-import { extendedCrossPlans, shortestCross } from './cross-solver';
+import { extendedCrossPlans, findXXCrossPlans, isGenuineSimultaneousXXCross, shortestCross } from './cross-solver';
 import { f2lNumber } from './f2l-cases';
 import { recognizeF2L } from './f2l-recognition';
 import { planF2L, planF2LCandidates } from './f2l-solver';
-import { findOLLVariants, findPLLVariants, findStandardOLLVariants } from './ll-advanced';
+import { findOLLVariants, findOneLLL, findPLLVariants, findStandardOLLVariants } from './ll-advanced';
 import { recognizeLLCase } from './ll-trainer';
 import { buildLivePlanWithAlts } from './live-plan';
 import {
@@ -157,6 +157,25 @@ function verifyCandidateRoute(
     }
   }
 
+  // Strictly verify displayed XX-Cross and single-alg 1LLL milestones after any turn joining.
+  if (rows[0]!.stage === 'cross' && rows[0]!.xxCross) {
+    if (!isGenuineSimultaneousXXCross(startCube, rows[0]!.moves)) return false;
+  }
+  const oneLookOllIdx = rows.findIndex(r => r.stage === 'oll' && r.oneLook);
+  if (oneLookOllIdx >= 0) {
+    if (rows.some((r, idx) => idx > oneLookOllIdx && r.stage === 'pll')) return false;
+    const preOll = startCube.clone();
+    try {
+      for (let i = 0; i < oneLookOllIdx; i++) preOll.applyMoves(rows[i]!.moves);
+    } catch {
+      return false;
+    }
+    const f2lBeforeOll = recognizeF2L(preOll.state, 0);
+    if (!f2lBeforeOll.f2lSolved) return false;
+    const ollMoves = rows[oneLookOllIdx]!.moves;
+    if (ollMoves.length > 16 || !preOll.clone().applyMoves(ollMoves).isSolved()) return false;
+  }
+
   // Final goal verification by lesson type
   if (request.full || request.goal === 'pll') {
     return endCube.isSolved();
@@ -281,11 +300,12 @@ export function buildLiveAlternatives(
           ? { stage: 'cross', moves, xCross: true, technique: 'xcross' }
           : { stage: 'cross', moves };
       }
+      const genuineXX = solvedPairs >= 2 && isGenuineSimultaneousXXCross(cube, moves);
       return {
         stage: 'cross',
         moves,
-        ...(solvedPairs >= 1 ? { xCross: true, technique: solvedPairs >= 2 ? 'xxcross' as const : 'xcross' as const } : {}),
-        ...(solvedPairs >= 2 ? { xxCross: true } : {}),
+        ...(solvedPairs >= 1 ? { xCross: true, technique: genuineXX ? 'xxcross' as const : 'xcross' as const } : {}),
+        ...(genuineXX ? { xxCross: true } : {}),
       };
     };
 
@@ -298,16 +318,23 @@ export function buildLiveAlternatives(
 
     // 2. Extended Cross (X-Cross / XX-Cross) candidates — strictly gated by CFOP profile.
     if (!request.full || profile === 'xcross-2lll' || profile === 'xxcross-1lll') {
+      if (profile === 'xxcross-1lll') {
+        const xxMax = Math.min(12, Math.max(10, shortMoves.length + 6));
+        for (const cand of findXXCrossPlans(cube, { maxMoves: xxMax, budgetMs: 16, maxResults: 4 })) {
+          pushCross(tagCross(cand.moves, cand.solvedPairs), 0);
+        }
+      }
       const xCap = profile === 'xxcross-1lll'
         ? Math.min(8, shortMoves.length + 3)
         : Math.min(8, shortMoves.length + 2);
       const xOpts = profile === 'xcross-2lll'
         ? { maxResults: 6, budgetMs: 6, maxPairs: 1 }
         : profile === 'xxcross-1lll'
-          ? { maxResults: 7, budgetMs: 8, preferMinPairs: 2 }
+          ? { maxResults: 7, budgetMs: 6, preferMinPairs: 2 }
           : { maxResults: 6, budgetMs: 6 };
       for (const cand of extendedCrossPlans(cube, xCap, xOpts)) {
         if (profile === 'xcross-2lll' && cand.solvedPairs !== 1) continue;
+        if (cand.solvedPairs >= 2 && !isGenuineSimultaneousXXCross(cube, cand.moves)) continue;
         pushCross(tagCross(cand.moves, cand.solvedPairs), cand.solvedPairs >= 2 ? 0 : 1);
       }
     }
@@ -464,6 +491,15 @@ export function buildLiveAlternatives(
     const ollCandidates: { rows: PlanRow[]; priority: number }[] = [];
 
     if (profile !== 'standard') {
+      if (profile === 'xxcross-1lll') {
+        const direct1LLL = findOneLLL(cube);
+        if (direct1LLL) {
+          ollCandidates.push({
+            rows: [{ stage: 'oll', llCaseId: direct1LLL.id, moves: direct1LLL.moves, oneLook: true }],
+            priority: 0,
+          });
+        }
+      }
       const variants = profile === 'xcross-2lll'
         ? findStandardOLLVariants(cube, 6)
         : findOLLVariants(cube, 12);

@@ -600,4 +600,476 @@ export function extendedCross(cube: Cube, max: number) {
     .map(c => c.moves);
 }
 
-void turnsByMove;
+const SLOT_PAIRS: readonly [number, number][] = [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]];
+const PAIR_INDEX_OF: readonly (readonly number[])[] = (() => {
+  const tbl = Array.from({ length: 4 }, () => [-1, -1, -1, -1]);
+  SLOT_PAIRS.forEach(([a, b], idx) => {
+    tbl[a]![b] = idx;
+    tbl[b]![a] = idx;
+  });
+  return tbl;
+})();
+
+const edgeKey4 = (a: number, b: number, c: number, d: number) => ((a * 54 + b) * 54 + c) * 54 + d;
+
+function edgeKey3(skip: number, e0: number, e1: number, e2: number, e3: number): number {
+  if (skip === 0) return (e1 * 54 + e2) * 54 + e3;
+  if (skip === 1) return (e0 * 54 + e2) * 54 + e3;
+  if (skip === 2) return (e0 * 54 + e1) * 54 + e3;
+  return (e0 * 54 + e1) * 54 + e2;
+}
+
+interface XXCrossTables {
+  key: string;
+  goalKey: number;
+  targetCross: number[];
+  cTarget: number[];
+  eTarget: number[];
+  pairDists: Uint8Array[];
+  crossDists: Uint8Array[];
+  revXX3: Map<number, Map<number, string[]>>[];
+  rev3E1P: Map<number, Map<number, string[]>>[][];
+}
+
+const xxTablesCache = new Map<string, XXCrossTables>();
+
+function buildPairDistTable(cTarget: number, eTarget: number): Uint8Array {
+  const dist = new Uint8Array(54 * 54).fill(9);
+  dist[cTarget * 54 + eTarget] = 0;
+  const queue = [cTarget, eTarget];
+  for (let head = 0; head < queue.length; head += 2) {
+    const c = queue[head]!;
+    const e = queue[head + 1]!;
+    const d = dist[c * 54 + e]!;
+    for (const turn of turns) {
+      const nc = turn.permutation[c]!;
+      const ne = turn.permutation[e]!;
+      const nk = nc * 54 + ne;
+      if (dist[nk] !== 9) continue;
+      dist[nk] = d + 1;
+      queue.push(nc, ne);
+    }
+  }
+  return dist;
+}
+
+function buildEdgeDistTable(target: number): Uint8Array {
+  const dist = new Uint8Array(54).fill(9);
+  dist[target] = 0;
+  const queue = [target];
+  for (let i = 0; i < queue.length; i++) {
+    const cur = queue[i]!;
+    const d = dist[cur]!;
+    for (const turn of turns) {
+      const nxt = turn.permutation[cur]!;
+      if (dist[nxt] !== 9) continue;
+      dist[nxt] = d + 1;
+      queue.push(nxt);
+    }
+  }
+  return dist;
+}
+
+function recordNested(map: Map<number, Map<number, string[]>>, k1: number, k2: number, path: string[]) {
+  let inner = map.get(k1);
+  if (!inner) {
+    inner = new Map();
+    map.set(k1, inner);
+  }
+  if (!inner.has(k2)) inner.set(k2, path);
+}
+
+function getXXCrossTables(targetCross: number[], cTarget: number[], eTarget: number[]): XXCrossTables {
+  const goalKey = edgeKey4(targetCross[0]!, targetCross[1]!, targetCross[2]!, targetCross[3]!);
+  const key = `${goalKey}:${cTarget.join(',')}:${eTarget.join(',')}`;
+  const hit = xxTablesCache.get(key);
+  if (hit) return hit;
+
+  const pairDists = [0, 1, 2, 3].map(k => buildPairDistTable(cTarget[k]!, eTarget[k]!));
+  const crossDists = targetCross.map(t => buildEdgeDistTable(t));
+  const revXX3: Map<number, Map<number, string[]>>[] = Array.from({ length: 6 }, () => new Map());
+  const rev3E1P: Map<number, Map<number, string[]>>[][] = Array.from(
+    { length: 4 },
+    () => Array.from({ length: 4 }, () => new Map()),
+  );
+
+  const start = [...targetCross, ...cTarget, ...eTarget];
+  for (let p = 0; p < 6; p++) {
+    const [a, b] = SLOT_PAIRS[p]!;
+    recordNested(
+      revXX3[p]!,
+      goalKey,
+      (cTarget[a]! * 54 + eTarget[a]!) * 2916 + (cTarget[b]! * 54 + eTarget[b]!),
+      [],
+    );
+  }
+  for (let skip = 0; skip < 4; skip++) {
+    const k3 = edgeKey3(skip, targetCross[0]!, targetCross[1]!, targetCross[2]!, targetCross[3]!);
+    for (let a = 0; a < 4; a++) {
+      recordNested(rev3E1P[skip]![a]!, k3, cTarget[a]! * 54 + eTarget[a]!, []);
+    }
+  }
+
+  let frontier: { s: number[]; path: string[]; lastFace: number }[] = [{ s: start, path: [], lastFace: -1 }];
+  for (let depth = 1; depth <= 3; depth++) {
+    const nextFrontier: { s: number[]; path: string[]; lastFace: number }[] = [];
+    for (const node of frontier) {
+      const s = node.s;
+      for (const turn of turns) {
+        if (turn.face === node.lastFace) continue;
+        if (node.lastFace >= 0 && turn.face === opposite(node.lastFace) && turn.face < node.lastFace) continue;
+        const perm = turn.permutation;
+        const n0 = perm[s[0]!]!, n1 = perm[s[1]!]!, n2 = perm[s[2]!]!, n3 = perm[s[3]!]!;
+        const ek = edgeKey4(n0, n1, n2, n3);
+        const c0 = perm[s[4]!]!, c1 = perm[s[5]!]!, c2 = perm[s[6]!]!, c3 = perm[s[7]!]!;
+        const e0 = perm[s[8]!]!, e1 = perm[s[9]!]!, e2 = perm[s[10]!]!, e3 = perm[s[11]!]!;
+        const nextPath = [...node.path, turn.move];
+        const pk0 = c0 * 54 + e0;
+        const pk1 = c1 * 54 + e1;
+        const pk2 = c2 * 54 + e2;
+        const pk3 = c3 * 54 + e3;
+        const pks = [pk0, pk1, pk2, pk3];
+
+        // Only record reverse XX-Cross tails that keep Cross open until the final forward move.
+        if (ek !== goalKey) {
+          recordNested(revXX3[0]!, ek, pk0 * 2916 + pk1, nextPath);
+          recordNested(revXX3[1]!, ek, pk0 * 2916 + pk2, nextPath);
+          recordNested(revXX3[2]!, ek, pk0 * 2916 + pk3, nextPath);
+          recordNested(revXX3[3]!, ek, pk1 * 2916 + pk2, nextPath);
+          recordNested(revXX3[4]!, ek, pk1 * 2916 + pk3, nextPath);
+          recordNested(revXX3[5]!, ek, pk2 * 2916 + pk3, nextPath);
+        }
+
+        for (let skip = 0; skip < 4; skip++) {
+          const k3 = edgeKey3(skip, n0, n1, n2, n3);
+          for (let a = 0; a < 4; a++) {
+            recordNested(rev3E1P[skip]![a]!, k3, pks[a]!, nextPath);
+          }
+        }
+
+        if (depth < 3) {
+          nextFrontier.push({
+            s: [n0, n1, n2, n3, c0, c1, c2, c3, e0, e1, e2, e3],
+            path: nextPath,
+            lastFace: turn.face,
+          });
+        }
+      }
+    }
+    frontier = nextFrontier;
+  }
+
+  const built: XXCrossTables = { key, goalKey, targetCross, cTarget, eTarget, pairDists, crossDists, revXX3, rev3E1P };
+  xxTablesCache.set(key, built);
+  return built;
+}
+
+/**
+ * Verify on a real Cube that `moves` is a genuine simultaneous XX-Cross:
+ * - Cross is NOT solved at any proper prefix `0..moves.length - 2` (never concatenates Cross + F2L!),
+ * - After the final move, Cross IS solved AND at least 2 F2L pairs are solved.
+ */
+export function isGenuineSimultaneousXXCross(cube: Cube, moves: readonly string[]): boolean {
+  if (!moves.length) return false;
+  const cf = faceFor(cube, 0);
+  if (crossSolved(cube.state, cf)) return false;
+  const probe = cube.clone();
+  for (let i = 0; i < moves.length; i++) {
+    probe.applyMove(moves[i]!);
+    const solvedCross = crossSolved(probe.state, cf);
+    if (i < moves.length - 1 && solvedCross) return false;
+  }
+  const rec = recognizeF2L(probe.state, 0);
+  return rec.crossSolved && rec.solvedCount >= 2;
+}
+
+/**
+ * Directed two-stage open-edge blockbuilding + depth-3 reverse meet-in-the-middle search
+ * for genuine simultaneous XX-Cross solutions (only used by `xxcross-1lll` profile).
+ *
+ * Stage 1 builds an open-edge block (3 Cross edges + 1 F2L pair while keeping the 4th Cross
+ * edge open so `crossSolved === false`). Stage 2 meets the cached depth-3 reverse XX-Cross
+ * table to simultaneously insert a 2nd F2L pair while closing the final Cross edge(s).
+ * Every returned candidate is verified on a real Cube via `isGenuineSimultaneousXXCross`.
+ */
+export function findXXCrossPlans(
+  cube: Cube,
+  options: { maxMoves?: number; budgetMs?: number; maxResults?: number } = {},
+): CrossPlanCandidate[] {
+  const maxMoves = Math.min(12, Math.max(6, options.maxMoves ?? 12));
+  const budgetMs = options.budgetMs ?? 28;
+  const maxResults = options.maxResults ?? 5;
+  const crossFace = faceFor(cube, 0);
+  if (crossSolved(cube.state, crossFace)) return [];
+
+  const edgesList = crossEdges(cube, crossFace);
+  const f2l0 = recognizeF2L(cube.state, 0);
+  const targetCross = edgesList.map(e => e.to);
+  const cTarget = f2l0.slots.map(s => s.corner.targetStickers[0]!);
+  const eTarget = f2l0.slots.map(s => s.edge.targetStickers[0]!);
+
+  const tables = getXXCrossTables(targetCross, cTarget, eTarget);
+  const { goalKey, pairDists, crossDists, revXX3, rev3E1P } = tables;
+
+  const deadline = performance.now() + budgetMs;
+  const stage1Deadline = performance.now() + budgetMs * 0.52;
+
+  const ce0 = edgesList.map(e => e.from);
+  const c0 = f2l0.slots.map(s => s.corner.stickers[0]!);
+  const e0 = f2l0.slots.map(s => s.edge.stickers[0]!);
+
+  const foundXX = new Map<string, string[]>();
+  let bestXXLen = maxMoves + 1;
+
+  interface Stage1Block {
+    s: number[];
+    moves: string[];
+    slotA: number;
+    openEdge: number;
+    score: number;
+  }
+  const stage1States: Stage1Block[] = [];
+  const seenStage1 = new Set<string>();
+
+  const pushStage1 = (moves: string[], skip: number, slotA: number, maxS1Len: number) => {
+    if (moves.length > Math.min(maxS1Len, maxMoves - 2)) return;
+    const s = [...ce0, ...c0, ...e0];
+    for (let i = 0; i < moves.length; i++) {
+      const turn = turnsByMove.get(moves[i]!);
+      if (!turn) return;
+      const perm = turn.permutation;
+      for (let j = 0; j < 12; j++) s[j] = perm[s[j]!]!;
+      if (edgeKey4(s[0]!, s[1]!, s[2]!, s[3]!) === goalKey) {
+        const solvedPairs = [0, 1, 2, 3].filter(k => s[4 + k] === cTarget[k] && s[8 + k] === eTarget[k]).length;
+        if (solvedPairs >= 2 && i === moves.length - 1) {
+          const k = moves.join(' ');
+          if (!foundXX.has(k)) {
+            foundXX.set(k, moves);
+            if (moves.length < bestXXLen) bestXXLen = moves.length;
+          }
+        }
+        return;
+      }
+    }
+    let bestRem = 9;
+    for (let b = 0; b < 4; b++) {
+      if (b === slotA) continue;
+      const db = pairDists[b]![s[4 + b]! * 54 + s[8 + b]!]!;
+      if (db < bestRem) bestRem = db;
+    }
+    const dOpen = crossDists[skip]![s[skip]!]!;
+    const key = `${edgeKey4(s[0]!, s[1]!, s[2]!, s[3]!)}:${slotA}:${s[4 + slotA]! * 54 + s[8 + slotA]!}`;
+    if (seenStage1.has(key)) return;
+    seenStage1.add(key);
+    stage1States.push({
+      s,
+      moves,
+      slotA,
+      openEdge: skip,
+      score: moves.length + 1.2 * bestRem + 0.8 * dOpen,
+    });
+  };
+
+  // Stage 1: 3-ply (and conditional 4-ply when < 56 open-edge blocks found) probing revXX3 & rev3E1P
+  let s1Frontier: { s: number[]; path: string[]; lastFace: number; sc: number }[] = [
+    { s: [...ce0, ...c0, ...e0], path: [], lastFace: -1, sc: 0 },
+  ];
+  for (let d = 0; d <= 4; d++) {
+    if (performance.now() >= stage1Deadline) break;
+    if (d === 4 && (stage1States.length >= 56 || foundXX.size >= 2)) break;
+    const maxS1 = d === 4 ? 7 : 6;
+    const nextF: { s: number[]; path: string[]; lastFace: number; sc: number }[] = [];
+
+    for (let fi = 0; fi < s1Frontier.length; fi++) {
+      if ((fi & 31) === 0 && performance.now() >= stage1Deadline) break;
+      const node = s1Frontier[fi]!;
+      const s = node.s;
+      const ek = edgeKey4(s[0]!, s[1]!, s[2]!, s[3]!);
+      if (d > 0 && ek === goalKey) continue;
+
+      const pks = [
+        s[4]! * 54 + s[8]!,
+        s[5]! * 54 + s[9]!,
+        s[6]! * 54 + s[10]!,
+        s[7]! * 54 + s[11]!,
+      ];
+
+      // Direct depth-3 XX-Cross hit from Stage 1 (length <= 7)
+      for (let p = 0; p < 6; p++) {
+        const [a, b] = SLOT_PAIRS[p]!;
+        const tail = revXX3[p]!.get(ek)?.get(pks[a]! * 2916 + pks[b]!);
+        if (tail && d + tail.length <= maxMoves) {
+          const moves = simplify([...node.path, ...invert(tail)]);
+          if (moves.length > 0 && moves.length <= maxMoves) {
+            const k = moves.join(' ');
+            if (!foundXX.has(k)) {
+              foundXX.set(k, moves);
+              if (moves.length < bestXXLen) bestXXLen = moves.length;
+            }
+          }
+        }
+      }
+
+      // Probe rev3E1P for open-edge blocks (3 Cross edges + 1 F2L pair, 4th Cross edge open)
+      if (stage1States.length < 700) {
+        for (let skip = 0; skip < 4; skip++) {
+          const k3 = edgeKey3(skip, s[0]!, s[1]!, s[2]!, s[3]!);
+          for (let a = 0; a < 4; a++) {
+            const tail = rev3E1P[skip]![a]!.get(k3)?.get(pks[a]!);
+            if (tail && d + tail.length <= maxS1) {
+              const moves = simplify([...node.path, ...invert(tail)]);
+              if (moves.length > 0 && moves.length <= maxS1) pushStage1(moves, skip, a, maxS1);
+            }
+          }
+        }
+      }
+
+      if (d === 4) continue;
+      if (d === 3 && (stage1States.length >= 56 || foundXX.size >= 2)) continue;
+      for (let ti = 0; ti < turns.length; ti++) {
+        const turn = turns[ti]!;
+        if (turn.face === node.lastFace) continue;
+        if (node.lastFace >= 0 && turn.face === opposite(node.lastFace) && turn.face < node.lastFace) continue;
+        const perm = turn.permutation;
+        const ns = [
+          perm[s[0]!]!, perm[s[1]!]!, perm[s[2]!]!, perm[s[3]!]!,
+          perm[s[4]!]!, perm[s[5]!]!, perm[s[6]!]!, perm[s[7]!]!,
+          perm[s[8]!]!, perm[s[9]!]!, perm[s[10]!]!, perm[s[11]!]!,
+        ];
+        if (d >= 2) {
+          const eSum = crossDists[0]![ns[0]!]! + crossDists[1]![ns[1]!]!
+            + crossDists[2]![ns[2]!]! + crossDists[3]![ns[3]!]!;
+          const pMin = Math.min(
+            pairDists[0]![ns[4]! * 54 + ns[8]!]!,
+            pairDists[1]![ns[5]! * 54 + ns[9]!]!,
+            pairDists[2]![ns[6]! * 54 + ns[10]!]!,
+            pairDists[3]![ns[7]! * 54 + ns[11]!]!,
+          );
+          nextF.push({ s: ns, path: [...node.path, turn.move], lastFace: turn.face, sc: eSum + 1.5 * pMin });
+        } else {
+          nextF.push({ s: ns, path: [...node.path, turn.move], lastFace: turn.face, sc: 0 });
+        }
+      }
+    }
+    s1Frontier = d === 2
+      ? nextF.sort((a, b) => a.sc - b.sc).slice(0, 320)
+      : d === 3
+        ? nextF.sort((a, b) => a.sc - b.sc).slice(0, 220)
+        : nextF;
+  }
+
+  // Stage 2: Select diverse top Stage-1 open-edge blocks across (openEdge, slotA) buckets
+  // and run directed beam (up to 4 forward plies) meeting revXX3 (up to 3 reverse plies).
+  stage1States.sort((a, b) => a.score - b.score);
+  const bucketCount = new Map<number, number>();
+  const topStage1: Stage1Block[] = [];
+  for (const st of stage1States) {
+    const bk = st.openEdge * 4 + st.slotA;
+    const cnt = bucketCount.get(bk) ?? 0;
+    if (cnt >= 6) continue;
+    bucketCount.set(bk, cnt + 1);
+    topStage1.push(st);
+    if (topStage1.length >= 64) break;
+  }
+
+  for (let si = 0; si < topStage1.length; si++) {
+    if (performance.now() >= deadline) break;
+    if (foundXX.size >= 6 && bestXXLen <= 9) break;
+    const st = topStage1[si]!;
+    const remBudget = Math.min(maxMoves, bestXXLen) - st.moves.length;
+    if (remBudget < 1) continue;
+    const maxS2Forward = Math.min(4, remBudget);
+
+    let f2: { s: number[]; path: string[]; lastFace: number; sc: number }[] = [
+      { s: st.s, path: [], lastFace: -1, sc: 0 },
+    ];
+    for (let d2 = 0; d2 <= maxS2Forward; d2++) {
+      if (performance.now() >= deadline) break;
+      const nextF2Map = new Map<string, { s: number[]; path: string[]; lastFace: number; sc: number }>();
+
+      for (let fi = 0; fi < f2.length; fi++) {
+        const node = f2[fi]!;
+        const s = node.s;
+        const ek = edgeKey4(s[0]!, s[1]!, s[2]!, s[3]!);
+        if (d2 > 0 && ek === goalKey) continue;
+
+        const pkA = s[4 + st.slotA]! * 54 + s[8 + st.slotA]!;
+        for (let b = 0; b < 4; b++) {
+          if (b === st.slotA) continue;
+          const pIdx = PAIR_INDEX_OF[st.slotA]![b]!;
+          const pkB = s[4 + b]! * 54 + s[8 + b]!;
+          const pairKey = st.slotA < b ? pkA * 2916 + pkB : pkB * 2916 + pkA;
+          const tail = revXX3[pIdx]!.get(ek)?.get(pairKey);
+          if (tail && st.moves.length + d2 + tail.length <= Math.min(maxMoves, bestXXLen)) {
+            const moves = simplify([...st.moves, ...node.path, ...invert(tail)]);
+            if (moves.length > 0 && moves.length <= maxMoves) {
+              const k = moves.join(' ');
+              if (!foundXX.has(k)) {
+                foundXX.set(k, moves);
+                if (moves.length < bestXXLen) bestXXLen = moves.length;
+              }
+            }
+          }
+        }
+
+        if (d2 === maxS2Forward) continue;
+        for (let ti = 0; ti < turns.length; ti++) {
+          const turn = turns[ti]!;
+          if (turn.face === node.lastFace) continue;
+          if (node.lastFace >= 0 && turn.face === opposite(node.lastFace) && turn.face < node.lastFace) continue;
+          const perm = turn.permutation;
+          const n0 = perm[s[0]!]!, n1 = perm[s[1]!]!, n2 = perm[s[2]!]!, n3 = perm[s[3]!]!;
+          const ncA = perm[s[4 + st.slotA]!]!, neA = perm[s[8 + st.slotA]!]!;
+          const keptEdges = Number(n0 === targetCross[0]) + Number(n1 === targetCross[1])
+            + Number(n2 === targetCross[2]) + Number(n3 === targetCross[3]);
+          const aDist = pairDists[st.slotA]![ncA * 54 + neA]!;
+          if (keptEdges < 2 || aDist > 2) continue;
+
+          const ns = [
+            n0, n1, n2, n3,
+            perm[s[4]!]!, perm[s[5]!]!, perm[s[6]!]!, perm[s[7]!]!,
+            perm[s[8]!]!, perm[s[9]!]!, perm[s[10]!]!, perm[s[11]!]!,
+          ];
+          let bestB = 9;
+          let bestBIdx = -1;
+          for (let b = 0; b < 4; b++) {
+            if (b === st.slotA) continue;
+            const db = pairDists[b]![ns[4 + b]! * 54 + ns[8 + b]!]!;
+            if (db < bestB) { bestB = db; bestBIdx = b; }
+          }
+          const sc = d2 + 1 + 1.3 * bestB + aDist + (4 - keptEdges);
+          const nEk = edgeKey4(n0, n1, n2, n3);
+          const dedupKey = `${nEk}:${ncA * 54 + neA}:${bestBIdx >= 0 ? ns[4 + bestBIdx]! * 54 + ns[8 + bestBIdx]! : 0}`;
+          const prev = nextF2Map.get(dedupKey);
+          if (!prev || sc < prev.sc) {
+            nextF2Map.set(dedupKey, { s: ns, path: [...node.path, turn.move], lastFace: turn.face, sc });
+          }
+        }
+      }
+      f2 = [...nextF2Map.values()].sort((a, b) => a.sc - b.sc).slice(0, 90);
+      if (!f2.length) break;
+    }
+  }
+
+  // Strictly verify every candidate on a real Cube with anti-concatenation guard,
+  // favoring diverse solved-slot combinations so downstream F2L+1LLL has strong choices!
+  const verified: CrossPlanCandidate[] = [];
+  const seenAfter = new Set<string>();
+  const maskCount = new Map<string, number>();
+  const sortedMoves = [...foundXX.values()].sort((a, b) => a.length - b.length);
+  for (const moves of sortedMoves) {
+    if (verified.length >= maxResults) break;
+    if (!isGenuineSimultaneousXXCross(cube, moves)) continue;
+    const afterCube = cube.clone().applyMoves(moves);
+    const rec = recognizeF2L(afterCube.state, 0);
+    const afterKey = afterCube.toString();
+    if (seenAfter.has(afterKey)) continue;
+    const mask = rec.slots.filter(s => s.solved).map(s => s.id).join(',');
+    const cnt = maskCount.get(mask) ?? 0;
+    if (cnt >= 2 && verified.length >= 2) continue;
+    seenAfter.add(afterKey);
+    maskCount.set(mask, cnt + 1);
+    verified.push({ moves, solvedPairs: rec.solvedCount });
+  }
+  return verified;
+}

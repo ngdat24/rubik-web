@@ -151,7 +151,7 @@ describe('Advanced CFOP Coach techniques', () => {
     for (let i = 0; i < N; i++) {
       const cube = new Cube(3).applyMoves(generateCFOPRunScramble(`adv-test-${i}`)).applyMove('z2');
       const rows = buildLivePlan({ state: cube.toString(), goal: 'pll', full: true, cfopProfile: 'xxcross-1lll', trainer: false });
-      expect(rows[0]!.moves.length).toBeLessThanOrEqual(8);
+      expect(rows[0]!.moves.length).toBeLessThanOrEqual(rows[0]!.xxCross ? 12 : 8);
       const replay = cube.clone();
       for (const row of rows) {
         expect(row.stage).toBe(detectCFOPStage(replay.state));

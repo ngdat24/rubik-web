@@ -245,8 +245,12 @@ export function joinFullRunTurns(rows:PlanRow[]):PlanRow[] {
   const result:PlanRow[] = [];
   for (const row of rows) {
     const moves = row.moves.slice();
+    const isOneLookLL = row.stage === 'oll' && Boolean(row.oneLook);
     while (result.length && moves.length) {
       const left = result.at(-1)!;
+      // Preserve displayed XX-Cross completion (Cross + >= 2 F2L pairs) and
+      // completed-F2L -> 1LLL boundary so replaying displayed rows keeps exact milestones.
+      if (left.xxCross || isOneLookLL) break;
       const merged = simplify([left.moves.at(-1)!, moves[0]!]);
       if (merged.length === 2) break;
       left.moves.pop();
