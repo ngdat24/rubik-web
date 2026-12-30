@@ -660,7 +660,7 @@ export const UI_COPY = {
     } as const,
     cfopSubtitles: {
       standard: 'Mặc định: lập kế hoạch từng chặng Cross → F2L → OLL 2 bước → PLL 2 bước.',
-      'xcross-zbll': 'ZBLL: ưu tiên Cross kèm 1 cặp, hướng cạnh mặt trên ở cặp cuối rồi giải trọn tầng cuối trong 1 công thức khi đủ 4 cạnh đúng hướng (không cần đúng vị trí) và có mẫu trong kho; thiếu sẽ giải OLL rồi PLL chuẩn.',
+      'xcross-zbll': 'ZBLL: ưu tiên Cross kèm 1 cặp, hướng cạnh mặt trên ở cặp cuối rồi giải trọn tầng cuối trong 1 công thức khi đủ 4 cạnh đúng hướng (không cần đúng vị trí); nếu chưa đủ 4 cạnh sẽ giải OLL rồi PLL chuẩn.',
       'xxcross-1lll': '1LLL: ưu tiên Cross kèm 2 cặp và 1 công thức cả tầng cuối khi khả thi; thiếu sẽ hạ dần về X-Cross/Cross hoặc OLL rồi PLL.',
     } as const,
     cfopNewScramble: 'Đề mới',
@@ -907,7 +907,7 @@ export const UI_COPY = {
     } as const,
     cfopSubtitles: {
       standard: 'Default: stage-by-stage Cross → F2L → 2-look OLL → 2-look PLL.',
-      'xcross-zbll': 'ZBLL: prioritizes X-Cross (1 pair), last-slot edge control, and a 1-alg ZBLL finish when all 4 top edges are oriented (regardless of permutation) and the case is in the bank; otherwise falls back to OLL then PLL.',
+      'xcross-zbll': 'ZBLL: prioritizes X-Cross (1 pair), last-slot edge control, and a 1-alg ZBLL finish whenever all 4 top edges are oriented (regardless of permutation); if edges are not oriented, falls back to OLL then PLL.',
       'xxcross-1lll': '1LLL: prioritizes XX-Cross (2 pairs) and a 1-alg last layer when feasible; falls back to X-Cross/Cross or OLL then PLL.',
     } as const,
     cfopNewScramble: 'New scramble',
