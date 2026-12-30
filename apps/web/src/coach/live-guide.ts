@@ -31,7 +31,8 @@ function cloneAnchors(anchors: readonly Anchor[]): Anchor[] {
 }
 
 function label(row:PlanRow, lang:CoachLang, trainer:boolean) {
-  const parts = [row.stage === 'cross' ? (row.xCross ? 'X-Cross' : 'Cross') : row.stage.toUpperCase()];
+  const crossName = row.xxCross ? 'XX-Cross' : row.xCross ? 'X-Cross' : 'Cross';
+  const parts = [row.stage === 'cross' ? crossName : row.stage.toUpperCase()];
   if (row.f2lCase) parts[0] += ' ' + row.f2lCase;
   if (row.slotCode) parts.push(row.slotCode);
   if (row.goal) parts.push(slotIdToName(row.goal,lang));
@@ -55,6 +56,15 @@ function label(row:PlanRow, lang:CoachLang, trainer:boolean) {
     else if (trainer) parts[0] = lastLayerName(row.pattern);
     else if (row.stage === 'oll') parts.push(ollCaseName(row.pattern as OLLCase,lang));
     else if (row.stage === 'pll') parts.push(pllCaseName(row.pattern as PLLCase,lang));
+  }
+  if (row.stage === 'f2l' && row.technique) {
+    const tag = row.technique === 'keyhole' ? 'Keyhole'
+      : row.technique === 'pseudo' ? 'Pseudoslot'
+      : row.technique === 'multislot' ? 'Multislot'
+      : row.technique === 'wv' ? 'WV · OLL Skip'
+      : row.technique === 'ollSkip' ? 'OLL Skip'
+      : undefined;
+    if (tag) parts.push(tag);
   }
   if (row.recovery) parts.unshift(lang === 'vi' ? 'Khôi phục' : 'Recover');
   return parts.join(' · ');

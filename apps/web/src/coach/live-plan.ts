@@ -1,15 +1,19 @@
-import { Cube, simplify } from '@rubik/engine';
+import { Cube, isSolved, simplify } from '@rubik/engine';
 import { detectCFOPStage, CFOP_STAGES } from './cfop-run';
 import type { CFOPStage, CFOPStep } from './cfop-run';
 import { slotCode } from './case-names';
 import { f2lNumber } from './f2l-cases';
-import { extendedCross, shortestCross } from './cross-solver';
+import { extendedCrossPlans, shortestCross } from './cross-solver';
 import { recognizeF2L } from './f2l-recognition';
-import { planF2L } from './f2l-solver';
+import { planF2L, planF2LCandidates } from './f2l-solver';
+import type { F2LCandidate } from './f2l-solver';
+import { findPseudoslotCandidates } from './pseudoslot';
+import { findWinterVariationCandidates } from './winter-variation';
+import { findOLLVariants } from './ll-advanced';
 import { recognizeLLCase } from './ll-trainer';
 import { planOLL } from './oll-solver';
 import { planPLL } from './pll-solver';
-import { moveCount, type LiveRequest, type PlanRow } from './live-route';
+import { joinFullRunTurns, moveCount, type LiveRequest, type PlanRow } from './live-route';
 
 const rank = (stage:CFOPStage) => stage === 'solved' ? CFOP_STAGES.length : CFOP_STAGES.indexOf(stage);
 const ticket = {sessionId:'plan', revision:0, requestId:'plan', targetCenter:0, frontCenter:2,
@@ -53,67 +57,340 @@ export function buildLivePlan(request:LiveRequest):PlanRow[] {
   const route = planFrom(cube.clone(),request);
   if ((!request.full && !request.fourPairs) || request.slot || request.prefix ||
       request.restoreSlots?.length || request.trainer) return route;
+
   let best = route;
+  let bestCost = moveCount(route);
+  let bestJoined = request.full ? moveCount(joinFullRunTurns(route)) : bestCost;
+
   const consider = (rows:PlanRow[]) => {
     const cost = moveCount(rows);
-    if (cost < moveCount(best) || (cost === moveCount(best) && rows.length < best.length)) best = rows;
+    if (cost > bestCost) return;
+    const joined = request.full ? moveCount(joinFullRunTurns(rows)) : cost;
+    if (
+      cost < bestCost ||
+      (cost === bestCost && joined < bestJoined) ||
+      (cost === bestCost && joined === bestJoined && rows.length < best.length)
+    ) {
+      best = rows;
+      bestCost = cost;
+      bestJoined = joined;
+    }
   };
 
-  // Explore every remaining pair order. Also compare a different insertion
-  // on the first pair: its effect on the other slots can save a later setup.
-  function explore(position:Cube, rows:PlanRow[], first:boolean) {
-    if (moveCount(rows) >= moveCount(best)) return;
-    const open = recognizeF2L(position.state).slots.filter(slot=>!slot.solved);
-    if (!open.length) {
-      if (!request.full) return consider(rows);
-      const suffix = planFrom(position.clone(),request);
-      consider([...rows,...suffix]);
-      const cursor = position.clone();
-      for (const [i,row] of suffix.entries()) {
-        if (row.stage === 'oll' || row.stage === 'pll') {
-          const match = recognizeLLCase(cursor);
-          if (match) {
-            const end = cursor.clone().applyMoves(match.moves);
-            const stage = detectCFOPStage(end.state);
-            if (stage === 'solved' || stage === 'auf') {
-              const moves = simplify([...match.moves,...(stage === 'auf' ? nextRow(end,stage,request).moves : [])]);
-              if (cursor.clone().applyMoves(moves).isSolved()) {
-                consider([...rows,...suffix.slice(0,i),{stage:row.stage,llCaseId:match.item.id,moves,oneLook:true}]);
-              }
+  // Per-plan memoization tables: eliminate repeated F2L/LL evaluations across branches.
+  const f2lCandCache = new Map<string, F2LCandidate[]>();
+  const llSuffixCache = new Map<string, PlanRow[] | null>();
+  const visitedCost = new Map<string, number>();
+
+  // Fast budget-pruned Last Layer evaluator:
+  // Checks solved/AUF, 1-Look PLL, and up to 8 verified 1-Look OLL / COLL / Mirror OLLCP
+  // variants (detecting 1LLL skips and optimal OLL+PLL combos) without running redundant
+  // 2-look fallbacks unless needed.
+  function bestLLSuffix(position: Cube, maxBudget: number): PlanRow[] | null {
+    const key = position.toString();
+    const cached = llSuffixCache.get(key);
+    if (cached !== undefined) {
+      return cached && moveCount(cached) <= maxBudget ? cached : null;
+    }
+
+    const startStage = detectCFOPStage(position.state);
+    if (startStage === 'solved') {
+      llSuffixCache.set(key, []);
+      return [];
+    }
+    if (startStage === 'auf') {
+      const auf = [nextRow(position, 'auf', request)];
+      llSuffixCache.set(key, auf);
+      return moveCount(auf) <= maxBudget ? auf : null;
+    }
+
+    let bestSuffix: PlanRow[] | null = null;
+    let bestLen = maxBudget + 1;
+
+    const tryCandidate = (cand: PlanRow[]) => {
+      const len = moveCount(cand);
+      if (len < bestLen || (len === bestLen && bestSuffix && cand.length < bestSuffix.length)) {
+        bestSuffix = cand;
+        bestLen = len;
+      }
+    };
+
+    if (startStage === 'pll') {
+      const pllMatch = recognizeLLCase(position);
+      if (pllMatch) {
+        const moves = simplify(pllMatch.moves);
+        if (moves.length < bestLen && position.clone().applyMoves(moves).isSolved()) {
+          tryCandidate([{ stage: 'pll', llCaseId: pllMatch.item.id, moves, oneLook: true }]);
+        }
+      }
+      if (!bestSuffix || bestLen > 14) {
+        tryCandidate(planFrom(position.clone(), request));
+      }
+      if (bestSuffix) llSuffixCache.set(key, bestSuffix);
+      return bestSuffix && bestLen <= maxBudget ? bestSuffix : null;
+    }
+
+    // startStage === 'oll': probe up to 10 OLL/COLL/ZBLL-lite/Mirror variants for 1LLL or OLL+1-Look PLL
+    const variants = findOLLVariants(position, 10);
+    // First pass: ultra-fast scan for 1LLL (direct solved or AUF-only) without calling detectCFOPStage!
+    const afterCache: { variant: typeof variants[number]; after: Cube }[] = [];
+    for (const variant of variants) {
+      if (variant.moves.length >= bestLen) continue;
+      const after = position.clone().applyMoves(variant.moves);
+      if (isSolved(after.state, 3)) {
+        tryCandidate([{ stage: 'oll', llCaseId: variant.id, moves: variant.moves, oneLook: true }]);
+        continue;
+      }
+      // Quick AUF check: if every face has at least its 4 non-top stickers matching center, check 1 U-turn!
+      // More simply: check if applying U / U' / U2 solves the cube — only when variant.moves.length + 1 < bestLen.
+      let aufSolved = false;
+      if (variant.moves.length + 1 < bestLen) {
+        // Only check topFace turns (fast check via recognizePLL only when bars match)
+        const s = after.state;
+        // A cube with OLL solved is AUF-only iff all 4 faces adjacent to top have uniform top-row color!
+        // Check quick necessary condition: each side face has 3 equal stickers on one edge (or just call recognizePLL if needed).
+        // Even faster: check if at least 2 faces are completely solved (top + bottom are always solved after OLL!)
+        // and check if the 4 side faces each have uniform colors on all 3 stickers of their top row.
+        let crossFace = 0;
+        for (let f = 0; f < 6; f++) if (s[f * 9 + 4] === 0) { crossFace = f; break; }
+        const topFace = (crossFace + 3) % 6;
+        let allBars = true;
+        for (let f = 0; f < 6; f++) {
+          if (f === topFace || f === (topFace + 3) % 6) continue;
+          const base = f * 9;
+          const c = s[base + 4]!;
+          // On a valid AUF state, 6 stickers equal center and the 3 U-adjacent stickers are all equal to each other!
+          let diffColor = -1;
+          let diffCount = 0;
+          for (let k = 0; k < 9; k++) {
+            const v = s[base + k]!;
+            if (v !== c) {
+              diffCount++;
+              if (diffColor === -1) diffColor = v;
+              else if (diffColor !== v) { allBars = false; break; }
             }
           }
+          if (!allBars || (diffCount !== 0 && diffCount !== 3)) { allBars = false; break; }
         }
-        cursor.applyMoves(row.moves);
+        if (allBars) {
+          const aufRow = nextRow(after, 'auf', request);
+          const combined = simplify([...variant.moves, ...aufRow.moves]);
+          if (combined.length < bestLen && position.clone().applyMoves(combined).isSolved()) {
+            tryCandidate([{ stage: 'oll', llCaseId: variant.id, moves: combined, oneLook: true }]);
+            aufSolved = true;
+          }
+        }
+      }
+      if (!aufSolved) afterCache.push({ variant, after });
+    }
+
+    // Second pass: only evaluate OLL + 1-Look PLL when shortest possible PLL (>= 7 moves) can still beat bestLen!
+    for (const { variant, after } of afterCache) {
+      if (variant.moves.length + 7 > bestLen) continue;
+      const pllMatch = recognizeLLCase(after);
+      if (pllMatch) {
+        const pllMoves = simplify(pllMatch.moves);
+        if (variant.moves.length + pllMoves.length <= bestLen && after.clone().applyMoves(pllMoves).isSolved()) {
+          tryCandidate([
+            { stage: 'oll', llCaseId: variant.id, moves: variant.moves, technique: 'oll1' },
+            { stage: 'pll', llCaseId: pllMatch.item.id, moves: pllMoves, oneLook: true },
+          ]);
+        }
+      }
+    }
+
+    // Fallback to 2-look OLL only if no 1-look solution beat budget (rare edge cases)
+    if (!bestSuffix) {
+      const twoLook = planFrom(position.clone(), request);
+      if (moveCount(twoLook) <= maxBudget) tryCandidate(twoLook);
+    }
+
+    if (bestSuffix) llSuffixCache.set(key, bestSuffix);
+    return bestSuffix && bestLen <= maxBudget ? bestSuffix : null;
+  }
+
+  // Global Layered Beam Search over F2L completion levels (solved = 0 -> 1 -> 2 -> 3 -> 4).
+  // Combines Cross, X-Cross, XX-Cross, Open-Slot F2L, Keyhole, Sledgehammer/Edge Control,
+  // Multislotting, Backslotting, Pseudoslotting, and Winter Variation (OLL Skip) in one unified search.
+  interface BeamState {
+    cube: Cube;
+    stateKey: string;
+    rows: PlanRow[];
+    cost: number;
+    score: number;
+    f2l: ReturnType<typeof recognizeF2L>;
+    first: boolean;
+  }
+
+  const layers: Map<string, BeamState>[] = Array.from({ length: 5 }, () => new Map());
+
+  const addState = (cube: Cube, rows: PlanRow[], first: boolean, bonus = 0, preF2L?: ReturnType<typeof recognizeF2L>) => {
+    const cost = moveCount(rows);
+    if (cost >= bestCost) return;
+    const stateKey = cube.toString();
+    const prevBest = visitedCost.get(stateKey);
+    if (prevBest !== undefined && cost >= prevBest) return;
+    visitedCost.set(stateKey, cost);
+
+    const f2l = preF2L ?? recognizeF2L(cube.state);
+    const solved = f2l.solvedCount;
+    if (solved === 4) {
+      if (!request.full) consider(rows);
+      else {
+        const budget = bestCost - cost;
+        // Fast 9-byte OLL check: if top face is not uniform (not OLL-solved), OLL needs >= 6 moves!
+        const s = cube.state;
+        const tBase = f2l.topFace * 9;
+        const tColor = s[tBase + 4]!;
+        let ollDone = true;
+        for (let k = 0; k < 9; k++) {
+          if (s[tBase + k] !== tColor) { ollDone = false; break; }
+        }
+        if (!ollDone && budget < 6) return;
+        const suffix = bestLLSuffix(cube, budget);
+        if (suffix) consider([...rows, ...suffix]);
       }
       return;
     }
-    // Try back slots first to leave the front visible when costs tie.
-    open.sort((a,b)=>Number(b.sides.includes('B'))-Number(a.sides.includes('B')));
-    for (const slot of open) {
-      const reply = planF2L(position,{...ticket,stage:'f2l',preferredGoal:slot.id,
-        intent:first ? 'alternative' : 'hint'},1500,first);
-      if (reply.status !== 'ready') continue;
-      for (const step of [reply.step,reply.alternative]) {
-        if (!step) continue;
-        const moves = simplify(step.moves);
-        const row:PlanRow = {stage:'f2l',goal:slot.id,slotCode:slotCode(slot.sides),
-          f2lCase:f2lNumber(slot),pattern:slot.caseType,moves};
-        explore(position.clone().applyMoves(moves),[...rows,row],false);
-      }
+
+    // Admissible conservative lower bound for remaining pairs
+    const openCount = 4 - solved;
+    if (cost + (openCount === 1 ? 3 : openCount * 2) >= bestCost) return;
+
+    const topPaired = f2l.slots.filter(s => !s.solved && s.caseType === 'top_paired').length;
+    const backSolved = f2l.slots.filter(s => s.solved && s.sides.includes('B')).length;
+    const score = cost - topPaired * 1.3 - backSolved * 0.25 - bonus;
+
+    const bucket = layers[solved]!;
+    const existing = bucket.get(stateKey);
+    if (!existing || cost < existing.cost || (cost === existing.cost && score < existing.score)) {
+      bucket.set(stateKey, { cube, stateKey, rows, cost, score, f2l, first });
     }
-  }
+  };
+
+  // Seed layer 0..3 with optimal Cross, X-Cross, and XX-Cross starts
   const cross = route[0]?.stage === 'cross' ? route[0] : undefined;
   if (cross) {
     const after = cube.clone().applyMoves(cross.moves);
-    if (recognizeF2L(after.state).slots.some(s=>s.solved)) cross.xCross = true;
-    explore(after,[cross],true);
-    if (request.full) {
-      for (const moves of extendedCross(cube,cross.moves.length+2)) {
-        if (moves.join() !== cross.moves.join()) explore(cube.clone().applyMoves(moves),
-          [{stage:'cross',moves,xCross:true}],false);
+    const solvedAfterCross = recognizeF2L(after.state).solvedCount;
+    if (solvedAfterCross >= 1) {
+      cross.xCross = true;
+      cross.technique = 'xcross';
+    }
+    if (solvedAfterCross >= 2) {
+      cross.xxCross = true;
+      cross.technique = 'xxcross';
+    }
+    addState(after, [cross], true);
+    if (request.full && solvedAfterCross < 4) {
+      const seenCross = new Set<string>([cross.moves.join(' ')]);
+      const allowXXExtra = cross.moves.length >= 3;
+      const cap = Math.min(8, cross.moves.length + (allowXXExtra ? 3 : 2));
+      for (const cand of extendedCrossPlans(cube, cap, { maxResults: 7, budgetMs: 6 })) {
+        const key = cand.moves.join(' ');
+        if (seenCross.has(key)) continue;
+        if (cand.solvedPairs === 1 && cand.moves.length > Math.min(8, cross.moves.length + 2)) continue;
+        seenCross.add(key);
+        const row: PlanRow = {
+          stage: 'cross',
+          moves: cand.moves,
+          xCross: cand.solvedPairs >= 1,
+          ...(cand.solvedPairs >= 2 ? { xxCross: true, technique: 'xxcross' as const } : { technique: 'xcross' as const }),
+        };
+        addState(cube.clone().applyMoves(cand.moves), [row], false);
       }
     }
-  } else explore(cube,[],true);
+  } else {
+    addState(cube, [], true);
+  }
+
+  // Layer-by-layer beam expansion (flat-array F2L BFS + budget-pruned LL makes wide beams blazing fast!)
+  const beamWidths = request.full ? [7, 28, 38, 60] : [4, 18, 22, 22];
+
+  for (let solved = 0; solved < 4; solved++) {
+    const states = [...layers[solved]!.values()]
+      .filter(st => st.cost < bestCost)
+      .sort((a, b) => a.score - b.score || a.cost - b.cost)
+      .slice(0, beamWidths[solved]!);
+
+    for (const st of states) {
+      if (st.cost >= bestCost) continue;
+      const open = st.f2l.slots.filter(slot => !slot.solved);
+      if (!open.length) continue;
+
+      // 1. Pseudoslotting (when >= 2 slots open)
+      if (open.length >= 2) {
+        for (const ps of findPseudoslotCandidates(st.cube, st.f2l, 2)) {
+          if (st.cost + ps.moves.length >= bestCost) continue;
+          const targetSlot = open.find(s => s.id === ps.goal) ?? open[0]!;
+          const row: PlanRow = {
+            stage: 'f2l',
+            goal: targetSlot.id,
+            slotCode: slotCode(targetSlot.sides),
+            f2lCase: f2lNumber(targetSlot),
+            pattern: targetSlot.caseType,
+            moves: ps.moves,
+            technique: ps.technique,
+          };
+          addState(st.cube.clone().applyMoves(ps.moves), [...st.rows, row], false, 0.5);
+        }
+      }
+
+      // 2. Winter Variation / Summer Variation / VLS OLL-Skip on the final slot!
+      if (open.length === 1 && request.full) {
+        const lastSlot = open[0]!;
+        for (const wv of findWinterVariationCandidates(st.cube, st.f2l, lastSlot)) {
+          if (st.cost + wv.moves.length >= bestCost) continue;
+          const row: PlanRow = {
+            stage: 'f2l',
+            goal: lastSlot.id,
+            slotCode: slotCode(lastSlot.sides),
+            f2lCase: f2lNumber(lastSlot),
+            pattern: lastSlot.caseType,
+            moves: wv.moves,
+            technique: wv.technique,
+          };
+          addState(st.cube.clone().applyMoves(wv.moves), [...st.rows, row], false, 4);
+        }
+      }
+
+      // 3. Per-slot F2L candidates (open-slot BFS + alternate angle + Keyhole + Sledgehammer)
+      // Sort back slots first for Backslotting tie-breaks.
+      open.sort((a, b) => Number(b.sides.includes('B')) - Number(a.sides.includes('B')));
+      const perSlotMax = open.length === 1 ? (request.full ? 4 : 2) : st.first ? 3 : 2;
+      for (const slot of open) {
+        const cacheKey = `${st.stateKey}|${slot.id}|${perSlotMax}`;
+        let cands = f2lCandCache.get(cacheKey);
+        if (!cands) {
+          cands = planF2LCandidates(st.cube, st.f2l, slot, {
+            useOpenSlots: true,
+            includeSledge: true,
+            includeKeyhole: open.length >= 2,
+            maxCandidates: perSlotMax,
+          });
+          f2lCandCache.set(cacheKey, cands);
+        }
+        const isBack = slot.sides.includes('B');
+        for (const cand of cands) {
+          if (st.cost + cand.moves.length >= bestCost) continue;
+          const nextCube = st.cube.clone().applyMoves(cand.moves);
+          const nextF2L = recognizeF2L(nextCube.state);
+          const gained = nextF2L.solvedCount - solved;
+          const technique = gained >= 2 ? 'multislot' as const : cand.technique;
+          const row: PlanRow = {
+            stage: 'f2l',
+            goal: slot.id,
+            slotCode: slotCode(slot.sides),
+            f2lCase: f2lNumber(slot),
+            pattern: slot.caseType,
+            moves: cand.moves,
+            ...(technique ? { technique } : {}),
+          };
+          addState(nextCube, [...st.rows, row], false, isBack ? 0.25 : 0, nextF2L);
+        }
+      }
+    }
+  }
   return best;
 }
 
