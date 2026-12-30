@@ -1,5 +1,6 @@
 import { compileMove, Cube, parseMove } from '@rubik/engine';
 import { recognizeF2L } from './f2l-recognition.js';
+import { consumeStepMove } from './live-route.js';
 import type { F2LStep } from './protocol.js';
 
 export type CoachLessonKind = 'cross' | 'f2l' | 'f2l-four' | 'oll' | 'pll';
@@ -203,43 +204,18 @@ function advanceStickers(stickers: readonly number[], move: string): number[] {
  * is temporarily open mid-trigger), or undefined if the player deviated.
  */
 export function advanceF2LPlan(plan: F2LPlanState, appliedMove: string, nowCube: Cube): F2LPlanState | undefined {
-  const expected = plan.remaining[0];
-  if (!expected) return undefined;
-
-  // Exact match with the next move in the plan
-  if (plan.expectedFromCube.clone().applyMove(expected).equals(nowCube)) {
-    return {
-      step: plan.step,
-      remaining: plan.remaining.slice(1),
-      completedCount: plan.completedCount + 1,
-      corner: advanceStickers(plan.corner, appliedMove),
-      edge: advanceStickers(plan.edge, appliedMove),
-      targetCorner: plan.targetCorner.slice(),
-      targetEdge: plan.targetEdge.slice(),
-      expectedFromCube: nowCube.clone(),
-    };
-  }
-
-  // Half-turn split: if plan expects X2 and player turned X or X', keep the remaining quarter turn
-  if (expected.endsWith('2')) {
-    const face = expected[0]!;
-    for (const half of [face, face + "'"]) {
-      if (plan.expectedFromCube.clone().applyMove(half).equals(nowCube)) {
-        return {
-          step: plan.step,
-          remaining: [half, ...plan.remaining.slice(1)],
-          completedCount: plan.completedCount,
-          corner: advanceStickers(plan.corner, appliedMove),
-          edge: advanceStickers(plan.edge, appliedMove),
-          targetCorner: plan.targetCorner.slice(),
-          targetEdge: plan.targetEdge.slice(),
-          expectedFromCube: nowCube.clone(),
-        };
-      }
-    }
-  }
-
-  return undefined;
+  const consumed = consumeStepMove(plan.expectedFromCube, plan.remaining, appliedMove, nowCube);
+  if (!consumed) return undefined;
+  return {
+    step: plan.step,
+    remaining: consumed.remaining,
+    completedCount: plan.completedCount + (consumed.completed ? 1 : 0),
+    corner: advanceStickers(plan.corner, appliedMove),
+    edge: advanceStickers(plan.edge, appliedMove),
+    targetCorner: plan.targetCorner.slice(),
+    targetEdge: plan.targetEdge.slice(),
+    expectedFromCube: nowCube.clone(),
+  };
 }
 
 /**

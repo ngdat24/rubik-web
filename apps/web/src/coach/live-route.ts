@@ -1,8 +1,142 @@
-import { Cube, invert, simplify } from '@rubik/engine';
-import { CFOP_STAGES } from './cfop-run';
+import { buildPredicateTables, Cube, FACE_NAMES, invert, simplify } from '@rubik/engine';
+import { CFOP_STAGES, detectCFOPStage } from './cfop-run';
 import type { CFOPStep } from './cfop-run';
+import { recognizeF2L } from './f2l-recognition';
+import { recognizeOLL } from './oll';
+import { recognizePLL } from './pll';
 
 const stepRank = (stage:CFOPStep) => CFOP_STAGES.indexOf(stage);
+const OPPOSITE_FACE: Readonly<Record<string, string>> = {
+  U: 'D', D: 'U', R: 'L', L: 'R', F: 'B', B: 'F',
+};
+const SIMPLE_FACE_MOVE = /^[URFDLB]['2]?$/;
+const PURE_ROTATION_MOVE = /^[xyz]['2]?$/;
+const { faces: PREDICATE_FACES } = buildPredicateTables();
+
+export function isPureRotationDetour(moves: readonly string[]): boolean {
+  return moves.length > 0 && moves.every(m => PURE_ROTATION_MOVE.test(m));
+}
+
+function solvedCrossEdgeKeys(state: Uint8Array, targetCenter = 0): Set<string> {
+  let crossFace = -1;
+  for (let f = 0; f < 6; f++) {
+    if (state[f * 9 + 4] === targetCenter) { crossFace = f; break; }
+  }
+  const solved = new Set<string>();
+  if (crossFace < 0) return solved;
+  const edges = PREDICATE_FACES[FACE_NAMES[crossFace]!]!.crossEdges;
+  for (const edge of edges) {
+    const c0 = state[Math.floor(edge.stickers[0]! / 9) * 9 + 4]!;
+    const c1 = state[Math.floor(edge.stickers[1]! / 9) * 9 + 4]!;
+    if (state[edge.stickers[0]!] === c0 && state[edge.stickers[1]!] === c1) {
+      solved.add(c0 < c1 ? `${c0}:${c1}` : `${c1}:${c0}`);
+    }
+  }
+  return solved;
+}
+
+/**
+ * Detect whether moving from `anchorState` to `nowState` represents genuine
+ * forward CFOP progress (higher stage, more Cross edges by color without breaking
+ * solved ones, more F2L pairs by color ID across whole-cube rotations, completed
+ * OLL cross, or solved PLL corners).
+ * Passing `anchorPlanStage` preserves mid-algorithm recovery (e.g. a mistake while
+ * mid-PLL/OLL/F2L temporarily opening Cross must never count as Cross progress).
+ */
+export function madeRealProgress(
+  anchorState: string,
+  nowState: string,
+  _goal: LiveRequest['goal'],
+  anchorPlanStage?: CFOPStep,
+  targetCenter = 0,
+  frontCenter = 2,
+): boolean {
+  const before = Cube.fromString(anchorState).state;
+  const after = Cube.fromString(nowState).state;
+  const stageBefore = detectCFOPStage(before, targetCenter, frontCenter);
+  const stageAfter = detectCFOPStage(after, targetCenter, frontCenter);
+  const rankOf = (s: ReturnType<typeof detectCFOPStage>) => s === 'solved' ? CFOP_STAGES.length : CFOP_STAGES.indexOf(s);
+  const rBefore = Math.max(rankOf(stageBefore), anchorPlanStage ? rankOf(anchorPlanStage) : 0);
+  const rAfter = rankOf(stageAfter);
+  if (rAfter > rBefore) return true;
+  if (rAfter < rBefore) return false;
+
+  if (stageAfter === 'cross') {
+    // Only count Cross edge progress when the anchor itself was genuinely in Cross (not mid-F2L/OLL/PLL).
+    const beforeEdges = solvedCrossEdgeKeys(before, targetCenter);
+    const afterEdges = solvedCrossEdgeKeys(after, targetCenter);
+    if (afterEdges.size <= beforeEdges.size) return false;
+    for (const key of beforeEdges) if (!afterEdges.has(key)) return false;
+    return true;
+  }
+  if (stageAfter === 'f2l') {
+    const fBefore = recognizeF2L(before, targetCenter);
+    const fAfter = recognizeF2L(after, targetCenter);
+    if (fAfter.solvedCount <= fBefore.solvedCount) return false;
+    // Track solved pairs by color ID (`s.id`), invariant under whole-cube rotations (x/y/z).
+    const solvedAfterIds = new Set(fAfter.slots.filter(s => s.solved).map(s => s.id));
+    return fBefore.slots.every(s => !s.solved || solvedAfterIds.has(s.id));
+  }
+  if (stageAfter === 'oll') {
+    const oBefore = recognizeOLL(before, targetCenter, frontCenter);
+    const oAfter = recognizeOLL(after, targetCenter, frontCenter);
+    return oBefore.edgeOrientedCount < 4 && oAfter.edgeOrientedCount === 4;
+  }
+  if (stageAfter === 'pll') {
+    const pBefore = recognizePLL(before, targetCenter, frontCenter);
+    const pAfter = recognizePLL(after, targetCenter, frontCenter);
+    return pBefore.headlightCount < 4 && pAfter.headlightCount === 4;
+  }
+  return false;
+}
+
+/**
+ * Consume a single player move against a planned move sequence, supporting:
+ * 1) exact head match,
+ * 2) half-turn splitting (e.g. U or U' when U2 is expected),
+ * 3) opposite-face commutative reordering (U↔D, R↔L, F↔B),
+ * always verified against actual Cube replay.
+ */
+export function consumeStepMove(
+  before: Cube,
+  moves: readonly string[],
+  move: string,
+  after: Cube,
+): { remaining: string[]; completed: boolean } | undefined {
+  if (!moves.length || !before.clone().applyMove(move).equals(after)) return undefined;
+  const inv = invert([move]);
+
+  const tryAt = (index: number): { remaining: string[]; completed: boolean } | undefined => {
+    const target = moves[index]!;
+    const consumed = simplify([...inv, target]);
+    if (move === target || !consumed.length || (target.endsWith('2') && consumed.length === 1)) {
+      const replacement = move === target ? [] : consumed;
+      const remaining = [...moves.slice(0, index), ...replacement, ...moves.slice(index + 1)];
+      // Always prove state equivalence by Cube replay when reordering across opposite faces.
+      if (index > 0 && !after.clone().applyMoves(remaining).equals(before.clone().applyMoves(moves))) {
+        return undefined;
+      }
+      return { remaining, completed: replacement.length === 0 };
+    }
+    return undefined;
+  };
+
+  const direct = tryAt(0);
+  if (direct) return direct;
+
+  if (!SIMPLE_FACE_MOVE.test(move)) return undefined;
+  const opp = OPPOSITE_FACE[move[0]!];
+  if (!opp) return undefined;
+
+  for (let i = 0; i < moves.length; i++) {
+    const cur = moves[i]!;
+    if (!SIMPLE_FACE_MOVE.test(cur)) break;
+    if (cur[0] === opp) continue;
+    if (cur[0] === move[0] && i > 0) return tryAt(i);
+    break;
+  }
+  return undefined;
+}
 
 export type CoachTechnique =
   | 'xcross'
@@ -67,17 +201,20 @@ export function joinFullRunTurns(rows:PlanRow[]):PlanRow[] {
 }
 
 // Carry a verified suffix through the middle of a trigger, even when it
-// temporarily opens an earlier layer. Check the actual post-turn snapshot.
+// temporarily opens an earlier layer, splits a half-turn, or reorders
+// commuting opposite faces (U/D, R/L, F/B). Check the actual post-turn snapshot.
 export function followRoute(state:string, rows:PlanRow[], move:string, after:string) {
   const head = rows[0];
-  if (!head || Cube.fromString(state).applyMove(move).toString() !== after) return;
+  if (!head) return;
+  const beforeCube = Cube.fromString(state);
+  const afterCube = Cube.fromString(after);
+  if (!beforeCube.clone().applyMove(move).equals(afterCube)) return;
+  const direct = consumeStepMove(beforeCube, head.moves, move, afterCube);
+  if (direct) {
+    return direct.remaining.length ? [{...head, moves: direct.remaining}, ...rows.slice(1)] : rows.slice(1);
+  }
   const first = head.moves[0]!;
   const inv = invert([move]);
-  const consumed = simplify([...inv, first]);
-  if (move === first || !consumed.length || (first.endsWith('2') && consumed.length === 1)) {
-    const moves = [...(move === first ? [] : consumed), ...head.moves.slice(1)];
-    return moves.length ? [{...head, moves}, ...rows.slice(1)] : rows.slice(1);
-  }
   // Allow merging across a 1-move recovery row into the next row's first move (e.g. R + R -> R2).
   if (head.recovery && head.moves.length === 1 && rows[1]?.moves.length) {
     const next = rows[1];

@@ -6,7 +6,7 @@ import type { CFOPStep } from './cfop-run';
 import { f2lCaseLabel, ollCaseName, pllCaseName, slotIdToName } from './copy';
 import type { CoachLang } from './copy';
 import type { OLLCase, PLLCase } from './protocol';
-import { cheaperRoute, followRoute, joinFullRunTurns, moveCount } from './live-route';
+import { cheaperRoute, followRoute, isPureRotationDetour, joinFullRunTurns, madeRealProgress, moveCount } from './live-route';
 import type { LiveRequest, PlanRow } from './live-route';
 import { formatViewMove, viewFacesKey } from './view-notation';
 import type { ViewFaces } from './view-notation';
@@ -103,6 +103,8 @@ export class LiveGuide {
 
   private worker?:Worker;
   private workerBusy = false;
+  private activeJob: { id:number; apply:(rows:PlanRow[]|null)=>void } | undefined;
+  private pendingJob: { id:number; request:LiveRequest; apply:(rows:PlanRow[]|null)=>void } | undefined;
   private seq = 0;
   private timer = 0;
   private key = '';
@@ -121,11 +123,56 @@ export class LiveGuide {
     this.anchors = filtered.slice(-8);
   }
 
-  private abortWorker() {
-    if (!this.workerBusy) return;
+  private terminateWorker() {
     this.worker?.terminate();
     delete this.worker;
     this.workerBusy = false;
+    this.activeJob = undefined;
+    this.pendingJob = undefined;
+  }
+
+  private sendToWorker(job:{ id:number; request:LiveRequest; apply:(rows:PlanRow[]|null)=>void }) {
+    const fail = () => {
+      const current = this.activeJob;
+      const queued = this.pendingJob;
+      this.terminateWorker();
+      if (queued && queued.id === this.seq) {
+        // Error happened on a superseded job: immediately dispatch the latest pending job on a fresh worker.
+        this.sendToWorker(queued);
+      } else if (current && current.id === this.seq) {
+        this.failed = true;
+        this.onChange();
+      }
+    };
+    try {
+      const worker = this.worker ??= new Worker(new URL('./live-worker.ts',import.meta.url),{type:'module'});
+      worker.onmessage = ({data}:MessageEvent<{id:number;rows:PlanRow[]|null}>) => {
+        const finished = this.activeJob;
+        // Ignore stray/stale messages that do not match the currently active job.
+        if (!finished || data.id !== finished.id) return;
+        this.workerBusy = false;
+        this.activeJob = undefined;
+        if (data.id === this.seq) {
+          finished.apply(data.rows);
+        }
+        // Drain at most ONE latest pending job (prevents FIFO backlog during rapid bursts).
+        const next = this.pendingJob;
+        this.pendingJob = undefined;
+        if (next && next.id === this.seq) {
+          this.sendToWorker(next);
+        }
+      };
+      worker.onerror = worker.onmessageerror = fail;
+      this.workerBusy = true;
+      this.activeJob = { id: job.id, apply: job.apply };
+      worker.postMessage({ id: job.id, request: job.request });
+    } catch {
+      this.terminateWorker();
+      if (job.id === this.seq) {
+        this.failed = true;
+        this.onChange();
+      }
+    }
   }
 
   reset(clearHistory = true) {
@@ -136,7 +183,11 @@ export class LiveGuide {
     }
     clearTimeout(this.timer);
     this.seq++;
-    this.abortWorker();
+    // Hard-reset / lesson switch cancels an in-flight worker so an old slow job
+    // never blocks the new lesson. Mid-lesson advance/undo keeps the warm worker alive
+    // while clearing any superseded pending job.
+    this.pendingJob = undefined;
+    if (clearHistory && this.workerBusy) this.terminateWorker();
     this.rows = [];
     this.key = this.state = this.painted = '';
     this.played = [];
@@ -150,8 +201,7 @@ export class LiveGuide {
 
   dispose() {
     this.reset();
-    this.worker?.terminate();
-    delete this.worker;
+    this.terminateWorker();
   }
 
   advance(move:string, after:string) {
@@ -251,58 +301,70 @@ export class LiveGuide {
     this.goalScope = gScope;
     if (retained) return;
     clearTimeout(this.timer);
-    this.abortWorker();
     this.state = request.state;
     this.rows = [];
     this.played = [];
     this.continued = false;
     this.failed = false;
+    this.pendingJob = undefined;
     const id = ++this.seq;
     const candidateAnchors = cloneAnchors(this.anchors);
+    const delay = request.full || request.fourPairs ? 25 : 15;
     this.timer = window.setTimeout(()=>{
-      const fail = () => {
+      if (id !== this.seq) return;
+      const { restoreSlots: _prevRestore, ...baseReq } = request;
+      const pastSlots = this.past.flatMap(item=>item.completedSlot ?? []).reverse();
+      const recNow = recognizeF2L(Cube.fromString(request.state).state);
+      // Only pass restoreSlots that are ACTUALLY currently broken (!solved) so intact
+      // completed slots never disable advanced F2L4/CFOP optimization!
+      const activeRestore = [...new Set([...(request.restoreSlots ?? []), ...pastSlots])]
+        .filter(slotId => recNow.slots.some(s => !s.solved && s.id === slotId));
+      const payload: LiveRequest = activeRestore.length ? {...baseReq, restoreSlots: activeRestore} : baseReq;
+
+      const apply = (rows: PlanRow[] | null) => {
         if (id !== this.seq) return;
-        this.worker?.terminate();
-        delete this.worker;
-        this.workerBusy = false;
-        this.failed = true;
+        if (!rows) {
+          this.terminateWorker();
+          this.failed = true;
+          this.onChange();
+          return;
+        }
+        const join = request.full && !request.prefix && !request.explicitSlot;
+        const fresh = join ? joinFullRunTurns(rows) : rows;
+        let chosen = fresh;
+        if (!request.prefix) {
+          for (const anchor of [...candidateAnchors].reverse()) {
+            if (anchor.scope !== gScope || !anchor.movesSince.length || !anchor.rows.length) continue;
+            if (isPureRotationDetour(anchor.movesSince)) continue;
+            if (request.explicitSlot && request.slot && anchor.rows[0]?.stage === 'f2l' && anchor.rows[0]?.goal !== request.slot) continue;
+            try {
+              if (Cube.fromString(anchor.state).applyMoves(anchor.movesSince).toString() !== request.state) continue;
+            } catch { continue; }
+            // Respect the player's own real progress (higher stage, more Cross edges,
+            // solved F2L pair by color ID, OLL cross, or PLL corners), while preserving
+            // mid-algorithm recovery by passing `anchor.rows[0].stage`.
+            if (madeRealProgress(anchor.state, request.state, request.goal, anchor.rows[0]?.stage)) continue;
+            const cand = cheaperRoute(fresh, anchor.rows, anchor.movesSince);
+            if (restore && rows[0]?.stage === 'f2l' && rows[0].goal === restore &&
+                (cand[0]?.goal !== restore || !cand[0].recovery)) continue;
+            if (moveCount(cand) < moveCount(chosen)) chosen = cand;
+          }
+        }
+        this.rows = join && chosen !== fresh ? joinFullRunTurns(chosen) : chosen;
+        if (this.rows.length && (!this.rows[0]?.recovery || chosen === fresh)) {
+          this.rememberAnchor(request.state, this.rows, gScope);
+        }
         this.onChange();
       };
-      try {
-        const worker = this.worker ??= new Worker(new URL('./live-worker.ts',import.meta.url),{type:'module'});
-        worker.onmessage = ({data}:MessageEvent<{id:number;rows:PlanRow[]|null}>) => {
-          if (id !== this.seq || data.id !== id) return;
-          this.workerBusy = false;
-          if (!data.rows) return fail();
-          const join = request.full && !request.prefix && !request.explicitSlot;
-          const fresh = join ? joinFullRunTurns(data.rows) : data.rows;
-          let chosen = fresh;
-          if (!request.prefix) {
-            for (const anchor of [...candidateAnchors].reverse()) {
-              if (anchor.scope !== gScope || !anchor.movesSince.length || !anchor.rows.length) continue;
-              if (request.explicitSlot && request.slot && anchor.rows[0]?.stage === 'f2l' && anchor.rows[0]?.goal !== request.slot) continue;
-              try {
-                if (Cube.fromString(anchor.state).applyMoves(anchor.movesSince).toString() !== request.state) continue;
-              } catch { continue; }
-              const cand = cheaperRoute(fresh, anchor.rows, anchor.movesSince);
-              if (restore && data.rows[0]?.stage === 'f2l' && data.rows[0].goal === restore &&
-                  (cand[0]?.goal !== restore || !cand[0].recovery)) continue;
-              if (moveCount(cand) < moveCount(chosen)) chosen = cand;
-            }
-          }
-          this.rows = join && chosen !== fresh ? joinFullRunTurns(chosen) : chosen;
-          if (this.rows.length && (!this.rows[0]?.recovery || chosen === fresh)) {
-            this.rememberAnchor(request.state, this.rows, gScope);
-          }
-          this.onChange();
-        };
-        worker.onerror = worker.onmessageerror = fail;
-        const pastSlots = this.past.flatMap(item=>item.completedSlot ?? []).reverse();
-        const mergedRestore = [...new Set([...(request.restoreSlots ?? []), ...pastSlots])];
-        this.workerBusy = true;
-        worker.postMessage({id,request:mergedRestore.length ? {...request,restoreSlots:mergedRestore} : request});
-      } catch { fail(); }
-    },35);
+
+      const job = { id, request: payload, apply };
+      if (this.workerBusy) {
+        // Coalesce: keep ONLY the latest pending request so rapid bursts never build a FIFO backlog.
+        this.pendingJob = job;
+      } else {
+        this.sendToWorker(job);
+      }
+    }, delay);
   }
 
   paint(
