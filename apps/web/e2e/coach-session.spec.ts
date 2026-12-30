@@ -338,12 +338,12 @@ test.describe('AI Coach real session journeys', () => {
     expect(errors).toEqual([]);
   });
 
-  test('switches cleanly across all 3 CFOP profiles (Standard, X-Cross + 2LLL, XX-Cross + 1LLL) on the same 1LLL cube, preserves reload/Try Solo/New Scramble, and fits desktop + mobile', async ({ page }) => {
+  test('switches cleanly across all 3 CFOP profiles (Standard, X-Cross + ZBLL, XX-Cross + 1LLL) on the same EO-solved LL cube, preserves reload/Try Solo/New Scramble, and fits desktop + mobile', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 
-    // Real COLL Sune-1 1LLL cube state (white-down z2 first, then invert of R U' L' U R' U' L on yellow LL).
+    // Real EO-solved ZBLL/1LLL cube state (white-down z2 first, then invert of Niklas R U' L' U R' U' L).
     const coll1lllScramble = ['z2', "L'", 'U', 'R', "U'", 'L', 'U', "R'"];
 
     await page.addInitScript((scramble: string[]) => {
@@ -358,7 +358,7 @@ test.describe('AI Coach real session journeys', () => {
       }
     }, coll1lllScramble);
 
-    // 1. Default legacy link ?lesson=cfop -> CFOP Standard (2-look OLL -> 2-look PLL, never 1LLL)
+    // 1. Default legacy link ?lesson=cfop -> CFOP Standard (2-look OLL -> 2-look PLL, never ZBLL or 1LLL)
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/learn.html?lesson=cfop&lang=vi');
     await waitForCoachPlan(page);
@@ -367,33 +367,45 @@ test.describe('AI Coach real session journeys', () => {
     await expect(page.locator('#lesson-subtitle')).toBeVisible();
     await expect(page.locator('#lesson-subtitle')).toContainText('Cross → F2L → OLL 2 bước → PLL 2 bước');
     await expect(page.locator('#plan-moves')).not.toContainText('1LLL');
+    await expect(page.locator('#plan-moves')).not.toContainText('ZBLL');
     await expect(page.locator('#plan-moves')).not.toContainText('PLL một lượt');
 
     // Verify all 3 CFOP profiles sit adjacent in Learning Hub
     await page.locator('#hub-summary').click();
     const hubStd = page.locator('#hub-tracks button').filter({ hasText: 'CFOP · Thường' });
-    const hubX = page.locator('#hub-tracks button').filter({ hasText: 'X-Cross + 2LLL' });
+    const hubX = page.locator('#hub-tracks button').filter({ hasText: 'X-Cross + ZBLL' });
     const hubXX = page.locator('#hub-tracks button').filter({ hasText: 'XX-Cross + 1LLL' });
     await expect(hubStd).toHaveAttribute('aria-current', 'page');
-    await expect(hubX).toContainText('2LLL');
+    await expect(hubX).toContainText('ZBLL');
+    await expect(hubX).not.toContainText('2LLL');
     await expect(hubXX).toContainText('1LLL');
 
-    // 2. Switch to CFOP Advanced: X-Cross + 2LLL on the SAME cube -> strict 2LLL (1-look OLL -> 1-look PLL, never 1LLL)
+    // 2. Switch to CFOP Advanced: X-Cross + ZBLL on the SAME EO-solved cube -> 1-row ZBLL (never 1LLL or 2LLL label)
     await hubX.click();
     await waitForCoachPlan(page);
     expect(page.url()).toContain('lesson=cfop-xcross');
-    await expect(page.locator('#lesson-heading')).toHaveText('CFOP Nâng cao · X-Cross + 2LLL');
-    await expect(page.locator('#lesson-subtitle')).toContainText('2LLL (Two-Look Last Layer)');
-    await expect(page.locator('#plan-moves')).toContainText('OLL một lượt');
-    await expect(page.locator('#plan-moves')).toContainText('PLL một lượt');
+    await expect(page.locator('#lesson-heading')).toHaveText('CFOP Nâng cao · X-Cross + ZBLL');
+    await expect(page.locator('#lesson-subtitle')).toContainText('ZBLL:');
+    await expect(page.locator('#plan-moves')).toContainText('ZBLL');
     await expect(page.locator('#plan-moves')).not.toContainText('1LLL');
+    expect(await page.locator('#plan-moves .plan-row').count()).toBe(1);
 
-    // Reload must restore X-Cross + 2LLL without falling back to standard
+    // Reload must restore X-Cross + ZBLL without falling back to standard
     await page.reload();
     await waitForCoachPlan(page);
     expect(page.url()).toContain('lesson=cfop-xcross');
-    await expect(page.locator('#lesson-heading')).toHaveText('CFOP Nâng cao · X-Cross + 2LLL');
-    await expect(page.locator('#plan-moves')).toContainText('OLL một lượt');
+    await expect(page.locator('#lesson-heading')).toHaveText('CFOP Nâng cao · X-Cross + ZBLL');
+    await expect(page.locator('#plan-moves')).toContainText('ZBLL');
+    await expect(page.locator('#plan-moves')).not.toContainText('1LLL');
+
+    // EN toggle & narrow mobile 390x844 layout check on X-Cross + ZBLL (zero horizontal overflow)
+    await page.locator('#coach-lang').click();
+    await expect(page.locator('#lesson-heading')).toHaveText('Advanced CFOP · X-Cross + ZBLL');
+    await expect(page.locator('#lesson-subtitle')).toContainText('ZBLL:');
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await page.locator('#coach-lang').click();
+    await page.setViewportSize({ width: 1280, height: 800 });
 
     // 3. Switch to CFOP Advanced: XX-Cross + 1LLL on the SAME cube -> immediately finds 1LLL in 1 row!
     await page.locator('#hub-summary').click();
@@ -403,6 +415,7 @@ test.describe('AI Coach real session journeys', () => {
     await expect(page.locator('#lesson-heading')).toHaveText('CFOP Nâng cao · XX-Cross + 1LLL');
     await expect(page.locator('#lesson-subtitle')).toContainText('1LLL');
     await expect(page.locator('#plan-moves')).toContainText('1LLL');
+    await expect(page.locator('#plan-moves')).not.toContainText('ZBLL');
     expect(await page.locator('#plan-moves .plan-row').count()).toBe(1);
 
     // Try Solo seals plan; returning to Show Moves restores it

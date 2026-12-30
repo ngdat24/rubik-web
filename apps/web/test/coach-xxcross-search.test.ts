@@ -272,15 +272,15 @@ describe('coach-xxcross-search: xxcross-1lll integration, profile isolation, alt
         expect(matchesCFOPProfile(builtStd.best, stdReq)).toBe(true);
         expect(builtStd.best.some(r => r.xCross || r.xxCross || r.oneLook)).toBe(false);
 
-        // 3. xcross-2lll never emits XX-Cross or 1LLL
-        const xReq: LiveRequest = { ...xxReq, cfopProfile: 'xcross-2lll' };
+        // 3. xcross-zbll never emits XX-Cross or non-ZBLL 1LLL
+        const xReq: LiveRequest = { ...xxReq, cfopProfile: 'xcross-zbll' };
         const builtX = buildLivePlanWithAlts(xReq);
         const dispX = shouldJoinFullRunTurns(xReq) ? joinFullRunTurns(builtX.best) : builtX.best;
         verifySolved(cube, builtX.best);
         verifySolved(cube, dispX);
         expect(matchesCFOPProfile(dispX, xReq)).toBe(true);
         expect(builtX.best.some(r => r.xxCross)).toBe(false);
-        expect(builtX.best.some(r => r.stage === 'oll' && r.oneLook)).toBe(false);
+        expect(builtX.best.some(r => r.stage === 'oll' && r.oneLook && r.technique !== 'zbll')).toBe(false);
       }
     } finally {
       nowSpy.mockRestore();
@@ -322,17 +322,17 @@ describe('coach-xxcross-search: xxcross-1lll integration, profile isolation, alt
         verifyDisplayedMilestones(cube, shorter.rows);
       }
 
-      // xcross-2lll Cách khác & restoreSlots stay strictly 2LLL with zero 1LLL/XX-Cross leakage
-      const xReq: LiveRequest = { ...xxReq, cfopProfile: 'xcross-2lll' };
+      // xcross-zbll Cách khác & restoreSlots never leak XX-Cross or non-ZBLL 1LLL
+      const xReq: LiveRequest = { ...xxReq, cfopProfile: 'xcross-zbll' };
       const builtX = buildLivePlanWithAlts(xReq);
       const altsX = buildLiveAlternatives(xReq, joinFullRunTurns(builtX.best), 5, builtX.pool);
       for (const rows of altsX) {
         verifySolved(cube, rows);
         expect(matchesCFOPProfile(rows, xReq)).toBe(true);
-        expect(rows.some(r => r.xxCross || (r.stage === 'oll' && r.oneLook))).toBe(false);
+        expect(rows.some(r => r.xxCross || (r.stage === 'oll' && r.oneLook && r.technique !== 'zbll'))).toBe(false);
       }
 
-      // Mid-solve recovery (restoreSlots) in xcross-2lll stays strictly 2LLL
+      // Mid-solve recovery (restoreSlots) in xcross-zbll stays strictly within xcross-zbll
       const afterCrossX = cube.clone().applyMoves(builtX.best[0]!.moves);
       const f2lAfter = recognizeF2L(afterCrossX.state, 0);
       const firstOpen = f2lAfter.slots.find(s => !s.solved);
@@ -342,14 +342,14 @@ describe('coach-xxcross-search: xxcross-1lll integration, profile isolation, alt
           state: broken.toString(),
           goal: 'pll',
           full: true,
-          cfopProfile: 'xcross-2lll',
+          cfopProfile: 'xcross-zbll',
           trainer: false,
           restoreSlots: f2lAfter.slots.filter(s => s.solved).map(s => s.id),
         };
         const restored = buildLivePlanWithAlts(restoreReq).best;
         verifySolved(broken, restored);
         expect(matchesCFOPProfile(restored, restoreReq)).toBe(true);
-        expect(restored.some(r => r.stage === 'oll' && r.oneLook)).toBe(false);
+        expect(restored.some(r => r.stage === 'oll' && r.oneLook && r.technique !== 'zbll')).toBe(false);
       }
     } finally {
       nowSpy.mockRestore();

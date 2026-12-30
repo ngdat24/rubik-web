@@ -4,40 +4,42 @@ import { recognizeF2L } from './f2l-recognition.js';
 import { recognizePLL } from './pll.js';
 import type { ProgressRecord } from './protocol.js';
 
-export type CFOPProfile = 'standard' | 'xcross-2lll' | 'xxcross-1lll';
-export const CFOP_PROFILES = ['standard', 'xcross-2lll', 'xxcross-1lll'] as const;
+export type CFOPProfile = 'standard' | 'xcross-zbll' | 'xxcross-1lll';
+export const CFOP_PROFILES = ['standard', 'xcross-zbll', 'xxcross-1lll'] as const;
 export const DEFAULT_CFOP_PROFILE: CFOPProfile = 'standard';
 
 export const CFOP_RUN_LESSON_ID = 'cfop-run';
 export const CFOP_XCROSS_LESSON_ID = 'cfop-run-xcross';
 export const CFOP_XXCROSS_LESSON_ID = 'cfop-run-xxcross';
 
-export function normalizeCFOPProfile(profile?: CFOPProfile): CFOPProfile {
-  return profile === 'xcross-2lll' || profile === 'xxcross-1lll' ? profile : 'standard';
+export function normalizeCFOPProfile(profile?: CFOPProfile | string): CFOPProfile {
+  if (profile === 'xcross-zbll' || profile === 'xcross-2lll') return 'xcross-zbll';
+  if (profile === 'xxcross-1lll') return 'xxcross-1lll';
+  return 'standard';
 }
 
 export function cfopLessonIdForProfile(profile: CFOPProfile): string {
-  if (profile === 'xcross-2lll') return CFOP_XCROSS_LESSON_ID;
+  if (profile === 'xcross-zbll') return CFOP_XCROSS_LESSON_ID;
   if (profile === 'xxcross-1lll') return CFOP_XXCROSS_LESSON_ID;
   return CFOP_RUN_LESSON_ID;
 }
 
 export function cfopProfileFromLessonId(lessonId?: string): CFOPProfile | undefined {
   if (lessonId === CFOP_RUN_LESSON_ID) return 'standard';
-  if (lessonId === CFOP_XCROSS_LESSON_ID) return 'xcross-2lll';
+  if (lessonId === CFOP_XCROSS_LESSON_ID) return 'xcross-zbll';
   if (lessonId === CFOP_XXCROSS_LESSON_ID) return 'xxcross-1lll';
   return undefined;
 }
 
 export function cfopQueryParamForProfile(profile: CFOPProfile): string {
-  if (profile === 'xcross-2lll') return 'cfop-xcross';
+  if (profile === 'xcross-zbll') return 'cfop-xcross';
   if (profile === 'xxcross-1lll') return 'cfop-xxcross';
   return 'cfop';
 }
 
 export function cfopProfileFromQueryParam(raw: string | null): CFOPProfile | undefined {
   if (raw === 'cfop') return 'standard';
-  if (raw === 'cfop-xcross') return 'xcross-2lll';
+  if (raw === 'cfop-xcross') return 'xcross-zbll';
   if (raw === 'cfop-xxcross') return 'xxcross-1lll';
   return undefined;
 }

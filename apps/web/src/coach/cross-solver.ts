@@ -765,6 +765,25 @@ function getXXCrossTables(targetCross: number[], cTarget: number[], eTarget: num
 }
 
 /**
+ * Verify on a real Cube that `moves` is a genuine simultaneous X-Cross (exactly 1 pair):
+ * - Cross is NOT solved at any proper prefix `0..moves.length - 2` (never concatenates Cross + F2L!),
+ * - After the final move, Cross IS solved AND exactly 1 F2L pair is solved.
+ */
+export function isGenuineSimultaneousXCross(cube: Cube, moves: readonly string[]): boolean {
+  if (!moves.length) return false;
+  const cf = faceFor(cube, 0);
+  if (crossSolved(cube.state, cf)) return false;
+  const probe = cube.clone();
+  for (let i = 0; i < moves.length; i++) {
+    probe.applyMove(moves[i]!);
+    const solvedCross = crossSolved(probe.state, cf);
+    if (i < moves.length - 1 && solvedCross) return false;
+  }
+  const rec = recognizeF2L(probe.state, 0);
+  return rec.crossSolved && rec.solvedCount === 1;
+}
+
+/**
  * Verify on a real Cube that `moves` is a genuine simultaneous XX-Cross:
  * - Cross is NOT solved at any proper prefix `0..moves.length - 2` (never concatenates Cross + F2L!),
  * - After the final move, Cross IS solved AND at least 2 F2L pairs are solved.
