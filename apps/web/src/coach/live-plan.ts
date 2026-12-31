@@ -597,7 +597,7 @@ export function buildLivePlanWithAlts(
       } else if (profile === 'xxcross-1lll') {
         // 1. Directed blockbuilding + D-offset-aware unified beam + reverse MITM for genuine simultaneous XX-Cross (<= 12 moves)
         const xxBudget = options?.fastBeam ? 16 : 40;
-        const xxMinNodes = options?.fastBeam ? 8000 : 18000;
+        const xxMinNodes = options?.fastBeam ? 10000 : 26000;
         for (const cand of findXXCrossPlans(cube, { maxMoves: 12, budgetMs: xxBudget, minNodes: xxMinNodes, maxResults: 12 })) {
           const key = cand.moves.join(' ');
           if (seenCross.has(key) || cand.solvedPairs < 2) continue;
@@ -646,7 +646,10 @@ export function buildLivePlanWithAlts(
     : (request.full ? [7, 28, 38, 60] : [4, 18, 22, 22]);
 
   for (let solved = 0; solved < 4; solved++) {
-    const capWidth = beamWidths[solved]!;
+    const capWidth =
+      profile === 'xxcross-1lll' && solved === 3 && request.full && !options?.fastBeam
+        ? 80
+        : beamWidths[solved]!;
     const allLayer = [...layers[solved]!.values()]
       .filter(st => st.cost < bestCost + (
         profile === 'xxcross-1lll' && st.rows[0]?.xxCross
@@ -658,13 +661,13 @@ export function buildLivePlanWithAlts(
       .sort((a, b) => a.score - b.score || a.cost - b.cost);
     let states: BeamState[];
     if (profile === 'xxcross-1lll' && solved >= 2 && allLayer.length > capWidth) {
-      // Reserve up to 62% of the beam for genuine XX-Cross branches (preserving diversity across
-      // distinct XX-Cross starts!) while keeping 38% for strong X-Cross/Cross fallbacks.
-      const xxCap = Math.ceil(capWidth * 0.62);
+      // Reserve up to 72% of the beam for genuine XX-Cross branches (preserving diversity across
+      // distinct XX-Cross starts!) while keeping 28% for strong X-Cross/Cross fallbacks.
+      const xxCap = Math.ceil(capWidth * 0.72);
       const allXX = allLayer.filter(st => Boolean(st.rows[0]?.xxCross));
       const xxStates: BeamState[] = [];
       const seenHead = new Map<string, number>();
-      const perHeadCap = solved === 2 ? 2 : Math.ceil(xxCap * 0.45);
+      const perHeadCap = solved === 2 ? 2 : Math.ceil(xxCap * 0.35);
       for (const st of allXX) {
         if (xxStates.length >= xxCap) break;
         const hk = st.rows[0]!.moves.join(' ');

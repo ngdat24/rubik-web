@@ -69,7 +69,17 @@ it('compares first pairs for CFOP and combines shared turns without changing the
   const before = raw.flatMap(row=>row.moves);
   const joined = joinFullRunTurns(raw);
   const moves = joined.flatMap(row=>row.moves);
-  expect(moves).toEqual(simplify(before));
+  // joinFullRunTurns intentionally preserves XX-Cross / preserveBoundary and 1LLL / preserveStart
+  // milestone boundaries while combining all non-protected stage turns (e.g. F2L -> F2L).
+  expect(simplify(moves)).toEqual(simplify(before));
+  expect(moves.length).toBeLessThanOrEqual(before.length);
+  for (let i = 0; i < joined.length - 1; i++) {
+    const a = joined[i]!, b = joined[i + 1]!;
+    const protectedBoundary = Boolean(a.xxCross || a.preserveBoundary || b.oneLook || b.preserveStart);
+    if (!protectedBoundary) {
+      expect(a.moves.at(-1)![0]).not.toBe(b.moves[0]![0]);
+    }
+  }
   expect(raw.flatMap(row=>row.moves)).toEqual(before);
   expect(joined.every(r=>r.moves.length>0)).toBe(true);
   expect(cube.applyMoves(moves).isSolved()).toBe(true);
