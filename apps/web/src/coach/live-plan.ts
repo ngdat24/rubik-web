@@ -557,6 +557,7 @@ export function buildLivePlanWithAlts(
   };
 
   // Seed layer 0..3 with Cross / X-Cross / XX-Cross starts according to the active CFOP profile.
+  let xxSeedCount = 0;
   const cross = route[0]?.stage === 'cross' ? route[0] : undefined;
   if (cross) {
     const after = cube.clone().applyMoves(cross.moves);
@@ -602,6 +603,7 @@ export function buildLivePlanWithAlts(
           const key = cand.moves.join(' ');
           if (seenCross.has(key) || cand.solvedPairs < 2) continue;
           seenCross.add(key);
+          xxSeedCount++;
           const row: PlanRow = {
             stage: 'cross',
             moves: cand.moves,
@@ -645,10 +647,19 @@ export function buildLivePlanWithAlts(
     ? (request.full ? [4, 14, 18, 26] : [3, 10, 12, 14])
     : (request.full ? [7, 28, 38, 60] : [4, 18, 22, 22]);
 
+  const hasStrongXX = profile === 'xxcross-1lll' && request.full && !options?.fastBeam && xxSeedCount >= 3;
   for (let solved = 0; solved < 4; solved++) {
     const capWidth =
-      profile === 'xxcross-1lll' && solved === 3 && request.full && !options?.fastBeam
-        ? 80
+      profile === 'xxcross-1lll' && request.full && !options?.fastBeam
+        ? (solved === 0 && hasStrongXX
+            ? 2
+            : solved === 1 && hasStrongXX
+              ? 8
+              : solved === 2 && hasStrongXX
+                ? 32
+                : solved === 3
+                  ? 64
+                  : beamWidths[solved]!)
         : beamWidths[solved]!;
     const allLayer = [...layers[solved]!.values()]
       .filter(st => st.cost < bestCost + (
@@ -661,13 +672,21 @@ export function buildLivePlanWithAlts(
       .sort((a, b) => a.score - b.score || a.cost - b.cost);
     let states: BeamState[];
     if (profile === 'xxcross-1lll' && solved >= 2 && allLayer.length > capWidth) {
-      // Reserve up to 72% of the beam for genuine XX-Cross branches (preserving diversity across
-      // distinct XX-Cross starts!) while keeping 28% for strong X-Cross/Cross fallbacks.
-      const xxCap = Math.ceil(capWidth * 0.72);
+      // Reserve ~75-84% of the beam for genuine XX-Cross branches (preserving diversity across
+      // distinct XX-Cross starts!) while keeping competitive X-Cross/Cross fallbacks.
+      const xxCap = solved === 2 ? Math.ceil(capWidth * 0.75) : Math.ceil(capWidth * 0.84);
       const allXX = allLayer.filter(st => Boolean(st.rows[0]?.xxCross));
+      if (solved === 3 && allXX.length > xxCap) {
+        // Slightly favor branches descending from shorter XX-Cross starts so a compact 8-9 move XX-Cross
+        // retains its deeper 8-9 move F2L #3 branches (which often lead to LL skips / shorter 1LLL).
+        allXX.sort((a, b) =>
+          (a.score + 0.35 * a.rows[0]!.moves.length) - (b.score + 0.35 * b.rows[0]!.moves.length) ||
+          a.cost - b.cost,
+        );
+      }
       const xxStates: BeamState[] = [];
       const seenHead = new Map<string, number>();
-      const perHeadCap = solved === 2 ? 2 : Math.ceil(xxCap * 0.35);
+      const perHeadCap = solved === 2 ? 2 : Math.ceil(xxCap * 0.44);
       for (const st of allXX) {
         if (xxStates.length >= xxCap) break;
         const hk = st.rows[0]!.moves.join(' ');
@@ -694,7 +713,8 @@ export function buildLivePlanWithAlts(
       states = allLayer.slice(0, capWidth);
     }
 
-    for (const st of states) {
+    for (let stIdx = 0; stIdx < states.length; stIdx++) {
+      const st = states[stIdx]!;
       const isXXBranch = profile === 'xxcross-1lll' && Boolean(st.rows[0]?.xxCross);
       const isXBranchZBLL = profile === 'xcross-zbll' && Boolean(st.rows[0]?.xCross && !st.rows[0]?.xxCross);
       const branchCap = bestCost + (isXXBranch ? 4 : isXBranchZBLL ? 2 : 0);

@@ -383,20 +383,27 @@ export function findWinterVariationCandidates(
   };
 
   const frontCenter = cube.state[frontFace * 9 + 4]!;
-  // True Winter Variation requires the last pair already paired on U (`top_paired`)
-  // and all 3 remaining top-layer edges already oriented (the 4th U edge belongs to the F2L pair).
-  const isTrueWV = pair.caseType === 'top_paired' &&
-    recognizeOLL(cube.state, position.crossColor, frontCenter).edgeOrientedCount === 3;
+  let trueWVCached: boolean | undefined;
+  const getIsTrueWV = () => {
+    if (trueWVCached === undefined) {
+      // True Winter Variation requires the last pair already paired on U (`top_paired`)
+      // and all 3 remaining top-layer edges already oriented (the 4th U edge belongs to the F2L pair).
+      trueWVCached = pair.caseType === 'top_paired' &&
+        recognizeOLL(cube.state, position.crossColor, frontCenter).edgeOrientedCount === 3;
+    }
+    return trueWVCached;
+  };
 
   const results: LastSlotOLLSkip[] = [];
   const seen = new Set<string>();
+  const probe = cube.clone();
 
   for (let u = 0; u < 4; u++) {
-    const setup = topTurn(topName, u);
-    const probe = u === 0 ? cube : cube.clone().applyMoves(setup);
+    if (u > 0) probe.applyMove(topName);
     const sig = canonicalSignature(probe, topFace, frontFace, rightFace);
     const entry = table.get(sig);
     if (!entry) continue;
+    const setup = topTurn(topName, u);
     const mapped = entry.moves.map(m => viewMove(m, frame));
     const moves = simplify([...setup, ...mapped]);
     if (!moves.length) continue;
@@ -411,7 +418,7 @@ export function findWinterVariationCandidates(
     if (!afterOLL.ollSolved) continue;
 
     seen.add(key);
-    results.push({ moves, name: entry.name, technique: isTrueWV ? 'wv' : 'ollSkip' });
+    results.push({ moves, name: entry.name, technique: getIsTrueWV() ? 'wv' : 'ollSkip' });
   }
 
   void bottomName;

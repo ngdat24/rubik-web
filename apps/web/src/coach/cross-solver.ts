@@ -650,6 +650,8 @@ interface CanonicalXXTables {
   revValPath: Uint32Array;
   /** 1.06 MB 1-bit prefilter indexed by edgeKey4: rejects 99.6% of non-matching states in O(1). */
   ekBits: Uint8Array;
+  /** 77 KB 1-bit prefilter indexed by (skip, edgeKey3) for O(1) full depth-4 rev3E1P probing. */
+  e3Bits: Uint8Array;
   /** Compact depth-3 reverse 3-edges + 1-pair table (packed uint32 paths, zero string allocations). */
   rev3E1P: Map<number, (Map<number, number> | undefined)[]>[];
   /** Compact depth-3 reverse 2x2x2 block table per slot (packed uint32 paths). */
@@ -784,7 +786,11 @@ function getCanonicalXXTables(): CanonicalXXTables {
 
   const rev3E1P: Map<number, (Map<number, number> | undefined)[]>[] = Array.from({ length: 4 }, () => new Map());
   const rev2E1P: Map<number, Map<number, number>>[] = Array.from({ length: 4 }, () => new Map());
+  const E3_STRIDE = ((54 * 54 * 54) + 7) >>> 3; // 19,683 bytes per skip (~77 KB total, L2-resident)
+  const e3Bits = new Uint8Array(4 * E3_STRIDE);
   const rec3 = (skip: number, k3: number, a: number, pkA: number, pack: number) => {
+    const bitIdx = skip * E3_STRIDE + (k3 >>> 3);
+    e3Bits[bitIdx] = (e3Bits[bitIdx] ?? 0) | (1 << (k3 & 7));
     let arr = rev3E1P[skip]!.get(k3);
     if (!arr) {
       arr = [undefined, undefined, undefined, undefined];
@@ -909,6 +915,7 @@ function getCanonicalXXTables(): CanonicalXXTables {
     revKLo,
     revValPath,
     ekBits,
+    e3Bits,
     rev3E1P,
     rev2E1P,
     holds: buildHoldCanonicalMaps(),
@@ -1052,9 +1059,11 @@ export function findXXCrossPlans(
     revKLo,
     revValPath,
     ekBits,
+    e3Bits,
     rev3E1P,
     rev2E1P,
   } = tables;
+  const E3_STRIDE = ((54 * 54 * 54) + 7) >>> 3;
 
   const deadline = performance.now() + budgetMs;
 
@@ -1221,7 +1230,7 @@ export function findXXCrossPlans(
         if (e3d > maxE) maxE = e3d;
         lb0 = maxE > b2 ? maxE : b2;
       }
-      const sc = curLen + (k === 0 ? 0 : 0.75) + 0.85 * eSum + 1.15 * b1 + 1.25 * b2 + 0.12 * b3;
+      const sc = curLen + (k === 0 ? 0 : b1 === 0 ? 0.35 : 0.65) + 0.85 * eSum + 1.15 * b1 + 1.25 * b2 + 0.12 * b3;
       if (sc < bestSc) {
         bestSc = sc;
         bestBk = PAIR_INDEX_OF[i1]![i2]!;
@@ -1265,6 +1274,24 @@ export function findXXCrossPlans(
     for (let i = 6; i < len; i++) out[i] = (pHi >>> ((i - 6) * 5)) & 31;
   };
 
+  // Exact collision-free 49-bit integer key covering all 4 Cross edges + BOTH target slots (pkA, pkB) + pair bucket:
+  // 54^4 * 2916 * 2916 * 6 = 4.34e14 << Number.MAX_SAFE_INTEGER (9.007e15).
+  const beamStateKey = (
+    ek: number,
+    pk0: number,
+    pk1: number,
+    pk2: number,
+    pk3: number,
+    bk: number,
+  ): number => {
+    const pair = SLOT_PAIRS[bk]!;
+    const a = pair[0]!;
+    const b = pair[1]!;
+    const pkA = a === 0 ? pk0 : a === 1 ? pk1 : a === 2 ? pk2 : pk3;
+    const pkB = b === 0 ? pk0 : b === 1 ? pk1 : b === 2 ? pk2 : pk3;
+    return ((ek * 2916 + pkA) * 2916 + pkB) * 6 + bk;
+  };
+
   const pushSeedIdx = (arr: Uint8Array, len: number, maxLen: number) => {
     if (len < 1 || len > Math.min(maxLen, maxPrefixLen)) return;
     let s0 = ce0[0]!, s1 = ce0[1]!, s2 = ce0[2]!, s3 = ce0[3]!;
@@ -1281,14 +1308,16 @@ export function findXXCrossPlans(
       }
     }
     const ek = edgeKey4(s0, s1, s2, s3);
+    const pk0 = sc0 * 54 + se0;
+    const pk1 = sc1 * 54 + se1;
+    const pk2 = sc2 * 54 + se2;
+    const pk3 = sc3 * 54 + se3;
     if ((ekBits[ek >>> 3]! & (1 << (ek & 7))) !== 0) {
-      probeRev4(ek, sc0 * 54 + se0, sc1 * 54 + se1, sc2 * 54 + se2, sc3 * 54 + se3, arr, len, -1);
+      probeRev4(ek, pk0, pk1, pk2, pk3, arr, len, -1);
     }
     evalState(s0, s1, s2, s3, sc0, sc1, sc2, sc3, se0, se1, se2, se3, len);
     if (evLB > maxMoves - len) return;
-    const a = SLOT_PAIRS[evBucket]![0]!;
-    const pkA = a === 0 ? sc0 * 54 + se0 : a === 1 ? sc1 * 54 + se1 : a === 2 ? sc2 * 54 + se2 : sc3 * 54 + se3;
-    const dKey = (ek * 2916 + pkA) * 6 + evBucket;
+    const dKey = beamStateKey(ek, pk0, pk1, pk2, pk3, evBucket);
     const layer = layers[len]!;
     const prev = layer.get(dKey);
     if (!prev || evScore < prev.sc) {
@@ -1390,15 +1419,16 @@ export function findXXCrossPlans(
     if (d < 3) s1N[d + 1] = nLen;
   }
 
-  // Stage 1b: Depth-4 leaf probe against depth-4 `revXX4` (4+4 depth search),
-  // plus depth-3 free-blockbuilding beam seeding across all 4 D-offsets (only when `maxPrefixLen >= 3`,
-  // i.e. `maxMoves >= 7`) and depth-4 `rev3E1P` probing (7-move 3E1P blocks when `maxPrefixLen >= 7`).
+  // Stage 1b: Full depth-4 leaf probe against depth-4 `revXX4` (4+4 depth search) AND O(1) L2-bitset
+  // full depth-4 `rev3E1P` probing (recovers ALL 7-move 3E1P open-edge blocks when `maxPrefixLen >= 7`),
+  // plus depth-3 free-blockbuilding beam seeding across all 4 D-offsets (only when `maxPrefixLen >= 3`).
   {
     const d3S = s1S[3]!;
     const d3P = s1P[3]!;
     const d3L = s1L[3]!;
     const d3N = s1N[3]!;
     const canSeedLayer3 = maxPrefixLen >= 3;
+    const probeDepth4_3E1P = maxPrefixLen >= 7;
     const d3Scored: { i: number; sc: number; bk: number }[] = [];
 
     for (let i = 0; i < d3N; i++) {
@@ -1426,10 +1456,55 @@ export function findXXCrossPlans(
         const perm = turnPermsU8[ti]!;
         const ns0 = perm[s0]!, ns1 = perm[s1]!, ns2 = perm[s2]!, ns3 = perm[s3]!;
         const ek = edgeKey4(ns0, ns1, ns2, ns3);
-        if ((ekBits[ek >>> 3]! & (1 << (ek & 7))) !== 0) {
+        const hitXX = (ekBits[ek >>> 3]! & (1 << (ek & 7))) !== 0;
+
+        if (hitXX) {
           const nc0 = perm[sc0]!, nc1 = perm[sc1]!, nc2 = perm[sc2]!, nc3 = perm[sc3]!;
           const ne0 = perm[se0]!, ne1 = perm[se1]!, ne2 = perm[se2]!, ne3 = perm[se3]!;
           probeRev4(ek, nc0 * 54 + ne0, nc1 * 54 + ne1, nc2 * 54 + ne2, nc3 * 54 + ne3, tmpFwd, 3, ti);
+        }
+
+        if (probeDepth4_3E1P && ek !== goalKey) {
+          // O(1) L2-resident 77 KB bitset check rejects ~98% of depth-4 leaves without any Map lookup!
+          const k3_0 = (ns1 * 54 + ns2) * 54 + ns3;
+          const k3_1 = (ns0 * 54 + ns2) * 54 + ns3;
+          const k3_2 = (ns0 * 54 + ns1) * 54 + ns3;
+          const k3_3 = (ns0 * 54 + ns1) * 54 + ns2;
+          const h0 = (e3Bits[k3_0 >>> 3]! & (1 << (k3_0 & 7))) !== 0;
+          const h1 = (e3Bits[E3_STRIDE + (k3_1 >>> 3)]! & (1 << (k3_1 & 7))) !== 0;
+          const h2 = (e3Bits[2 * E3_STRIDE + (k3_2 >>> 3)]! & (1 << (k3_2 & 7))) !== 0;
+          const h3 = (e3Bits[3 * E3_STRIDE + (k3_3 >>> 3)]! & (1 << (k3_3 & 7))) !== 0;
+          if (h0 || h1 || h2 || h3) {
+            const pk0 = perm[sc0]! * 54 + perm[se0]!;
+            const pk1 = perm[sc1]! * 54 + perm[se1]!;
+            const pk2 = perm[sc2]! * 54 + perm[se2]!;
+            const pk3 = perm[sc3]! * 54 + perm[se3]!;
+            const checkSkip = (skip: number, k3: number) => {
+              const sub = rev3E1P[skip]!.get(k3);
+              if (!sub) return;
+              let pack: number | undefined;
+              if ((pack = sub[0]?.get(pk0)) !== undefined && 4 + (pack & 7) <= 7) {
+                const sLen = combineSimplifyIdx(tmpFwd, 3, ti, pack, simpBuf);
+                if (sLen > 0 && sLen <= 7) pushSeedIdx(simpBuf, sLen, 7);
+              }
+              if ((pack = sub[1]?.get(pk1)) !== undefined && 4 + (pack & 7) <= 7) {
+                const sLen = combineSimplifyIdx(tmpFwd, 3, ti, pack, simpBuf);
+                if (sLen > 0 && sLen <= 7) pushSeedIdx(simpBuf, sLen, 7);
+              }
+              if ((pack = sub[2]?.get(pk2)) !== undefined && 4 + (pack & 7) <= 7) {
+                const sLen = combineSimplifyIdx(tmpFwd, 3, ti, pack, simpBuf);
+                if (sLen > 0 && sLen <= 7) pushSeedIdx(simpBuf, sLen, 7);
+              }
+              if ((pack = sub[3]?.get(pk3)) !== undefined && 4 + (pack & 7) <= 7) {
+                const sLen = combineSimplifyIdx(tmpFwd, 3, ti, pack, simpBuf);
+                if (sLen > 0 && sLen <= 7) pushSeedIdx(simpBuf, sLen, 7);
+              }
+            };
+            if (h0) checkSkip(0, k3_0);
+            if (h1) checkSkip(1, k3_1);
+            if (h2) checkSkip(2, k3_2);
+            if (h3) checkSkip(3, k3_3);
+          }
         }
       }
     }
@@ -1438,7 +1513,7 @@ export function findXXCrossPlans(
       const layer3 = layers[3]!;
       d3Scored.sort((a, b) => a.sc - b.sc);
       const bCnt = new Int32Array(6);
-      const topD3: number[] = [];
+      let seededCount = 0;
       const d3Cap = maxMoves >= 11 ? 210 : 120;
       const d3PerBucket = Math.ceil(d3Cap / 6);
 
@@ -1446,15 +1521,13 @@ export function findXXCrossPlans(
         const item = d3Scored[k]!;
         if (bCnt[item.bk]! >= d3PerBucket) continue;
         bCnt[item.bk] = (bCnt[item.bk] ?? 0) + 1;
-        topD3.push(item.i);
+        seededCount++;
         const off = item.i * 12;
         const s0 = d3S[off]!, s1 = d3S[off + 1]!, s2 = d3S[off + 2]!, s3 = d3S[off + 3]!;
         const sc0 = d3S[off + 4]!, sc1 = d3S[off + 5]!, sc2 = d3S[off + 6]!, sc3 = d3S[off + 7]!;
         const se0 = d3S[off + 8]!, se1 = d3S[off + 9]!, se2 = d3S[off + 10]!, se3 = d3S[off + 11]!;
         const ek = edgeKey4(s0, s1, s2, s3);
-        const a = SLOT_PAIRS[item.bk]![0]!;
-        const pkA = a === 0 ? sc0 * 54 + se0 : a === 1 ? sc1 * 54 + se1 : a === 2 ? sc2 * 54 + se2 : sc3 * 54 + se3;
-        const dKey = (ek * 2916 + pkA) * 6 + item.bk;
+        const dKey = beamStateKey(ek, sc0 * 54 + se0, sc1 * 54 + se1, sc2 * 54 + se2, sc3 * 54 + se3, item.bk);
         const prev = layer3.get(dKey);
         if (!prev || item.sc < prev.sc) {
           const pOff = item.i * 3;
@@ -1468,143 +1541,118 @@ export function findXXCrossPlans(
             bk: item.bk,
           });
         }
-        if (topD3.length >= d3Cap) break;
-      }
-
-      // Probe top depth-3 states at depth 4 against rev3E1P -> unlocks 7-move open-edge 3E1P blocks!
-      if (maxPrefixLen >= 7) {
-        for (let idx = 0; idx < topD3.length; idx++) {
-          const i = topD3[idx]!;
-          const off = i * 12;
-          const s0 = d3S[off]!, s1 = d3S[off + 1]!, s2 = d3S[off + 2]!, s3 = d3S[off + 3]!;
-          const sc0 = d3S[off + 4]!, sc1 = d3S[off + 5]!, sc2 = d3S[off + 6]!, sc3 = d3S[off + 7]!;
-          const se0 = d3S[off + 8]!, se1 = d3S[off + 9]!, se2 = d3S[off + 10]!, se3 = d3S[off + 11]!;
-          const lf = d3L[i]!;
-          const pOff = i * 3;
-          tmpFwd[0] = d3P[pOff]!;
-          tmpFwd[1] = d3P[pOff + 1]!;
-          tmpFwd[2] = d3P[pOff + 2]!;
-          for (let ti = 0; ti < 18; ti++) {
-            const tf = turnFaceOf[ti]!;
-            if (tf === lf) continue;
-            if (lf >= 0 && tf === opposite(lf) && tf < lf) continue;
-            const perm = turnPermsU8[ti]!;
-            const ns0 = perm[s0]!, ns1 = perm[s1]!, ns2 = perm[s2]!, ns3 = perm[s3]!;
-            for (let skip = 0; skip < 4; skip++) {
-              const sub = rev3E1P[skip]!.get(edgeKey3(skip, ns0, ns1, ns2, ns3));
-              if (!sub) continue;
-              const pks = [
-                perm[sc0]! * 54 + perm[se0]!,
-                perm[sc1]! * 54 + perm[se1]!,
-                perm[sc2]! * 54 + perm[se2]!,
-                perm[sc3]! * 54 + perm[se3]!,
-              ];
-              for (let a = 0; a < 4; a++) {
-                const pack = sub[a]?.get(pks[a]!);
-                if (pack !== undefined && 4 + (pack & 7) <= 7) {
-                  const sLen = combineSimplifyIdx(tmpFwd, 3, ti, pack, simpBuf);
-                  if (sLen > 0 && sLen <= 7) pushSeedIdx(simpBuf, sLen, 7);
-                }
-              }
-            }
-          }
-        }
+        if (seededCount >= d3Cap) break;
       }
     }
   }
 
   // Stage 2: Unified length-ordered D-offset-aware multi-pair beam across len = 1..maxPrefixLen (8)
-  // meeting flat depth-4 revXX4 (8 + 4 = 12 moves).
-  for (let len = 1; len <= maxPrefixLen; len++) {
-    const layer = layers[len]!;
-    if (!layer.size) continue;
-    if (nodes >= minNodes && performance.now() >= deadline) break;
-    if (foundXX.size >= 14 && foundMasks.size >= 4 && len + 1 > bestXXLen) break;
-    if (foundXX.size >= 8 && foundMasks.size >= 3 && len + 2 > bestXXLen) break;
+  // meeting flat depth-4 revXX4 (8 + 4 = 12 moves), plus conditional deep rescue ONLY when 0 XX-Crosses found.
+  const expandBeam = (wEmpty: number, wFound: number, passDeadline: number, passMinNodes: number, skipSet?: Set<BeamNode>) => {
+    for (let len = 1; len <= maxPrefixLen; len++) {
+      const layer = layers[len]!;
+      if (!layer.size) continue;
+      if (nodes >= passMinNodes && performance.now() >= passDeadline) break;
+      if (foundXX.size >= 16 && foundMasks.size >= 4 && len + 1 > bestXXLen) break;
+      if (foundXX.size >= 10 && foundMasks.size >= 3 && len + 2 > bestXXLen) break;
 
-    const sorted = [...layer.values()].sort((a, b) => a.sc - b.sc);
-    const layerWidth = maxMoves >= 11 ? (foundXX.size === 0 ? 270 : 190) : 140;
-    const maxPerBucket = Math.ceil(layerWidth / 4);
-    const picked: BeamNode[] = [];
-    const pCnt = new Int32Array(6);
-    for (const st of sorted) {
-      if (picked.length >= layerWidth) break;
-      if (pCnt[st.bk]! >= maxPerBucket && sorted.length > layerWidth) continue;
-      pCnt[st.bk] = (pCnt[st.bk] ?? 0) + 1;
-      picked.push(st);
-    }
-    if (picked.length < Math.min(layerWidth, sorted.length)) {
-      const pickedSet = new Set(picked);
+      const nextLen = len + 1;
+      const isLeaf = nextLen === maxPrefixLen;
+      const nextLayer = nextLen <= maxPrefixLen ? layers[nextLen]! : undefined;
+      const remAfterNext = maxMoves - nextLen;
+      if (!nextLayer) continue;
+
+      const sorted = [...layer.values()].sort((a, b) => a.sc - b.sc);
+      // Leaf layer (`nextLen === maxPrefixLen`) skips evalState & nextLayer writes (~10x faster per node),
+      // so we can scan wider for free to recover deep 12-move XX-Crosses (e.g. 7-move 3E1P + 1 + 4 revXX4).
+      const layerWidth = maxMoves >= 11
+        ? (isLeaf ? (foundXX.size === 0 ? 440 : 380) : (foundXX.size === 0 ? wEmpty : wFound))
+        : (isLeaf ? 220 : 140);
+      const maxPerBucket = Math.ceil(layerWidth / 4);
+      const picked: BeamNode[] = [];
+      const pCnt = new Int32Array(6);
       for (const st of sorted) {
         if (picked.length >= layerWidth) break;
-        if (!pickedSet.has(st)) picked.push(st);
+        if (skipSet && skipSet.has(st)) continue;
+        if (pCnt[st.bk]! >= maxPerBucket && sorted.length > layerWidth) continue;
+        pCnt[st.bk] = (pCnt[st.bk] ?? 0) + 1;
+        picked.push(st);
       }
-    }
-
-    const nextLen = len + 1;
-    const isLeaf = nextLen === maxPrefixLen;
-    const nextLayer = nextLen <= maxPrefixLen ? layers[nextLen]! : undefined;
-    const remAfterNext = maxMoves - nextLen;
-    if (!nextLayer) continue;
-
-    for (let pi = 0; pi < picked.length; pi++) {
-      if ((pi & 15) === 0 && nodes >= minNodes && performance.now() >= deadline) break;
-      const st = picked[pi]!;
-      const { s0, s1, s2, s3, sc0, sc1, sc2, sc3, se0, se1, se2, se3, pLo, pHi, lf } = st;
-      unpackBeamPath(pLo, pHi, len, tmpFwd);
-
-      for (let ti = 0; ti < 18; ti++) {
-        const tf = turnFaceOf[ti]!;
-        if (tf === lf) continue;
-        if (lf >= 0 && tf === opposite(lf) && tf < lf) continue;
-        nodes++;
-        const perm = turnPermsU8[ti]!;
-        const ns0 = perm[s0]!, ns1 = perm[s1]!, ns2 = perm[s2]!, ns3 = perm[s3]!;
-        const ek = edgeKey4(ns0, ns1, ns2, ns3);
-        if (ek === goalKey) {
-          const nc0 = perm[sc0]!, nc1 = perm[sc1]!, nc2 = perm[sc2]!, nc3 = perm[sc3]!;
-          const ne0 = perm[se0]!, ne1 = perm[se1]!, ne2 = perm[se2]!, ne3 = perm[se3]!;
-          const cnt =
-            Number(nc0 === cTarget[0] && ne0 === eTarget[0]) +
-            Number(nc1 === cTarget[1] && ne1 === eTarget[1]) +
-            Number(nc2 === cTarget[2] && ne2 === eTarget[2]) +
-            Number(nc3 === cTarget[3] && ne3 === eTarget[3]);
-          if (cnt >= 2) recordXXIdx(simpBuf, combineSimplifyIdx(tmpFwd, len, ti, 0, simpBuf));
-          continue;
-        }
-
-        if ((ekBits[ek >>> 3]! & (1 << (ek & 7))) !== 0) {
-          const nc0 = perm[sc0]!, nc1 = perm[sc1]!, nc2 = perm[sc2]!, nc3 = perm[sc3]!;
-          const ne0 = perm[se0]!, ne1 = perm[se1]!, ne2 = perm[se2]!, ne3 = perm[se3]!;
-          probeRev4(ek, nc0 * 54 + ne0, nc1 * 54 + ne1, nc2 * 54 + ne2, nc3 * 54 + ne3, tmpFwd, len, ti);
-        }
-        if (isLeaf) continue;
-
-        const nc0 = perm[sc0]!, nc1 = perm[sc1]!, nc2 = perm[sc2]!, nc3 = perm[sc3]!;
-        const ne0 = perm[se0]!, ne1 = perm[se1]!, ne2 = perm[se2]!, ne3 = perm[se3]!;
-        evalState(ns0, ns1, ns2, ns3, nc0, nc1, nc2, nc3, ne0, ne1, ne2, ne3, nextLen);
-        if (evLB > remAfterNext) continue;
-
-        const a = SLOT_PAIRS[evBucket]![0]!;
-        const pkA = a === 0 ? nc0 * 54 + ne0 : a === 1 ? nc1 * 54 + ne1 : a === 2 ? nc2 * 54 + ne2 : nc3 * 54 + ne3;
-        const dKey = (ek * 2916 + pkA) * 6 + evBucket;
-        const prev = nextLayer.get(dKey);
-        if (!prev || evScore < prev.sc) {
-          const nextLo = len < 6 ? (pLo | (ti << (len * 5))) : pLo;
-          const nextHi = len >= 6 ? (pHi | (ti << ((len - 6) * 5))) : pHi;
-          nextLayer.set(dKey, {
-            s0: ns0, s1: ns1, s2: ns2, s3: ns3,
-            sc0: nc0, sc1: nc1, sc2: nc2, sc3: nc3,
-            se0: ne0, se1: ne1, se2: ne2, se3: ne3,
-            pLo: nextLo,
-            pHi: nextHi,
-            lf: tf,
-            sc: evScore,
-            bk: evBucket,
-          });
+      if (picked.length < Math.min(layerWidth, sorted.length)) {
+        const pickedSet = new Set(picked);
+        for (const st of sorted) {
+          if (picked.length >= layerWidth) break;
+          if (skipSet && skipSet.has(st)) continue;
+          if (!pickedSet.has(st)) picked.push(st);
         }
       }
+
+      for (let pi = 0; pi < picked.length; pi++) {
+        if ((pi & 15) === 0 && nodes >= passMinNodes && performance.now() >= passDeadline) break;
+        const st = picked[pi]!;
+        if (skipSet) skipSet.add(st);
+        const { s0, s1, s2, s3, sc0, sc1, sc2, sc3, se0, se1, se2, se3, pLo, pHi, lf } = st;
+        unpackBeamPath(pLo, pHi, len, tmpFwd);
+
+        for (let ti = 0; ti < 18; ti++) {
+          const tf = turnFaceOf[ti]!;
+          if (tf === lf) continue;
+          if (lf >= 0 && tf === opposite(lf) && tf < lf) continue;
+          nodes++;
+          const perm = turnPermsU8[ti]!;
+          const ns0 = perm[s0]!, ns1 = perm[s1]!, ns2 = perm[s2]!, ns3 = perm[s3]!;
+          const ek = edgeKey4(ns0, ns1, ns2, ns3);
+          if (ek === goalKey) {
+            const nc0 = perm[sc0]!, nc1 = perm[sc1]!, nc2 = perm[sc2]!, nc3 = perm[sc3]!;
+            const ne0 = perm[se0]!, ne1 = perm[se1]!, ne2 = perm[se2]!, ne3 = perm[se3]!;
+            const cnt =
+              Number(nc0 === cTarget[0] && ne0 === eTarget[0]) +
+              Number(nc1 === cTarget[1] && ne1 === eTarget[1]) +
+              Number(nc2 === cTarget[2] && ne2 === eTarget[2]) +
+              Number(nc3 === cTarget[3] && ne3 === eTarget[3]);
+            if (cnt >= 2) recordXXIdx(simpBuf, combineSimplifyIdx(tmpFwd, len, ti, 0, simpBuf));
+            continue;
+          }
+
+          if ((ekBits[ek >>> 3]! & (1 << (ek & 7))) !== 0) {
+            const nc0 = perm[sc0]!, nc1 = perm[sc1]!, nc2 = perm[sc2]!, nc3 = perm[sc3]!;
+            const ne0 = perm[se0]!, ne1 = perm[se1]!, ne2 = perm[se2]!, ne3 = perm[se3]!;
+            probeRev4(ek, nc0 * 54 + ne0, nc1 * 54 + ne1, nc2 * 54 + ne2, nc3 * 54 + ne3, tmpFwd, len, ti);
+          }
+          if (isLeaf) continue;
+
+          const nc0 = perm[sc0]!, nc1 = perm[sc1]!, nc2 = perm[sc2]!, nc3 = perm[sc3]!;
+          const ne0 = perm[se0]!, ne1 = perm[se1]!, ne2 = perm[se2]!, ne3 = perm[se3]!;
+          evalState(ns0, ns1, ns2, ns3, nc0, nc1, nc2, nc3, ne0, ne1, ne2, ne3, nextLen);
+          if (evLB > remAfterNext) continue;
+
+          const dKey = beamStateKey(ek, nc0 * 54 + ne0, nc1 * 54 + ne1, nc2 * 54 + ne2, nc3 * 54 + ne3, evBucket);
+          const prev = nextLayer.get(dKey);
+          if (!prev || evScore < prev.sc) {
+            const nextLo = len < 6 ? (pLo | (ti << (len * 5))) : pLo;
+            const nextHi = len >= 6 ? (pHi | (ti << ((len - 6) * 5))) : pHi;
+            nextLayer.set(dKey, {
+              s0: ns0, s1: ns1, s2: ns2, s3: ns3,
+              sc0: nc0, sc1: nc1, sc2: nc2, sc3: nc3,
+              se0: ne0, se1: ne1, se2: ne2, se3: ne3,
+              pLo: nextLo,
+              pHi: nextHi,
+              lf: tf,
+              sc: evScore,
+              bk: evBucket,
+            });
+          }
+        }
+      }
     }
+  };
+
+  const expandedNodes = new Set<BeamNode>();
+  expandBeam(225, 175, deadline, minNodes, expandedNodes);
+
+  // Conditional deep rescue pass ONLY on rare noXX scrambles (~1% of inputs -> 0 ms cost on 99% of inputs!)
+  if (foundXX.size === 0 && maxMoves >= 11 && budgetMs >= 20 && performance.now() < deadline) {
+    expandBeam(320, 120, deadline, nodes + 24000, expandedNodes);
   }
 
   // Strictly verify every candidate on the real Cube (mapping canonical moves back to user's hold!):
@@ -1620,7 +1668,7 @@ export function findXXCrossPlans(
   );
   const sortedCandidates = allFound.slice().sort(
     (a, b) =>
-      (a.idxMoves.length + 0.35 * a.remDist) - (b.idxMoves.length + 0.35 * b.remDist) ||
+      (a.idxMoves.length + 0.42 * a.remDist) - (b.idxMoves.length + 0.42 * b.remDist) ||
       a.idxMoves.length - b.idxMoves.length ||
       a.remDist - b.remDist,
   );
@@ -1651,8 +1699,8 @@ export function findXXCrossPlans(
   };
 
   for (const cand of byShortest) {
-    if (verified.length >= Math.min(2, maxResults)) break;
-    if (maskCount.has(cand.mask) && verified.length >= 1) continue;
+    if (verified.length >= Math.min(3, maxResults)) break;
+    if (maskCount.has(cand.mask) && verified.length >= 2) continue;
     tryPush(cand);
   }
   for (const cand of sortedCandidates) {
@@ -1662,7 +1710,7 @@ export function findXXCrossPlans(
   }
   for (const cand of sortedCandidates) {
     if (verified.length >= maxResults) break;
-    if ((maskCount.get(cand.mask) ?? 0) >= 3) continue;
+    if ((maskCount.get(cand.mask) ?? 0) >= 4) continue;
     tryPush(cand);
   }
   return verified;

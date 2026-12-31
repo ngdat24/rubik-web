@@ -444,12 +444,23 @@ export function planF2LCandidates(
     if (!moves.length || moves.length > F2L_MAX_MOVES) return false;
     const key = moves.join(' ');
     if (seen.has(key)) return false;
-    // Fast permutation check (orders of magnitude faster than Cube.clone + recognizeF2L)
-    const perm = composeMoves(moves);
-    if (perm[cStart] !== cGoal || perm[eStart] !== eGoal) return false;
+    // Fast zero-allocation sticker trace (only tracks target corner, target edge, and 8..14 keep stickers)
+    const mLen = moves.length;
+    const perms = new Array<Uint16Array>(mLen);
+    let cCur = cStart;
+    let eCur = eStart;
+    for (let m = 0; m < mLen; m++) {
+      const p = movePerm(moves[m]!);
+      perms[m] = p;
+      cCur = p[cCur]!;
+      eCur = p[eCur]!;
+    }
+    if (cCur !== cGoal || eCur !== eGoal) return false;
     for (let i = 0; i < keepStickers.length; i++) {
       const idx = keepStickers[i]!;
-      if (perm[idx] !== idx) return false;
+      let cur = idx;
+      for (let m = 0; m < mLen; m++) cur = perms[m]![cur]!;
+      if (cur !== idx) return false;
     }
     seen.add(key);
     candidates.push({
