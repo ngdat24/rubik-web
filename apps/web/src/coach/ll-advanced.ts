@@ -5,11 +5,13 @@ import type { LLCase } from './ll-cases';
 import { recognizeLLCase } from './ll-trainer';
 import { topTurn } from './oll';
 import {
+  EXTRA_PLL_ALGS,
   findOneLLL,
   isGenuineSingleOneLLL,
   MAX_ONELLL_CORE_MOVES,
   MAX_ONELLL_TOTAL_MOVES,
   oneLLLBankStats,
+  PLL_VARIANT_TRIGGER_LEN,
 } from './onelll-bank';
 import { recognizePLL } from './pll';
 
@@ -19,6 +21,7 @@ export {
   MAX_ONELLL_CORE_MOVES,
   MAX_ONELLL_TOTAL_MOVES,
   oneLLLBankStats,
+  PLL_VARIANT_TRIGGER_LEN,
 };
 
 type FaceName = 'U' | 'R' | 'F' | 'D' | 'L' | 'B';
@@ -27,35 +30,6 @@ export interface PLLVariant {
   id: string;
   moves: string[];
 }
-
-// Standard speedcubing 1-look PLL alternate algorithms (canonical U-top, F-front frame).
-// Every candidate is mapped to the cube's actual center frame and verified by Cube replay.
-const EXTRA_PLL_ALGS: readonly [string, string][] = [
-  ['PLL Ua', "M2 U M U2 M' U M2"],
-  ['PLL Ua', "R U' R U R U R U' R' U' R2"],
-  ['PLL Ua', "R2 U' R' U' R U R U R U' R"],
-  ['PLL Ub', "M2 U' M U2 M' U' M2"],
-  ['PLL Ub', "R2 U R U R' U' R' U' R' U R'"],
-  ['PLL Ub', "R' U R' U' R' U' R' U R U R2"],
-  ['PLL H', "M2 U M2 U2 M2 U M2"],
-  ['PLL H', "R2 U2 R U2 R2 U2 R2 U2 R U2 R2"],
-  ['PLL Z', "M' U' M2 U' M2 U' M' U2 M2"],
-  ['PLL Z', "M2 U M2 U M' U2 M2 U2 M'"],
-  ['PLL T', "R U R' U' R' F R2 U' R' U' R U R' F'"],
-  ['PLL T', "L' U' L U L F' L2 U L U L' U' L F"],
-  ['PLL Jb', "R U R' F' R U R' U' R' F R2 U' R'"],
-  ['PLL Ja', "L' U' L F L' U' L U L F' L2 U L"],
-  ['PLL Ja', "R' U L' U2 R U' R' U2 R L"],
-  ['PLL F', "R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R"],
-  ['PLL Y', "F R U' R' U' R U R' F' R U R' U' R' F R F'"],
-  ['PLL V', "R' U R' U' y R' F' R2 U' R' U R' F R F y'"],
-  ['PLL Aa', "R' F R' B2 R F' R' B2 R2"],
-  ['PLL Ab', "R B' R F2 R' B R F2 R2"],
-  ['PLL Ra', "R U' R' U' R U R D R' U' R D' R' U2 R'"],
-  ['PLL Rb', "R' U2 R U2 R' F R U R' U' R' F' R2"],
-  ['PLL Na', "R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'"],
-  ['PLL Nb', "R' U R U' R' F' U' F R U R' F R' F' R U' R"],
-];
 
 function mapAlgToFrame(alg: readonly string[], topFace: number, sides: readonly number[]): string[] {
   const [front, right, back, left] = sides;

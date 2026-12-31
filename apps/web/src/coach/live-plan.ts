@@ -7,9 +7,10 @@ import { extendedCrossPlans, findXXCrossPlans, isGenuineSimultaneousXCross, isGe
 import { recognizeF2L } from './f2l-recognition';
 import { planF2L, planF2LCandidates } from './f2l-solver';
 import { findPseudoslotCandidates } from './pseudoslot';
+import { findBestLastSlotLookahead } from './last-slot';
 import { findWinterVariationCandidates } from './winter-variation';
 import { areLastLayerEdgesOriented, findZBLL } from './zbll-bank';
-import { findOLLVariants, findOneLLL, findPLLVariants, findStandardOLLVariants, isGenuineSingleOneLLL } from './ll-advanced';
+import { findOLLVariants, findOneLLL, findPLLVariants, findStandardOLLVariants, isGenuineSingleOneLLL, PLL_VARIANT_TRIGGER_LEN } from './ll-advanced';
 import { recognizeLLCase } from './ll-trainer';
 import { recognizeOLL } from './oll';
 import { planOLL } from './oll-solver';
@@ -40,7 +41,7 @@ function bestOneLookPLLRow(cube: Cube): PlanRow | undefined {
       bestMoves = moves;
     }
   }
-  if (!bestMoves || bestMoves.length > 14) {
+  if (!bestMoves || bestMoves.length > PLL_VARIANT_TRIGGER_LEN) {
     const filterCaseId = direct && direct.item.kind === 'pll' ? direct.item.id : undefined;
     for (const v of findPLLVariants(cube, { ...(filterCaseId ? { filterCaseId } : {}), maxResults: 4 })) {
       if (!bestMoves || v.moves.length < bestMoves.length) {
@@ -656,14 +657,14 @@ export function buildLivePlanWithAlts(
             : solved === 1 && hasStrongXX
               ? 8
               : solved === 2 && hasStrongXX
-                ? 32
+                ? 36
                 : solved === 3
-                  ? 64
+                  ? 128
                   : beamWidths[solved]!)
         : beamWidths[solved]!;
     const allLayer = [...layers[solved]!.values()]
       .filter(st => st.cost < bestCost + (
-        profile === 'xxcross-1lll' && st.rows[0]?.xxCross
+        profile === 'xxcross-1lll' && (st.rows[0]?.xxCross || rec0.solvedCount >= 2)
           ? 4
           : profile === 'xcross-zbll' && st.rows[0]?.xCross && !st.rows[0]?.xxCross
             ? 2
@@ -672,9 +673,9 @@ export function buildLivePlanWithAlts(
       .sort((a, b) => a.score - b.score || a.cost - b.cost);
     let states: BeamState[];
     if (profile === 'xxcross-1lll' && solved >= 2 && allLayer.length > capWidth) {
-      // Reserve ~75-84% of the beam for genuine XX-Cross branches (preserving diversity across
+      // Reserve ~75-85% of the beam for genuine XX-Cross branches (preserving diversity across
       // distinct XX-Cross starts!) while keeping competitive X-Cross/Cross fallbacks.
-      const xxCap = solved === 2 ? Math.ceil(capWidth * 0.75) : Math.ceil(capWidth * 0.84);
+      const xxCap = solved === 2 ? Math.ceil(capWidth * 0.75) : Math.ceil(capWidth * 0.85);
       const allXX = allLayer.filter(st => Boolean(st.rows[0]?.xxCross));
       if (solved === 3 && allXX.length > xxCap) {
         // Slightly favor branches descending from shorter XX-Cross starts so a compact 8-9 move XX-Cross
@@ -716,8 +717,9 @@ export function buildLivePlanWithAlts(
     for (let stIdx = 0; stIdx < states.length; stIdx++) {
       const st = states[stIdx]!;
       const isXXBranch = profile === 'xxcross-1lll' && Boolean(st.rows[0]?.xxCross);
+      const isXX1LLLPartial = profile === 'xxcross-1lll' && effectiveReq.full && rec0.solvedCount >= 2;
       const isXBranchZBLL = profile === 'xcross-zbll' && Boolean(st.rows[0]?.xCross && !st.rows[0]?.xxCross);
-      const branchCap = bestCost + (isXXBranch ? 4 : isXBranchZBLL ? 2 : 0);
+      const branchCap = bestCost + (isXXBranch || isXX1LLLPartial ? 4 : isXBranchZBLL ? 2 : 0);
       if (st.cost >= branchCap) continue;
       const open = st.f2l.slots.filter(slot => !slot.solved);
       if (!open.length) continue;
@@ -740,9 +742,35 @@ export function buildLivePlanWithAlts(
         }
       }
 
-      // 2. Winter Variation / Summer Variation / VLS OLL-Skip on the final slot (XX-Cross + 1LLL mode only).
+      // 2. Joint Last-Slot F2L + 1LLL / AUF / Natural-Skip lookahead (XX-Cross + 1LLL mode only).
+      //    Evaluates all distinct-LL-effect last-slot inserts (~60-90 per state across 4 pre-AUFs) in O(1)
+      //    with exact intra-F2L turn-joining savings and strict anti-concatenation verification!
       if (open.length === 1 && effectiveReq.full && profile === 'xxcross-1lll') {
         const lastSlot = open[0]!;
+        const prevRow = st.rows.at(-1);
+        const prevF2LLastMove = prevRow?.stage === 'f2l' ? prevRow.moves.at(-1) : undefined;
+        const needAltHeads = st.rows.length === 0 ? 6 : 2;
+        const lsCands = findBestLastSlotLookahead(st.cube, st.f2l, lastSlot, {
+          maxTotalBudget: Math.max(18, branchCap + 6 - st.cost),
+          ...(prevF2LLastMove ? { prevF2LLastMove } : {}),
+          maxResults: needAltHeads,
+        });
+        for (const cand of lsCands) {
+          if (st.cost + cand.moves.length >= branchCap + 6) continue;
+          const nextCube = st.cube.clone().applyMoves(cand.moves);
+          const row: PlanRow = {
+            stage: 'f2l',
+            goal: lastSlot.id,
+            slotCode: slotCode(lastSlot.sides),
+            f2lCase: f2lNumber(lastSlot),
+            pattern: lastSlot.caseType,
+            moves: cand.moves,
+            ...(cand.technique ? { technique: cand.technique } : {}),
+          };
+          addState(nextCube, [...st.rows, row], false, cand.llCost <= 1 ? 4 : 0);
+        }
+        // Only fall back to classic WV + planF2LCandidates if lookahead returned nothing (safety net)
+        if (lsCands.length > 0) continue;
         for (const wv of findWinterVariationCandidates(st.cube, st.f2l, lastSlot)) {
           if (st.cost + wv.moves.length >= branchCap) continue;
           const row: PlanRow = {
@@ -762,11 +790,14 @@ export function buildLivePlanWithAlts(
       // Sort back slots first for Backslotting tie-breaks.
       open.sort((a, b) => Number(b.sides.includes('B')) - Number(a.sides.includes('B')));
       const isZBLLLastSlot = profile === 'xcross-zbll' && open.length === 1;
-      const perSlotMax = isXXBranch
-        ? (open.length === 1 ? 8 : open.length === 2 ? 5 : 3)
-        : isZBLLLastSlot
-          ? 8
-          : (open.length === 1 ? (request.full ? 4 : 2) : st.first ? 3 : 2);
+      const isXX1LLLPartial2 = isXX1LLLPartial && open.length === 2;
+      const perSlotMax = isXX1LLLPartial2
+        ? 8
+        : isXXBranch
+          ? (open.length === 1 ? 8 : open.length === 2 ? 6 : 3)
+          : isZBLLLastSlot
+            ? 8
+            : (open.length === 1 ? (request.full ? 4 : 2) : st.first ? 3 : 2);
       const eoBeforeLastSlot = isZBLLLastSlot ? areLastLayerEdgesOriented(st.cube, 0) : false;
       for (const slot of open) {
         const cands = planF2LCandidates(st.cube, st.f2l, slot, {
@@ -774,7 +805,7 @@ export function buildLivePlanWithAlts(
           includeSledge: true,
           includeKeyhole: open.length >= 2,
           maxCandidates: perSlotMax,
-          ...((isXXBranch && open.length <= 2) || isZBLLLastSlot ? { wideDiversity: true } : {}),
+          ...((isXXBranch && open.length <= 2) || isXX1LLLPartial2 || isZBLLLastSlot ? { wideDiversity: true } : {}),
         });
         const isBack = slot.sides.includes('B');
         for (const cand of cands) {

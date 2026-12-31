@@ -8,7 +8,13 @@ import {
   shortestCross,
 } from '../src/coach/cross-solver';
 import { recognizeF2L } from '../src/coach/f2l-recognition';
+import {
+  findBestLastSlotLookahead,
+  isGenuineLastSlotF2L,
+  lastSlotBankStats,
+} from '../src/coach/last-slot';
 import { LL_CASES } from '../src/coach/ll-cases';
+import { fastCanonicalLLCost16, getCanonicalLL16Indices } from '../src/coach/onelll-bank';
 import { recognizeOLL } from '../src/coach/oll';
 import { recognizePLL } from '../src/coach/pll';
 import { buildLiveAlternatives } from '../src/coach/live-alternatives';
@@ -580,7 +586,8 @@ describe('coach-xxcross-search: xxcross-1lll integration, profile isolation, alt
   it('deterministically achieves genuine XX-Cross + single-alg 1LLL post-join in xxcross-1lll without leaking into standard or xcross-2lll', () => {
     const scrambles = [SEED_2004, SEED_2006, SEED_2010, SEED_2016, SEED_2022];
     const nowSpy = vi.spyOn(performance, 'now').mockReturnValue(0);
-    let bothCount = 0;
+    let bothOrSkipCount = 0;
+    let oneLLLCount = 0;
     try {
       for (const scramble of scrambles) {
         const cube = new Cube(3).applyMoves(['z2', ...scramble]);
@@ -601,7 +608,9 @@ describe('coach-xxcross-search: xxcross-1lll integration, profile isolation, alt
 
         const hasDispXX = Boolean(dispXX[0]?.stage === 'cross' && dispXX[0]?.xxCross);
         const hasDisp1LLL = dispXX.some(r => r.stage === 'oll' && r.oneLook);
-        if (hasDispXX && hasDisp1LLL) bothCount++;
+        const hasNaturalSkip = !dispXX.some(r => r.stage === 'oll' || r.stage === 'pll');
+        if (hasDisp1LLL) oneLLLCount++;
+        if (hasDispXX && (hasDisp1LLL || hasNaturalSkip)) bothOrSkipCount++;
 
         // 2. standard remains strictly pure Cross + 2-look LL
         const stdReq: LiveRequest = { ...xxReq, cfopProfile: 'standard' };
@@ -624,7 +633,8 @@ describe('coach-xxcross-search: xxcross-1lll integration, profile isolation, alt
       nowSpy.mockRestore();
     }
 
-    expect(bothCount).toBeGreaterThanOrEqual(4);
+    expect(bothOrSkipCount).toBeGreaterThanOrEqual(4);
+    expect(oneLLLCount).toBeGreaterThanOrEqual(2);
   }, 15_000);
 
   it('preserves validity, post-join XX-Cross/1LLL milestones, and profile isolation in Cách khác, Ngắn hơn, and restoreSlots', () => {
@@ -889,6 +899,234 @@ describe('coach-xxcross-search: xxcross-1lll integration, profile isolation, alt
         }
         expect(bestLens.size).toBe(1);
       }
+    } finally {
+      nowSpy.mockRestore();
+    }
+  }, 15_000);
+});
+
+describe('coach-xxcross-search: joint last-slot F2L + 1LLL/AUF/skip lookahead (Dot 18)', () => {
+  it('covers 149/149 last-slot states, enforces strict anti-concatenation, and matches fastCanonicalLLCost16 across OLL/PLL/AUF/skip', () => {
+    const stats = lastSlotBankStats();
+    expect(stats.coveredPairs).toBe(149);
+    expect(stats.totalAlgs).toBeGreaterThanOrEqual(3400);
+    expect(stats.minPerPair).toBeGreaterThanOrEqual(5);
+
+    // Anti-concatenation guard on last-slot F2L
+    const oneSlotOpen = new Cube(3).applyMoves(['z2', 'R', "U'", "R'"]);
+    expect(isGenuineLastSlotF2L(oneSlotOpen, ['R', 'U', "R'"])).toBe(true);
+    // Reject trailing U after F2L4
+    expect(isGenuineLastSlotF2L(oneSlotOpen, ['R', 'U', "R'", 'U'])).toBe(false);
+    // Reject F2L4 + OLL concatenation
+    expect(isGenuineLastSlotF2L(oneSlotOpen, ['R', 'U', "R'", 'R', 'U', "R'", 'U', 'R', 'U2', "R'"])).toBe(false);
+    // Reject already-solved F2L and 2-slot-open state
+    expect(isGenuineLastSlotF2L(new Cube(3).applyMove('z2'), ['R', 'U', "R'"])).toBe(false);
+    const twoSlotsOpen = new Cube(3).applyMoves(['z2', 'R', "U'", "R'", "L'", 'U', 'L']);
+    expect(isGenuineLastSlotF2L(twoSlotsOpen, ['R', 'U', "R'"])).toBe(false);
+
+    // fastCanonicalLLCost16 exact parity on solved, AUF, PLL, and diverse 1LLL states
+    const ll16 = getCanonicalLL16Indices();
+    const s16 = new Uint8Array(16);
+    const costOf = (c: Cube) => {
+      for (let i = 0; i < 16; i++) s16[i] = c.state[ll16[i]!]!;
+      return fastCanonicalLLCost16(s16);
+    };
+    expect(costOf(new Cube(3).applyMove('z2'))).toBe(0);
+    for (const u of ['U', "U'", 'U2']) {
+      expect(costOf(new Cube(3).applyMoves(['z2', u]))).toBe(1);
+    }
+
+    // Exhaustive exact parity across ALL 288 PLL/AUF/solved z2 states (4 solved/AUF + 284 non-solved PLLs)
+    // against real `countPressMoves(joinFullRunTurns(buildLivePlanWithAlts(...).best))`
+    const pllSeen = new Map<string, Cube>();
+    const pllQueue: Cube[] = [new Cube(3).applyMove('z2')];
+    pllSeen.set(pllQueue[0]!.toString(), pllQueue[0]!);
+    const pllGens: string[][] = [
+      ['U'],
+      ['R', 'U', "R'", "U'", "R'", 'F', 'R2', "U'", "R'", "U'", 'R', 'U', "R'", "F'"],
+      ['R', "U'", 'R', 'U', 'R', 'U', 'R', "U'", "R'", "U'", 'R2'],
+    ];
+    for (let qi = 0; qi < pllQueue.length; qi++) {
+      for (const gen of pllGens) {
+        const next = pllQueue[qi]!.clone().applyMoves(gen);
+        const key = next.toString();
+        if (!pllSeen.has(key)) {
+          pllSeen.set(key, next);
+          pllQueue.push(next);
+        }
+      }
+    }
+    expect(pllSeen.size).toBe(288);
+
+    let pllChecked = 0;
+    let pllMismatches = 0;
+    let minPllCost = 99;
+    let maxPllCost = 0;
+    for (const pllCube of pllSeen.values()) {
+      const pred = costOf(pllCube);
+      const disp = joinFullRunTurns(buildLivePlanWithAlts({
+        state: pllCube.toString(),
+        goal: 'pll',
+        trainer: false,
+        full: true,
+        cfopProfile: 'xxcross-1lll',
+      }).best);
+      const actual = countPressMoves(disp.flatMap(r => r.moves));
+      if (pred !== actual) pllMismatches++;
+      if (actual > 1) {
+        pllChecked++;
+        if (pred < minPllCost) minPllCost = pred;
+        if (pred > maxPllCost) maxPllCost = pred;
+      }
+    }
+    expect(pllChecked).toBe(284);
+    expect(pllMismatches).toBe(0);
+    expect(minPllCost).toBeLessThanOrEqual(11);
+    expect(maxPllCost).toBeGreaterThanOrEqual(14);
+    // Explicitly assert the two states reported in review match exact actual HTM (14 and 13)
+    expect(costOf(Cube.fromString('333333333542444444214222222000000000121111111455555555'))).toBe(14);
+    expect(costOf(Cube.fromString('333333333111444444545222222000000000424111111252555555'))).toBe(13);
+
+    // Exact match against findOneLLL across diverse OLL + Dot-OLL + ZBLL scrambles
+    const llSetups: string[][] = [
+      ['R', 'U', "R'", 'U', 'R', 'U2', "R'"],
+      ['F', 'R', 'U', "R'", "U'", "F'"],
+      ['R', 'U2', 'R2', 'F', 'R', "F'", 'U2', "R'", 'F', 'R', "F'"],
+      ['R', 'U', "R'", "U'", 'R', "U'", "R'", "F'", "U'", 'F', 'R', 'U', "R'"],
+      ['F', 'R', 'U', "R'", "U'", "F'", 'U', 'R', 'U', "R'", 'U', 'R', 'U2', "R'"],
+    ];
+    for (const setup of llSetups) {
+      const c = new Cube(3).applyMoves(['z2', ...setup]);
+      const exact = findOneLLL(c);
+      expect(exact).toBeDefined();
+      expect(costOf(c)).toBe(exact!.moves.length);
+    }
+  }, 15_000);
+
+  it('produces verified anti-concatenated last-slot lookahead with exact LL cost parity across all 24 cube holds and all 4 open slots', () => {
+    // Include both non-OLL and OLL-skip->PLL setups across all 4 open slots (FR, FL, BR, BL)
+    const slotSetups: string[][] = [
+      ['R', "U'", "R'", 'U', 'F', 'R', 'U', "R'", "U'", "F'"],
+      ["L'", 'U', 'L', "U'", 'R', 'U', "R'", 'U', 'R', 'U2', "R'"],
+      ["R'", 'U', 'R', 'U2', 'F', 'R', 'U', "R'", "U'", "F'"],
+      ['L', "U'", "L'", 'U', 'R', 'U', "R'", "U'", "R'", 'F', 'R', "F'"],
+      // OLL-solved -> asymmetric PLL (T-perm / Ra-perm) + 1 open slot on FL/BL/BR/FR
+      ['R', 'U', "R'", "U'", "R'", 'F', 'R2', "U'", "R'", "U'", 'R', 'U', "R'", "F'", 'U', 'L', "U'", "L'"],
+      ['R', 'U', "R'", "U'", "R'", 'F', 'R2', "U'", "R'", "U'", 'R', 'U', "R'", "F'", 'U', "R'", 'U', 'R'],
+    ];
+    const bases: string[][] = [[], ['x'], ['x2'], ["x'"], ['z'], ["z'"]];
+    const yRots: string[][] = [[], ['y'], ['y2'], ["y'"]];
+
+    for (const setup of slotSetups) {
+      const baseCube = new Cube(3).applyMoves(['z2', ...setup]);
+      for (const b of bases) {
+        for (const y of yRots) {
+          const held = baseCube.clone().applyMoves([...b, ...y]);
+          const pos = recognizeF2L(held.state, 0);
+          expect(pos.crossSolved).toBe(true);
+          expect(pos.solvedCount).toBe(3);
+          const openSlot = pos.slots.find(s => !s.solved)!;
+          const cands = findBestLastSlotLookahead(held, pos, openSlot, { maxResults: 3 });
+          expect(cands.length).toBeGreaterThan(0);
+          for (const cand of cands) {
+            expect(isGenuineLastSlotF2L(held, cand.moves)).toBe(true);
+            const after = held.clone().applyMoves(cand.moves);
+            expect(recognizeF2L(after.state, 0).f2lSolved).toBe(true);
+            const dispAfter = joinFullRunTurns(buildLivePlanWithAlts({
+              state: after.toString(),
+              goal: 'pll',
+              trainer: false,
+              full: true,
+              cfopProfile: 'xxcross-1lll',
+            }).best);
+            expect(cand.llCost).toBe(countPressMoves(dispAfter.flatMap(r => r.moves)));
+          }
+        }
+      }
+    }
+  }, 20_000);
+
+  it('improves user-solved 1-slot/2-slot F2L and spotlight full solves without anti-concatenation leaks or profile regressions', () => {
+    const nowSpy = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      // 1. User-solved 2-slot-left and 1-slot-left positions
+      for (const seed of [15001, 15005, 15012, 15019]) {
+        const sc = seededScramble(seed, 18);
+        const fullCube = new Cube(3).applyMoves(['z2', ...sc]);
+        const stdPlan = buildLivePlanWithAlts({
+          state: fullCube.toString(),
+          goal: 'pll',
+          full: true,
+          cfopProfile: 'standard',
+          trainer: false,
+        }).best;
+
+        const cursor = fullCube.clone();
+        for (const row of stdPlan) {
+          cursor.applyMoves(row.moves);
+          const f = recognizeF2L(cursor.state, 0);
+          if (f.crossSolved && (f.solvedCount === 2 || f.solvedCount === 3)) {
+            const req: LiveRequest = {
+              state: cursor.toString(),
+              goal: 'pll',
+              full: true,
+              cfopProfile: 'xxcross-1lll',
+              trainer: false,
+            };
+            const built = buildLivePlanWithAlts(req);
+            const disp = joinFullRunTurns(built.best);
+            expect(matchesCFOPProfile(disp, req)).toBe(true);
+            verifyDisplayedMilestones(cursor, disp);
+
+            // Verify strict anti-concatenation on the last-slot F2L row
+            const replay = cursor.clone();
+            for (let i = 0; i < disp.length; i++) {
+              const r = disp[i]!;
+              const fBefore = recognizeF2L(replay.state, 0);
+              if (r.stage === 'f2l' && fBefore.crossSolved && fBefore.solvedCount === 3 && !(i > 0 && disp[i - 1]?.joinsNext)) {
+                expect(isGenuineLastSlotF2L(replay, r.moves)).toBe(true);
+              }
+              replay.applyMoves(r.moves);
+            }
+            expect(replay.isSolved()).toBe(true);
+
+            // Alternatives & shorter choice also valid
+            const alts = buildLiveAlternatives(req, built.best, built.pool);
+            for (const altRows of alts) {
+              const dAlt = joinFullRunTurns(altRows);
+              expect(matchesCFOPProfile(dAlt, req)).toBe(true);
+              verifyDisplayedMilestones(cursor, dAlt);
+            }
+            const shorter = pickShorterChoice(built.best, built.pool, alts, req);
+            if (shorter) {
+              const dShort = joinFullRunTurns(shorter);
+              expect(matchesCFOPProfile(dShort, req)).toBe(true);
+              verifyDisplayedMilestones(cursor, dShort);
+            }
+          }
+        }
+      }
+
+      // 2. Spotlight full solves improved naturally (no special-casing)
+      const checkSpot = (cube: Cube, maxHtm: number) => {
+        const req: LiveRequest = {
+          state: cube.toString(),
+          goal: 'pll',
+          full: true,
+          cfopProfile: 'xxcross-1lll',
+          trainer: false,
+        };
+        const built = buildLivePlanWithAlts(req);
+        const disp = joinFullRunTurns(built.best);
+        expect(matchesCFOPProfile(disp, req)).toBe(true);
+        verifyDisplayedMilestones(cube, disp);
+        expect(moveCount(disp)).toBeLessThanOrEqual(maxHtm);
+      };
+      checkSpot(new Cube(3).applyMoves(['z2', ...seededScramble(5034, 18)]), 33);
+      checkSpot(new Cube(3).applyMoves([...generateCFOPRunScramble('x-check-736248'), 'z2']), 30);
+      checkSpot(new Cube(3).applyMoves([...generateCFOPRunScramble('x-check-968420'), 'z2']), 30);
+      checkSpot(new Cube(3).applyMoves(['z2', ...seededScramble(2017, 18)]), 26);
+      checkSpot(new Cube(3).applyMoves([...generateCFOPRunScramble('x-check-942166'), 'z2']), 27);
     } finally {
       nowSpy.mockRestore();
     }
