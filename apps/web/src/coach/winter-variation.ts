@@ -16,7 +16,7 @@ export interface LastSlotOLLSkip {
 // for the FR slot (white on D, green on F, red on R). Every entry is self-verified
 // via Cube replay during lazy table construction: invert(alg) must leave exactly
 // 1 unsolved slot (FR), and replaying alg must solve F2L + OLL simultaneously!
-const RAW_LAST_SLOT_ALGS: readonly [string, string][] = [
+export const RAW_LAST_SLOT_ALGS: readonly [string, string][] = [
   // Classic Winter Variation (pair ready for R U' R' insert)
   ['WV 1', "R U' R'"],
   ['WV 2', "U R U2 R'"],

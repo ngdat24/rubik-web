@@ -1,7 +1,38 @@
-import { buildPredicateTables, Cube, FACE_NAMES, invert } from '@rubik/engine';
+import { buildPredicateTables, countPressMoves, Cube, FACE_NAMES, invert, simplify } from '@rubik/engine';
 import { LL_CASES } from './ll-cases';
 import { topTurn } from './oll';
 import { recognizePLL } from './pll';
+
+// Single source of truth for 1-look PLL alternate algorithms (canonical U-top, F-front frame)
+// and the direct-length trigger threshold shared by `findPLLVariants`, `bestOneLookPLLRow`,
+// and `fastCanonicalLLCost16`.
+export const PLL_VARIANT_TRIGGER_LEN = 14;
+export const EXTRA_PLL_ALGS: readonly [string, string][] = [
+  ['PLL Ua', "M2 U M U2 M' U M2"],
+  ['PLL Ua', "R U' R U R U R U' R' U' R2"],
+  ['PLL Ua', "R2 U' R' U' R U R U R U' R"],
+  ['PLL Ub', "M2 U' M U2 M' U' M2"],
+  ['PLL Ub', "R2 U R U R' U' R' U' R' U R'"],
+  ['PLL Ub', "R' U R' U' R' U' R' U R U R2"],
+  ['PLL H', "M2 U M2 U2 M2 U M2"],
+  ['PLL H', "R2 U2 R U2 R2 U2 R2 U2 R U2 R2"],
+  ['PLL Z', "M' U' M2 U' M2 U' M' U2 M2"],
+  ['PLL Z', "M2 U M2 U M' U2 M2 U2 M'"],
+  ['PLL T', "R U R' U' R' F R2 U' R' U' R U R' F'"],
+  ['PLL T', "L' U' L U L F' L2 U L U L' U' L F"],
+  ['PLL Jb', "R U R' F' R U R' U' R' F R2 U' R'"],
+  ['PLL Ja', "L' U' L F L' U' L U L F' L2 U L"],
+  ['PLL Ja', "R' U L' U2 R U' R' U2 R L"],
+  ['PLL F', "R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R"],
+  ['PLL Y', "F R U' R' U' R U R' F' R U R' U' R' F R F'"],
+  ['PLL V', "R' U R' U' y R' F' R2 U' R' U R' F R F y'"],
+  ['PLL Aa', "R' F R' B2 R F' R' B2 R2"],
+  ['PLL Ab', "R B' R F2 R' B R F2 R2"],
+  ['PLL Ra', "R U' R' U' R U R D R' U' R D' R' U2 R'"],
+  ['PLL Rb', "R' U2 R U2 R' F R U R' U' R' F' R2"],
+  ['PLL Na', "R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'"],
+  ['PLL Nb', "R' U R U' R' F' U' F R U R' F R' F' R U' R"],
+];
 
 type FaceName = 'U' | 'R' | 'F' | 'D' | 'L' | 'B';
 type Ring = ReturnType<typeof recognizePLL>;
@@ -622,4 +653,234 @@ export function oneLLLBankStats(): OneLLLBankStats {
     totalWithAuf: uniqueFixedStates.size,
     generatorCount: bank.generatorCount,
   };
+}
+
+interface FastOneLLLLenTable {
+  mask: number;
+  keys: Uint32Array;
+  vals: Uint8Array;
+  /** The 16 canonical z2 sticker indices (12 side-ring + 4 top-edge) needed to classify & price any LL state. */
+  ll16Indices: Uint8Array;
+  /** Canonical z2 colors [topColor, c0, c1, c2, c3] matching baseRing order. */
+  canonColors: Uint8Array;
+}
+
+let cachedFastLenTable: FastOneLLLLenTable | undefined;
+const fastRawScratch = new Uint8Array(12);
+
+function getFastOneLLLLenTable(): FastOneLLLLenTable {
+  if (cachedFastLenTable) return cachedFastLenTable;
+  const bank = getOneLLLBank();
+  const base = new Cube(3).applyMove('z2');
+  const baseRing = recognizePLL(base.state);
+
+  const ll16Indices = new Uint8Array(16);
+  for (let r = 0; r < 4; r++) {
+    const row = baseRing.rows[r]!;
+    ll16Indices[r * 3] = row.left;
+    ll16Indices[r * 3 + 1] = row.edge;
+    ll16Indices[r * 3 + 2] = row.right;
+  }
+  const topBase = baseRing.topFace * 6;
+  for (let r = 0; r < 4; r++) {
+    ll16Indices[12 + r] = bank.topEdgeSticker[topBase + baseRing.sides[r]!]!;
+  }
+  const canonColors = new Uint8Array([
+    base.state[baseRing.topFace * 9 + 4]!,
+    base.state[baseRing.sides[0]! * 9 + 4]!,
+    base.state[baseRing.sides[1]! * 9 + 4]!,
+    base.state[baseRing.sides[2]! * 9 + 4]!,
+    base.state[baseRing.sides[3]! * 9 + 4]!,
+  ]);
+
+  // Flat open-addressing table for ALL 61,920 non-PLL LL states (CAP = 131,072 -> 47.2% load, 640 KB).
+  // Maps exact 31-bit SMI key `rawToIntKey(raw, 0, 0, 0) + 1` -> exact minimum total 1LLL HTM (core + pre/post AUF).
+  const CAP = 1 << 17;
+  const MASK = CAP - 1;
+  const keys = new Uint32Array(CAP);
+  const vals = new Uint8Array(CAP);
+  const raw = new Uint8Array(12);
+
+  const insertKey = (k: number, total: number) => {
+    let h = Math.imul(k ^ (k >>> 16), 0x45d9f3b) & MASK;
+    while (true) {
+      const cur = keys[h]!;
+      if (cur === 0) {
+        keys[h] = k;
+        vals[h] = total;
+        break;
+      }
+      if (cur === k) {
+        if (total < vals[h]!) vals[h] = total;
+        break;
+      }
+      h = (h + 1) & MASK;
+    }
+  };
+
+  for (const [key0, idx] of bank.table.entries()) {
+    const baseLen = bank.lengths[idx]!;
+    const ePack = key0 & 4095;
+    let cPack = Math.floor(key0 / 4096);
+    for (let r = 3; r >= 0; r--) {
+      const m2 = cPack % 5;
+      cPack = Math.floor(cPack / 5);
+      const m0 = cPack % 5;
+      cPack = Math.floor(cPack / 5);
+      raw[r * 3] = m0;
+      raw[r * 3 + 1] = (ePack >> (r * 3)) & 7;
+      raw[r * 3 + 2] = m2;
+    }
+
+    for (let rot = 0; rot < 4; rot++) {
+      const rotInv = (4 - rot) & 3;
+      for (let pre = 0; pre < 4; pre++) {
+        const preInv = (4 - pre) & 3;
+        const preCost = pre === 0 ? 0 : 1;
+        for (let post = 0; post < 4; post++) {
+          const total = baseLen + preCost + (post === 0 ? 0 : 1);
+          if (total > MAX_ONELLL_TOTAL_MOVES) continue;
+          const postInv = (4 - post) & 3;
+          insertKey(rawToIntKey(raw, rotInv, preInv, postInv) + 1, total);
+        }
+      }
+    }
+  }
+
+  // Also populate all 284 non-solved PLL states with the EXACT `countPressMoves` HTM produced by
+  // `bestOneLookPLLRow` (`recognizeLLCase` direct match with `pre = 0..3` first-match + `simplify`,
+  // falling back to `EXTRA_PLL_ALGS` shortest `moves.length` when `direct.length > PLL_VARIANT_TRIGGER_LEN`).
+  const uMoves: readonly (readonly string[])[] = [[], ['U'], ['U2'], ["U'"]];
+  const extraPllByKey = new Map<string, { len: number; htm: number }>();
+  for (const [id, algStr] of EXTRA_PLL_ALGS) {
+    const tokens = algStr.split(' ');
+    const pllCube = new Cube(3).applyMove('z2').applyMoves(invert(tokens));
+    const pllRing = recognizePLL(pllCube.state, 0, 2);
+    if (!encodeFullLLRaw(pllCube.state, pllRing, bank.topEdgeSticker, raw)) continue;
+    for (let pre = 0; pre < 4; pre++) {
+      const preInv = (4 - pre) & 3;
+      for (let post = 0; post < 4; post++) {
+        const postInv = (4 - post) & 3;
+        const simplified = simplify([...uMoves[pre]!, ...tokens, ...uMoves[post]!]);
+        if (!simplified.length) continue;
+        const len = simplified.length;
+        const htm = countPressMoves(simplified);
+        for (let rot = 0; rot < 4; rot++) {
+          const rotInv = (4 - rot) & 3;
+          const k = rawToIntKey(raw, rotInv, preInv, postInv) + 1;
+          const mk = `${k}|${id}`;
+          const prev = extraPllByKey.get(mk);
+          if (!prev || len < prev.len) {
+            extraPllByKey.set(mk, { len, htm });
+          }
+        }
+      }
+    }
+  }
+
+  const seenPllKeys = new Set<number>();
+  for (const item of LL_CASES) {
+    if (item.kind !== 'pll') continue;
+    const alg = item.algorithm;
+    if (!alg.length) continue;
+    const pllCube = new Cube(3).applyMove('z2').applyMoves(invert(alg));
+    const pllRing = recognizePLL(pllCube.state, 0, 2);
+    if (!encodeFullLLRaw(pllCube.state, pllRing, bank.topEdgeSticker, raw)) continue;
+    // Iterate `pre = 0..3` outer loop to match `recognizeLLCase` first-match order on symmetric PLLs.
+    for (let pre = 0; pre < 4; pre++) {
+      const preInv = (4 - pre) & 3;
+      for (let post = 0; post < 4; post++) {
+        const postInv = (4 - post) & 3;
+        const k = rawToIntKey(raw, 0, preInv, postInv) + 1;
+        if (seenPllKeys.has(k)) continue;
+        seenPllKeys.add(k);
+        const simplified = simplify([...uMoves[pre]!, ...alg, ...uMoves[post]!]);
+        let bestLen = simplified.length;
+        let bestHtm = countPressMoves(simplified);
+        if (bestLen > PLL_VARIANT_TRIGGER_LEN) {
+          const ex = extraPllByKey.get(`${k}|${item.id}`);
+          if (ex && ex.len < bestLen) {
+            bestLen = ex.len;
+            bestHtm = ex.htm;
+          }
+        }
+        insertKey(k, bestHtm);
+      }
+    }
+  }
+
+  cachedFastLenTable = { mask: MASK, keys, vals, ll16Indices, canonColors };
+  return cachedFastLenTable;
+}
+
+/**
+ * Return the 16 canonical z2 sticker indices (12 side-ring + 4 top-edge) used by `fastCanonicalLLCost16`.
+ */
+export function getCanonicalLL16Indices(): Uint8Array {
+  return getFastOneLLLLenTable().ll16Indices;
+}
+
+/**
+ * O(1) exact Last-Layer cost evaluator (~150 ns, zero heap allocations) for a canonical z2 LL state
+ * encoded as the 16 sticker colors at `getCanonicalLL16Indices()` (where colors are canonical z2 colors:
+ * 0=white, 1=red, 2=green, 3=yellow/top, 4=orange, 5=blue):
+ * - Returns `0` for solved (natural LL-skip),
+ * - Returns `1` for pure AUF (natural LL-skip + 1 U turn),
+ * - Returns exact `countPressMoves` HTM (`9..18`) matching `bestOneLookPLLRow` for all 284 non-solved PLL states
+ *   (pass `pllFrontShift` in `0..3` when canonical `F` is y-shifted relative to the cube's real `frontCenter=2`),
+ * - Returns exact minimum total 1LLL HTM (`6..19`, including pre/post AUF) for all 61,920 non-PLL LL states.
+ */
+export function fastCanonicalLLCost16(s16: Uint8Array, pllFrontShift = 0): number {
+  const tbl = getFastOneLLLLenTable();
+  const cc = tbl.canonColors;
+  const topColor = cc[0]!;
+  const c0 = cc[1]!, c1 = cc[2]!, c2 = cc[3]!, c3 = cc[4]!;
+
+  let ollSolved = true;
+  for (let r = 0; r < 4; r++) {
+    const base = r * 3;
+    const sL = s16[base]!;
+    const sE = s16[base + 1]!;
+    const sR = s16[base + 2]!;
+    const vL = sL === topColor ? 4 : sL === c0 ? 0 : sL === c1 ? 1 : sL === c2 ? 2 : sL === c3 ? 3 : 8;
+    const vR = sR === topColor ? 4 : sR === c0 ? 0 : sR === c1 ? 1 : sR === c2 ? 2 : sR === c3 ? 3 : 8;
+    let vE: number;
+    if (sE === topColor) {
+      ollSolved = false;
+      const te = s16[12 + r]!;
+      vE = te === c0 ? 4 : te === c1 ? 5 : te === c2 ? 6 : te === c3 ? 7 : 8;
+    } else {
+      vE = sE === c0 ? 0 : sE === c1 ? 1 : sE === c2 ? 2 : sE === c3 ? 3 : 8;
+    }
+    if (vL === 8 || vE === 8 || vR === 8) return 99;
+    if (vL === 4 || vR === 4) ollSolved = false;
+    fastRawScratch[base] = vL;
+    fastRawScratch[base + 1] = vE;
+    fastRawScratch[base + 2] = vR;
+  }
+
+  if (ollSolved) {
+    const shift = fastRawScratch[0]!;
+    let isAuf = true;
+    for (let r = 0; r < 4; r++) {
+      const want = (r + shift) & 3;
+      const base = r * 3;
+      if (fastRawScratch[base] !== want || fastRawScratch[base + 1] !== want || fastRawScratch[base + 2] !== want) {
+        isAuf = false;
+        break;
+      }
+    }
+    if (isAuf) return shift === 0 ? 0 : 1;
+  }
+
+  const k = rawToIntKey(fastRawScratch, ollSolved ? (pllFrontShift & 3) : 0, 0, 0) + 1;
+  const mask = tbl.mask;
+  const keys = tbl.keys;
+  let h = Math.imul(k ^ (k >>> 16), 0x45d9f3b) & mask;
+  while (true) {
+    const cur = keys[h]!;
+    if (cur === 0) return ollSolved ? 14 : 22;
+    if (cur === k) return tbl.vals[h]!;
+    h = (h + 1) & mask;
+  }
 }
