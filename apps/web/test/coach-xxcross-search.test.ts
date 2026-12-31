@@ -693,4 +693,146 @@ describe('coach-xxcross-search: xxcross-1lll integration, profile isolation, alt
       nowSpy.mockRestore();
     }
   });
+
+  it('achieves exact 24-hold invariance (6 bases x 4 y-rotations) on previously missed scrambles (seeds 2014, 2032)', () => {
+    const nowSpy = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      const bases: string[][] = [[], ['x'], ['x2'], ["x'"], ['z'], ["z'"]];
+      const yRots: string[][] = [[], ['y'], ['y2'], ["y'"]];
+      for (const seed of [2014, 2032]) {
+        const scramble = seededScramble(seed, 18);
+        const shortestLens = new Set<number>();
+        for (const b of bases) {
+          for (const y of yRots) {
+            const cube = new Cube(3).applyMoves(['z2', ...scramble, ...b, ...y]);
+            const plans = findXXCrossPlans(cube, { maxMoves: 12, budgetMs: 0, minNodes: 26000, maxResults: 6 });
+            expect(plans.length).toBeGreaterThan(0);
+            const best = plans[0]!;
+            expect(best.moves.length).toBeLessThanOrEqual(12);
+            expect(best.solvedPairs).toBeGreaterThanOrEqual(2);
+            expect(isGenuineSimultaneousXXCross(cube, best.moves)).toBe(true);
+            shortestLens.add(best.moves.length);
+          }
+        }
+        // Color-anchored canonicalization guarantees identical shortest XX-Cross length across all 24 holds
+        expect(shortestLens.size).toBe(1);
+      }
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('rescues previously missed noXX scrambles (2011, 2012, 2014, 2032) under budgetMs=0 and avoids forcing XX-Cross on seed 2008 when X-Cross is genuinely shorter', () => {
+    const nowSpy = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      // 1. All 4 former noXX scrambles on 2001..2040 now find genuine simultaneous XX-Crosses
+      //    deterministically even with budgetMs=0 (slow-CPU floor) and pass full post-join milestones.
+      for (const seed of [2011, 2012, 2014, 2032]) {
+        const cube = new Cube(3).applyMoves(['z2', ...seededScramble(seed, 18)]);
+        const plans = findXXCrossPlans(cube, { maxMoves: 12, budgetMs: 0, minNodes: 26000, maxResults: 12 });
+        expect(plans.length).toBeGreaterThan(0);
+        expect(plans[0]!.moves.length).toBeLessThanOrEqual(12);
+        expect(isGenuineSimultaneousXXCross(cube, plans[0]!.moves)).toBe(true);
+
+        const req: LiveRequest = {
+          state: cube.toString(),
+          goal: 'pll',
+          full: true,
+          cfopProfile: 'xxcross-1lll',
+          trainer: false,
+        };
+        const built = buildLivePlanWithAlts(req);
+        const disp = joinFullRunTurns(built.best);
+        expect(matchesCFOPProfile(disp, req)).toBe(true);
+        verifyDisplayedMilestones(cube, disp);
+        expect(disp[0]?.xxCross).toBe(true);
+        for (const pooled of built.pool) {
+          const dispPool = joinFullRunTurns(pooled);
+          expect(matchesCFOPProfile(dispPool, req)).toBe(true);
+          verifyDisplayedMilestones(cube, dispPool);
+        }
+        const alts = buildLiveAlternatives(req, disp, 4, built.pool);
+        for (const altRows of alts) {
+          expect(matchesCFOPProfile(altRows, req)).toBe(true);
+          verifyDisplayedMilestones(cube, altRows);
+        }
+      }
+
+      // 2. Seed 2008 has genuine XX-Crosses, yet X-Cross yields a genuinely much shorter route (<= 29 moves);
+      //    xxcross-1lll must NOT force a longer XX-Cross over a clearly shorter X-Cross route.
+      const cube2008 = new Cube(3).applyMoves(['z2', ...seededScramble(2008, 18)]);
+      const xx2008 = findXXCrossPlans(cube2008, { maxMoves: 12, budgetMs: 0, minNodes: 26000, maxResults: 12 });
+      expect(xx2008.length).toBeGreaterThan(0);
+      const req2008: LiveRequest = {
+        state: cube2008.toString(),
+        goal: 'pll',
+        full: true,
+        cfopProfile: 'xxcross-1lll',
+        trainer: false,
+      };
+      const built2008 = buildLivePlanWithAlts(req2008);
+      const disp2008 = joinFullRunTurns(built2008.best);
+      expect(matchesCFOPProfile(disp2008, req2008)).toBe(true);
+      verifyDisplayedMilestones(cube2008, disp2008);
+      expect(moveCount(disp2008)).toBeLessThanOrEqual(29);
+      expect(disp2008[0]?.xCross).toBe(true);
+      expect(disp2008[0]?.xxCross).toBeFalsy();
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('handles maxMoves bounds 6..12 safely without layers[3] crash, enforces <= maxMoves, and works under budgetMs=0/minNodes=0 across all 24 holds', () => {
+    // Repro state from round-1 review (witness solution: D R)
+    const reproCube = Cube.fromString('555333533443544051122221544322000002050311221444051311');
+    expect(isGenuineSimultaneousXXCross(reproCube, ['D', 'R'])).toBe(true);
+
+    // 1. Test every maxMoves bound 6..12 on the repro cube (and with budgetMs=0, minNodes=0 slow-load floor)
+    for (let cap = 6; cap <= 12; cap++) {
+      for (const opts of [
+        { maxMoves: cap, budgetMs: 40, maxResults: 8 },
+        { maxMoves: cap, budgetMs: 0, minNodes: 0, maxResults: 8 },
+      ]) {
+        const plans = findXXCrossPlans(reproCube, opts);
+        expect(plans.length).toBeGreaterThan(0);
+        expect(plans[0]!.moves.length).toBeLessThanOrEqual(2);
+        for (const cand of plans) {
+          expect(cand.moves.length).toBeGreaterThan(0);
+          expect(cand.moves.length).toBeLessThanOrEqual(cap);
+          expect(cand.solvedPairs).toBeGreaterThanOrEqual(2);
+          expect(isGenuineSimultaneousXXCross(reproCube, cand.moves)).toBe(true);
+        }
+      }
+    }
+
+    // 2. Test maxMoves 6..12 on a deeper scramble (SEED_2010) under both normal and slow (budgetMs=0, minNodes=0) budgets:
+    //    must never throw and every returned candidate must strictly obey <= maxMoves & genuine XX-Cross.
+    const deepCube = new Cube(3).applyMoves(['z2', ...SEED_2010]);
+    for (let cap = 6; cap <= 12; cap++) {
+      const normalPlans = findXXCrossPlans(deepCube, { maxMoves: cap, budgetMs: 25, maxResults: 6 });
+      const slowPlans = findXXCrossPlans(deepCube, { maxMoves: cap, budgetMs: 0, minNodes: 0, maxResults: 6 });
+      for (const cand of [...normalPlans, ...slowPlans]) {
+        expect(cand.moves.length).toBeGreaterThan(0);
+        expect(cand.moves.length).toBeLessThanOrEqual(cap);
+        expect(cand.solvedPairs).toBeGreaterThanOrEqual(2);
+        expect(isGenuineSimultaneousXXCross(deepCube, cand.moves)).toBe(true);
+      }
+    }
+
+    // 3. Verify all 24 holds (6 bases x 4 y-rotations) at maxMoves=6 with budgetMs=0 & minNodes=0
+    const bases: string[][] = [[], ['x'], ['x2'], ["x'"], ['z'], ["z'"]];
+    const yRots: string[][] = [[], ['y'], ['y2'], ["y'"]];
+    for (const b of bases) {
+      for (const y of yRots) {
+        const held = reproCube.clone().applyMoves([...b, ...y]);
+        const plans = findXXCrossPlans(held, { maxMoves: 6, budgetMs: 0, minNodes: 0, maxResults: 6 });
+        expect(plans.length).toBeGreaterThan(0);
+        expect(plans[0]!.moves.length).toBe(2);
+        for (const cand of plans) {
+          expect(cand.moves.length).toBeLessThanOrEqual(6);
+          expect(isGenuineSimultaneousXXCross(held, cand.moves)).toBe(true);
+        }
+      }
+    }
+  });
 });

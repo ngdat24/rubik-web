@@ -610,6 +610,14 @@ const PAIR_INDEX_OF: readonly (readonly number[])[] = (() => {
   return tbl;
 })();
 
+const MOVE_SUFFIXES = ['', "'", '2'] as const;
+const turnPermsU8: readonly Uint8Array[] = turns.map(t => new Uint8Array(t.permutation));
+const turnInvIdx: readonly number[] = turns.map((t, idx) => {
+  const s = idx % 3;
+  return t.face * 3 + (s === 0 ? 1 : s === 1 ? 0 : 2);
+});
+const turnFaceOf: readonly number[] = turns.map(t => t.face);
+
 const edgeKey4 = (a: number, b: number, c: number, d: number) => ((a * 54 + b) * 54 + c) * 54 + d;
 
 function edgeKey3(skip: number, e0: number, e1: number, e2: number, e3: number): number {
@@ -619,29 +627,38 @@ function edgeKey3(skip: number, e0: number, e1: number, e2: number, e3: number):
   return (e0 * 54 + e1) * 54 + e2;
 }
 
-interface XXCrossTables {
-  key: string;
+interface HoldCanonicalMap {
+  /** Maps physical sticker index on the user's cube -> canonical z2 sticker index (white on D, green on F). */
+  toCanonSticker: Uint8Array;
+  /** Maps canonical face index 0..5 (U,R,F,D,L,B) -> physical face index on the user's cube. */
+  canonFaceToUser: Uint8Array;
+}
+
+interface CanonicalXXTables {
   goalKey: number;
   targetCross: number[];
   cTarget: number[];
   eTarget: number[];
-  /** Adjacent Cross-edge indices `[e1, e2]` for each F2L slot `0..3` (for 2x2x2 blockbuilding). */
   slotAdjEdges: [number, number][];
-  /** Cross-face rotation permutations `D^0, D^1, D^2, D^3` and their inverses (works on all 24 holds). */
-  dPerms: Uint8Array[];
   dInvPerms: Uint8Array[];
-  targetCrossRot: number[][];
   pairDists: Uint8Array[];
   crossDists: Uint8Array[];
-  /** Unified depth-3 reverse XX-Cross table keyed by `edgeKey4`, mapping to 6 slot-pair submaps. */
-  revXX3ByEk: Map<number, (Map<number, string[]> | undefined)[]>;
-  /** Unified depth-3 reverse 3-edges + 1-pair table per open edge `0..3`, mapping `edgeKey3` -> 4 slot submaps. */
-  rev3E1PBySkip: Map<number, (Map<number, string[]> | undefined)[]>[];
-  /** Compact depth-3 reverse 2x2x2 block table per slot `0..3`, mapping `e1*54+e2` -> `pairKey -> path`. */
-  rev2E1P: Map<number, Map<number, string[]>>[];
+  /** Flat open-addressing depth 0..4 reverse XX-Cross table (186,554 entries, 35.6% load). */
+  revMask: number;
+  revKHi: Uint32Array;
+  revKLo: Uint32Array;
+  revValPath: Uint32Array;
+  /** 1.06 MB 1-bit prefilter indexed by edgeKey4: rejects 99.6% of non-matching states in O(1). */
+  ekBits: Uint8Array;
+  /** Compact depth-3 reverse 3-edges + 1-pair table (packed uint32 paths, zero string allocations). */
+  rev3E1P: Map<number, (Map<number, number> | undefined)[]>[];
+  /** Compact depth-3 reverse 2x2x2 block table per slot (packed uint32 paths). */
+  rev2E1P: Map<number, Map<number, number>>[];
+  /** Lookup table indexed by `whiteFace * 6 + greenFace` for all 24 legal cube holds. */
+  holds: (HoldCanonicalMap | undefined)[];
 }
 
-const xxTablesCache = new Map<string, XXCrossTables>();
+let canonicalXXTables: CanonicalXXTables | undefined;
 const identityPerm54 = Uint8Array.from({ length: 54 }, (_, i) => i);
 
 function buildPairDistTable(cTarget: number, eTarget: number): Uint8Array {
@@ -652,9 +669,10 @@ function buildPairDistTable(cTarget: number, eTarget: number): Uint8Array {
     const c = queue[head]!;
     const e = queue[head + 1]!;
     const d = dist[c * 54 + e]!;
-    for (const turn of turns) {
-      const nc = turn.permutation[c]!;
-      const ne = turn.permutation[e]!;
+    for (let ti = 0; ti < 18; ti++) {
+      const perm = turnPermsU8[ti]!;
+      const nc = perm[c]!;
+      const ne = perm[e]!;
       const nk = nc * 54 + ne;
       if (dist[nk] !== 9) continue;
       dist[nk] = d + 1;
@@ -671,8 +689,8 @@ function buildEdgeDistTable(target: number): Uint8Array {
   for (let i = 0; i < queue.length; i++) {
     const cur = queue[i]!;
     const d = dist[cur]!;
-    for (const turn of turns) {
-      const nxt = turn.permutation[cur]!;
+    for (let ti = 0; ti < 18; ti++) {
+      const nxt = turnPermsU8[ti]![cur]!;
       if (dist[nxt] !== 9) continue;
       dist[nxt] = d + 1;
       queue.push(nxt);
@@ -681,159 +699,276 @@ function buildEdgeDistTable(target: number): Uint8Array {
   return dist;
 }
 
-function recordSubmap(
-  outer: Map<number, (Map<number, string[]> | undefined)[]>,
-  outerKey: number,
-  slotsLen: number,
-  slotIdx: number,
-  innerKey: number,
-  path: string[],
-) {
-  let arr = outer.get(outerKey);
-  if (!arr) {
-    arr = new Array<Map<number, string[]> | undefined>(slotsLen);
-    outer.set(outerKey, arr);
+function buildHoldCanonicalMaps(): (HoldCanonicalMap | undefined)[] {
+  const holds = new Array<HoldCanonicalMap | undefined>(36);
+  const canonCube = new Cube(3).applyMove('z2');
+  const canonCenterColors = [0, 1, 2, 3, 4, 5].map(f => canonCube.state[f * 9 + 4]!);
+  const bases = [[], ['x'], ['x2'], ["x'"], ['z'], ["z'"]];
+  const yRots = [[], ['y'], ['y2'], ["y'"]];
+
+  for (const b of bases) {
+    for (const y of yRots) {
+      const rotMoves = [...b, ...y];
+      const cColor = canonCube.clone().applyMoves(rotMoves);
+      const wf = faceFor(cColor, 0);
+      const gf = faceFor(cColor, 2);
+      const canonFaceToUser = new Uint8Array(6);
+      for (let cf = 0; cf < 6; cf++) {
+        canonFaceToUser[cf] = faceFor(cColor, canonCenterColors[cf]!);
+      }
+      // Track where each canonical sticker index 0..53 moves under rotMoves:
+      // cIdx.state[userPos] === canonPos, so toCanonSticker[userPos] = canonPos!
+      const cIdx = new Cube(3);
+      for (let i = 0; i < 54; i++) cIdx.state[i] = i;
+      cIdx.applyMoves(rotMoves);
+      const toCanonSticker = new Uint8Array(54);
+      for (let u = 0; u < 54; u++) toCanonSticker[u] = cIdx.state[u]!;
+      holds[wf * 6 + gf] = { toCanonSticker, canonFaceToUser };
+    }
   }
-  let inner = arr[slotIdx];
-  if (!inner) {
-    inner = new Map<number, string[]>();
-    arr[slotIdx] = inner;
-  }
-  if (!inner.has(innerKey)) inner.set(innerKey, path);
+  return holds;
 }
 
-function recordNested(map: Map<number, Map<number, string[]>>, k1: number, k2: number, path: string[]) {
-  let inner = map.get(k1);
-  if (!inner) {
-    inner = new Map();
-    map.set(k1, inner);
-  }
-  if (!inner.has(k2)) inner.set(k2, path);
-}
+function getCanonicalXXTables(): CanonicalXXTables {
+  if (canonicalXXTables) return canonicalXXTables;
 
-function getXXCrossTables(
-  crossFace: number,
-  targetCross: number[],
-  cTarget: number[],
-  eTarget: number[],
-  slotAdjEdges: [number, number][],
-): XXCrossTables {
+  // Canonical frame: z2 (white center 0 on D = face 3, green center 2 on F = face 2)
+  const base = new Cube(3).applyMove('z2');
+  const edgesBase = crossEdges(base, 3);
+  const f2lBase = recognizeF2L(base.state, 0);
+  const targetCross = edgesBase.map(e => e.to);
+  const cTarget = f2lBase.slots.map(s => s.corner.targetStickers[0]!);
+  const eTarget = f2lBase.slots.map(s => s.edge.targetStickers[0]!);
+  const slotAdjEdges: [number, number][] = f2lBase.slots.map(slot => {
+    const adj: number[] = [];
+    for (let e = 0; e < 4; e++) {
+      if (slot.corner.colors.includes(edgesBase[e]!.colors[1]!)) adj.push(e);
+    }
+    return [adj[0] ?? 0, adj[1] ?? 1];
+  });
+
   const goalKey = edgeKey4(targetCross[0]!, targetCross[1]!, targetCross[2]!, targetCross[3]!);
-  const key = `${crossFace}:${goalKey}:${cTarget.join(',')}:${eTarget.join(',')}`;
-  const hit = xxTablesCache.get(key);
-  if (hit) return hit;
-
-  const cfName = FACE_NAMES[crossFace]!;
-  const p1 = new Uint8Array(turnsByMove.get(cfName)!.permutation);
-  const p2 = new Uint8Array(turnsByMove.get(cfName + '2')!.permutation);
-  const p3 = new Uint8Array(turnsByMove.get(cfName + "'")!.permutation);
-  const dPerms = [identityPerm54, p1, p2, p3];
-  const dInvPerms = [identityPerm54, p3, p2, p1];
-  const targetCrossRot = dPerms.map(perm => targetCross.map(t => perm[t]!));
+  // D-face turns in canonical z2 frame: indices 9='D', 10="D'", 11='D2'
+  const pD1 = turnPermsU8[9]!;
+  const pD3 = turnPermsU8[10]!;
+  const pD2 = turnPermsU8[11]!;
+  const dInvPerms = [identityPerm54, pD3, pD2, pD1];
 
   const pairDists = [0, 1, 2, 3].map(k => buildPairDistTable(cTarget[k]!, eTarget[k]!));
   const crossDists = targetCross.map(t => buildEdgeDistTable(t));
-  const revXX3ByEk = new Map<number, (Map<number, string[]> | undefined)[]>();
-  const rev3E1PBySkip: Map<number, (Map<number, string[]> | undefined)[]>[] = Array.from({ length: 4 }, () => new Map());
-  const rev2E1P: Map<number, Map<number, string[]>>[] = Array.from({ length: 4 }, () => new Map());
 
-  const start = [...targetCross, ...cTarget, ...eTarget];
-  for (let p = 0; p < 6; p++) {
-    const [a, b] = SLOT_PAIRS[p]!;
-    recordSubmap(
-      revXX3ByEk,
-      goalKey,
-      6,
-      p,
-      (cTarget[a]! * 54 + eTarget[a]!) * 2916 + (cTarget[b]! * 54 + eTarget[b]!),
-      [],
-    );
-  }
+  // Build flat depth 0..4 reverse XX-Cross table + depth 0..3 rev3E1P & rev2E1P in ONE BFS pass!
+  const CAP = 1 << 19; // 524,288 slots (~35.6% load for 186,554 entries)
+  const MASK = CAP - 1;
+  const revKHi = new Uint32Array(CAP);
+  const revKLo = new Uint32Array(CAP);
+  const revValPath = new Uint32Array(CAP);
+  const ekBits = new Uint8Array(((54 * 54 * 54 * 54) + 7) >>> 3);
+
+  const putRev = (ek: number, p: number, pairVal: number, packedPath: number) => {
+    const hi = ((ek << 3) | p) + 1;
+    let h = (Math.imul(hi ^ (hi >>> 16), 0x45d9f3b) ^ Math.imul(pairVal ^ (pairVal >>> 15), 0x119de1f3)) & MASK;
+    while (true) {
+      const cur = revKHi[h]!;
+      if (cur === 0) {
+        revKHi[h] = hi;
+        revKLo[h] = pairVal;
+        revValPath[h] = packedPath;
+        ekBits[ek >>> 3] = (ekBits[ek >>> 3] ?? 0) | (1 << (ek & 7));
+        return;
+      }
+      if (cur === hi && revKLo[h] === pairVal) return;
+      h = (h + 1) & MASK;
+    }
+  };
+
+  const rev3E1P: Map<number, (Map<number, number> | undefined)[]>[] = Array.from({ length: 4 }, () => new Map());
+  const rev2E1P: Map<number, Map<number, number>>[] = Array.from({ length: 4 }, () => new Map());
+  const rec3 = (skip: number, k3: number, a: number, pkA: number, pack: number) => {
+    let arr = rev3E1P[skip]!.get(k3);
+    if (!arr) {
+      arr = [undefined, undefined, undefined, undefined];
+      rev3E1P[skip]!.set(k3, arr);
+    }
+    let m = arr[a];
+    if (!m) {
+      m = new Map<number, number>();
+      arr[a] = m;
+    }
+    if (!m.has(pkA)) m.set(pkA, pack);
+  };
+  const rec2 = (a: number, k2: number, pkA: number, pack: number) => {
+    let m = rev2E1P[a]!.get(k2);
+    if (!m) {
+      m = new Map<number, number>();
+      rev2E1P[a]!.set(k2, m);
+    }
+    if (!m.has(pkA)) m.set(pkA, pack);
+  };
+
+  // Depth 0 seeds for rev3E1P and rev2E1P
   for (let skip = 0; skip < 4; skip++) {
     const k3 = edgeKey3(skip, targetCross[0]!, targetCross[1]!, targetCross[2]!, targetCross[3]!);
-    for (let a = 0; a < 4; a++) {
-      recordSubmap(rev3E1PBySkip[skip]!, k3, 4, a, cTarget[a]! * 54 + eTarget[a]!, []);
-    }
+    for (let a = 0; a < 4; a++) rec3(skip, k3, a, cTarget[a]! * 54 + eTarget[a]!, 0);
   }
   for (let a = 0; a < 4; a++) {
     const [ae1, ae2] = slotAdjEdges[a]!;
-    recordNested(rev2E1P[a]!, targetCross[ae1]! * 54 + targetCross[ae2]!, cTarget[a]! * 54 + eTarget[a]!, []);
+    rec2(a, targetCross[ae1]! * 54 + targetCross[ae2]!, cTarget[a]! * 54 + eTarget[a]!, 0);
   }
 
-  let frontier: { s: number[]; path: string[]; lastFace: number }[] = [{ s: start, path: [], lastFace: -1 }];
-  for (let depth = 1; depth <= 3; depth++) {
-    const nextFrontier: { s: number[]; path: string[]; lastFace: number }[] = [];
-    for (let fi = 0; fi < frontier.length; fi++) {
-      const node = frontier[fi]!;
-      const s = node.s;
-      for (let ti = 0; ti < turns.length; ti++) {
-        const turn = turns[ti]!;
-        if (turn.face === node.lastFace) continue;
-        if (node.lastFace >= 0 && turn.face === opposite(node.lastFace) && turn.face < node.lastFace) continue;
-        const perm = turn.permutation;
-        const n0 = perm[s[0]!]!, n1 = perm[s[1]!]!, n2 = perm[s[2]!]!, n3 = perm[s[3]!]!;
-        const ek = edgeKey4(n0, n1, n2, n3);
-        const c0 = perm[s[4]!]!, c1 = perm[s[5]!]!, c2 = perm[s[6]!]!, c3 = perm[s[7]!]!;
-        const e0 = perm[s[8]!]!, e1 = perm[s[9]!]!, e2 = perm[s[10]!]!, e3 = perm[s[11]!]!;
-        const nextPath = [...node.path, turn.move];
-        const pk0 = c0 * 54 + e0;
-        const pk1 = c1 * 54 + e1;
-        const pk2 = c2 * 54 + e2;
-        const pk3 = c3 * 54 + e3;
-        const pks = [pk0, pk1, pk2, pk3];
-        const ne = [n0, n1, n2, n3];
+  let fLen = 1;
+  let fState = new Uint8Array(3500 * 12);
+  let fPath = new Uint32Array(3500);
+  let fLast = new Int8Array(3500);
+  for (let i = 0; i < 4; i++) {
+    fState[i] = targetCross[i]!;
+    fState[4 + i] = cTarget[i]!;
+    fState[8 + i] = eTarget[i]!;
+  }
+  fPath[0] = 0;
+  fLast[0] = -1;
+  let nState = new Uint8Array(3500 * 12);
+  let nPath = new Uint32Array(3500);
+  let nLast = new Int8Array(3500);
+
+  for (let depth = 1; depth <= 4; depth++) {
+    let nLen = 0;
+    const shift = 3 + (depth - 1) * 5;
+    for (let fi = 0; fi < fLen; fi++) {
+      const off = fi * 12;
+      const s0 = fState[off]!, s1 = fState[off + 1]!, s2 = fState[off + 2]!, s3 = fState[off + 3]!;
+      const c0 = fState[off + 4]!, c1 = fState[off + 5]!, c2 = fState[off + 6]!, c3 = fState[off + 7]!;
+      const e0 = fState[off + 8]!, e1 = fState[off + 9]!, e2 = fState[off + 10]!, e3 = fState[off + 11]!;
+      const lf = fLast[fi]!;
+      const pp = fPath[fi]!;
+      for (let ti = 0; ti < 18; ti++) {
+        const tf = turnFaceOf[ti]!;
+        if (tf === lf) continue;
+        if (lf >= 0 && tf === opposite(lf) && tf < lf) continue;
+        const perm = turnPermsU8[ti]!;
+        const ns0 = perm[s0]!, ns1 = perm[s1]!, ns2 = perm[s2]!, ns3 = perm[s3]!;
+        const ek = edgeKey4(ns0, ns1, ns2, ns3);
+        const nc0 = perm[c0]!, nc1 = perm[c1]!, nc2 = perm[c2]!, nc3 = perm[c3]!;
+        const ne0 = perm[e0]!, ne1 = perm[e1]!, ne2 = perm[e2]!, ne3 = perm[e3]!;
+        const np = (pp & ~7) | depth | (ti << shift);
+        const pk0 = nc0 * 54 + ne0;
+        const pk1 = nc1 * 54 + ne1;
+        const pk2 = nc2 * 54 + ne2;
+        const pk3 = nc3 * 54 + ne3;
 
         // Only record reverse XX-Cross tails that keep Cross open until the final forward move.
         if (ek !== goalKey) {
-          recordSubmap(revXX3ByEk, ek, 6, 0, pk0 * 2916 + pk1, nextPath);
-          recordSubmap(revXX3ByEk, ek, 6, 1, pk0 * 2916 + pk2, nextPath);
-          recordSubmap(revXX3ByEk, ek, 6, 2, pk0 * 2916 + pk3, nextPath);
-          recordSubmap(revXX3ByEk, ek, 6, 3, pk1 * 2916 + pk2, nextPath);
-          recordSubmap(revXX3ByEk, ek, 6, 4, pk1 * 2916 + pk3, nextPath);
-          recordSubmap(revXX3ByEk, ek, 6, 5, pk2 * 2916 + pk3, nextPath);
+          putRev(ek, 0, pk0 * 2916 + pk1, np);
+          putRev(ek, 1, pk0 * 2916 + pk2, np);
+          putRev(ek, 2, pk0 * 2916 + pk3, np);
+          putRev(ek, 3, pk1 * 2916 + pk2, np);
+          putRev(ek, 4, pk1 * 2916 + pk3, np);
+          putRev(ek, 5, pk2 * 2916 + pk3, np);
         }
 
-        for (let skip = 0; skip < 4; skip++) {
-          const k3 = edgeKey3(skip, n0, n1, n2, n3);
-          for (let a = 0; a < 4; a++) {
-            recordSubmap(rev3E1PBySkip[skip]!, k3, 4, a, pks[a]!, nextPath);
+        if (depth <= 3) {
+          const pks = [pk0, pk1, pk2, pk3];
+          const nes = [ns0, ns1, ns2, ns3];
+          for (let skip = 0; skip < 4; skip++) {
+            const k3 = edgeKey3(skip, ns0, ns1, ns2, ns3);
+            for (let a = 0; a < 4; a++) rec3(skip, k3, a, pks[a]!, np);
           }
-        }
-        for (let a = 0; a < 4; a++) {
-          const [ae1, ae2] = slotAdjEdges[a]!;
-          recordNested(rev2E1P[a]!, ne[ae1]! * 54 + ne[ae2]!, pks[a]!, nextPath);
-        }
-
-        if (depth < 3) {
-          nextFrontier.push({
-            s: [n0, n1, n2, n3, c0, c1, c2, c3, e0, e1, e2, e3],
-            path: nextPath,
-            lastFace: turn.face,
-          });
+          for (let a = 0; a < 4; a++) {
+            const [ae1, ae2] = slotAdjEdges[a]!;
+            rec2(a, nes[ae1]! * 54 + nes[ae2]!, pks[a]!, np);
+          }
+          const no = nLen * 12;
+          nState[no] = ns0; nState[no + 1] = ns1; nState[no + 2] = ns2; nState[no + 3] = ns3;
+          nState[no + 4] = nc0; nState[no + 5] = nc1; nState[no + 6] = nc2; nState[no + 7] = nc3;
+          nState[no + 8] = ne0; nState[no + 9] = ne1; nState[no + 10] = ne2; nState[no + 11] = ne3;
+          nPath[nLen] = np;
+          nLast[nLen] = tf;
+          nLen++;
         }
       }
     }
-    frontier = nextFrontier;
+    if (depth < 4) {
+      fLen = nLen;
+      const ts = fState; fState = nState; nState = ts;
+      const tp = fPath; fPath = nPath; nPath = tp;
+      const tl = fLast; fLast = nLast; nLast = tl;
+    }
   }
 
-  const built: XXCrossTables = {
-    key,
+  canonicalXXTables = {
     goalKey,
     targetCross,
     cTarget,
     eTarget,
     slotAdjEdges,
-    dPerms,
     dInvPerms,
-    targetCrossRot,
     pairDists,
     crossDists,
-    revXX3ByEk,
-    rev3E1PBySkip,
+    revMask: MASK,
+    revKHi,
+    revKLo,
+    revValPath,
+    ekBits,
+    rev3E1P,
     rev2E1P,
+    holds: buildHoldCanonicalMaps(),
   };
-  xxTablesCache.set(key, built);
-  return built;
+  return canonicalXXTables;
+}
+
+/**
+ * Combine and simplify integer move indices (`0..17`) directly into `out` without string/regex parsing.
+ * Handles adjacent same-face cancellation/merging (`R + R' -> empty`, `R + R -> R2`) and opposite-face
+ * commuting cancellations (`R + L + R' -> L`). Returns simplified length.
+ */
+function combineSimplifyIdx(
+  fwdArr: Uint8Array,
+  fwdLen: number,
+  extraIdx: number,
+  revPack: number,
+  out: Uint8Array,
+): number {
+  let len = 0;
+  const pushMove = (m: number) => {
+    const f = turnFaceOf[m]!;
+    const q = m % 3 === 0 ? 1 : m % 3 === 1 ? 3 : 2;
+    // Check merge against last move or penultimate opposite-face commuting move
+    if (len > 0) {
+      const prev = out[len - 1]!;
+      const pf = turnFaceOf[prev]!;
+      if (pf === f) {
+        const pq = prev % 3 === 0 ? 1 : prev % 3 === 1 ? 3 : 2;
+        const sum = (pq + q) & 3;
+        if (sum === 0) len--;
+        else out[len - 1] = f * 3 + (sum === 1 ? 0 : sum === 3 ? 1 : 2);
+        return;
+      }
+      if (len > 1 && pf === opposite(f)) {
+        const prev2 = out[len - 2]!;
+        if (turnFaceOf[prev2] === f) {
+          const pq = prev2 % 3 === 0 ? 1 : prev2 % 3 === 1 ? 3 : 2;
+          const sum = (pq + q) & 3;
+          if (sum === 0) {
+            out[len - 2] = prev;
+            len--;
+          } else {
+            out[len - 2] = f * 3 + (sum === 1 ? 0 : sum === 3 ? 1 : 2);
+          }
+          return;
+        }
+      }
+    }
+    out[len++] = m;
+  };
+
+  for (let i = 0; i < fwdLen; i++) pushMove(fwdArr[i]!);
+  if (extraIdx >= 0) pushMove(extraIdx);
+  const revLen = revPack & 7;
+  for (let i = revLen - 1; i >= 0; i--) {
+    const ti = (revPack >>> (3 + i * 5)) & 31;
+    pushMove(turnInvIdx[ti]!);
+  }
+  return len;
 }
 
 /**
@@ -875,14 +1010,17 @@ export function isGenuineSimultaneousXXCross(cube: Cube, moves: readonly string[
 }
 
 /**
- * Directed two-stage blockbuilding (3-edge + 1-pair open blocks AND 2x2x2 blocks) +
- * D-offset-aware unified length-ordered beam + depth-3 reverse meet-in-the-middle search
- * across all 6 F2L slot-pair combinations for genuine simultaneous XX-Cross solutions
- * (only used by `xxcross-1lll` profile).
- *
- * Uses a guaranteed minimum node floor alongside wall-clock budgeting so slower CPUs maintain
- * high XX-Cross coverage deterministically, and ranks verified candidates by both XX-Cross HTM
- * and remaining 2-pair F2L distance across diverse slot-pair masks.
+ * Color-anchored 24-hold-invariant hybrid XX-Cross solver (only used by `xxcross-1lll` profile):
+ * - Canonicalizes any cube hold onto the single D-cross / F-green coordinate frame so all 24 holds
+ *   achieve identical XX-Cross discovery and share one compact cached table set (~45 ms once).
+ * - Stage 1 performs a depth 0..3 scan (up to 3,502 nodes) against depth-4 flat `revXX4`
+ *   (186,554 entries + 1.06 MB bitset), `rev3E1P`, and `rev2E1P` (up to 6-move 2x2x2 blocks),
+ *   plus a zero-allocation depth-4 leaf probe meeting `revXX4` (4+4 depth search),
+ *   and when `maxMoves >= 7` (`maxPrefixLen >= 3`) seeds free-blockbuilding depth-3 beam states
+ *   across all 4 D-offsets and probes depth-4 `rev3E1P` (7-move open-edge blocks when `maxPrefixLen >= 7`).
+ * - Stage 2 runs a unified length-ordered D-offset-aware multi-pair beam up to `maxMoves - 4` (8),
+ *   with exact admissible lower-bound pruning, adaptive difficulty width, and a deterministic
+ *   `minNodes` floor so slower CPUs retain high coverage.
  */
 export function findXXCrossPlans(
   cube: Cube,
@@ -891,53 +1029,100 @@ export function findXXCrossPlans(
   const maxMoves = Math.min(12, Math.max(6, options.maxMoves ?? 12));
   const budgetMs = options.budgetMs ?? 36;
   const maxResults = options.maxResults ?? 10;
-  const minNodes = options.minNodes ?? 18000;
+  const minNodes = options.minNodes ?? 26000;
   const crossFace = faceFor(cube, 0);
   if (crossSolved(cube.state, crossFace)) return [];
 
-  const edgesList = crossEdges(cube, crossFace);
-  const f2l0 = recognizeF2L(cube.state, 0);
-  const targetCross = edgesList.map(e => e.to);
-  const cTarget = f2l0.slots.map(s => s.corner.targetStickers[0]!);
-  const eTarget = f2l0.slots.map(s => s.edge.targetStickers[0]!);
-  const slotAdjEdges: [number, number][] = f2l0.slots.map(slot => {
-    const adj: number[] = [];
-    for (let e = 0; e < 4; e++) {
-      if (slot.corner.colors.includes(edgesList[e]!.colors[1]!)) adj.push(e);
-    }
-    return [adj[0] ?? 0, adj[1] ?? 1];
-  });
+  const tables = getCanonicalXXTables();
+  const greenFace = faceFor(cube, 2);
+  const hold = tables.holds[crossFace * 6 + greenFace];
+  if (!hold) return [];
 
-  const tables = getXXCrossTables(crossFace, targetCross, cTarget, eTarget, slotAdjEdges);
-  const { goalKey, dInvPerms, targetCrossRot, pairDists, crossDists, revXX3ByEk, rev3E1PBySkip, rev2E1P } = tables;
+  const { toCanonSticker, canonFaceToUser } = hold;
+  const {
+    goalKey,
+    cTarget,
+    eTarget,
+    slotAdjEdges,
+    dInvPerms,
+    pairDists,
+    crossDists,
+    revMask,
+    revKHi,
+    revKLo,
+    revValPath,
+    ekBits,
+    rev3E1P,
+    rev2E1P,
+  } = tables;
 
   const deadline = performance.now() + budgetMs;
 
-  const ce0 = edgesList.map(e => e.from);
-  const c0 = f2l0.slots.map(s => s.corner.stickers[0]!);
-  const e0 = f2l0.slots.map(s => s.edge.stickers[0]!);
+  // Map user's 12 tracked stickers (4 Cross edges + 4 F2L corners + 4 F2L edges) into canonical z2 order!
+  // Canonical z2 crossEdges & f2l slots are ordered by colors so we match by canonical target sticker.
+  const userEdges = crossEdges(cube, crossFace);
+  const f2l0 = recognizeF2L(cube.state, 0);
+  const ce0 = [0, 0, 0, 0];
+  for (const ue of userEdges) {
+    const canonTo = toCanonSticker[ue.to]!;
+    const idx = tables.targetCross.indexOf(canonTo);
+    if (idx < 0) return [];
+    ce0[idx] = toCanonSticker[ue.from]!;
+  }
+  const c0 = [0, 0, 0, 0];
+  const e0 = [0, 0, 0, 0];
+  for (const slot of f2l0.slots) {
+    let idx = -1;
+    let cPos = -1;
+    for (let j = 0; j < slot.corner.targetStickers.length; j++) {
+      const found = cTarget.indexOf(toCanonSticker[slot.corner.targetStickers[j]!]!);
+      if (found >= 0) {
+        idx = found;
+        cPos = j;
+        break;
+      }
+    }
+    if (idx < 0 || cPos < 0) return [];
+    let ePos = -1;
+    for (let j = 0; j < slot.edge.targetStickers.length; j++) {
+      if (toCanonSticker[slot.edge.targetStickers[j]!] === eTarget[idx]) {
+        ePos = j;
+        break;
+      }
+    }
+    if (ePos < 0) return [];
+    c0[idx] = toCanonSticker[slot.corner.stickers[cPos]!]!;
+    e0[idx] = toCanonSticker[slot.edge.stickers[ePos]!]!;
+  }
 
-  const foundXX = new Map<string, { moves: string[]; remDist: number; mask: number }>();
+  const getRev = (ek: number, p: number, pairVal: number): number => {
+    const hi = ((ek << 3) | p) + 1;
+    let h = (Math.imul(hi ^ (hi >>> 16), 0x45d9f3b) ^ Math.imul(pairVal ^ (pairVal >>> 15), 0x119de1f3)) & revMask;
+    while (true) {
+      const cur = revKHi[h]!;
+      if (cur === 0) return -1;
+      if (cur === hi && revKLo[h] === pairVal) return revValPath[h]!;
+      h = (h + 1) & revMask;
+    }
+  };
+
+  const foundXX = new Map<string, { idxMoves: Uint8Array; remDist: number; mask: number }>();
   const foundMasks = new Set<number>();
   let bestXXLen = maxMoves + 1;
+  const simpBuf = new Uint8Array(24);
+  const tmpFwd = new Uint8Array(12);
 
-  const recordXXRaw = (moves: string[]) => {
-    if (!moves.length || moves.length > maxMoves) return;
-    const k = moves.join(' ');
-    if (foundXX.has(k)) return;
-    // Fast 12-piece simulation verifies Cross stays open until the final move and computes
-    // solved slot mask + remaining 2-pair F2L distance in O(1) without Cube.clone().
+  const recordXXIdx = (arr: Uint8Array, len: number) => {
+    if (len < 1 || len > maxMoves) return;
     let s0 = ce0[0]!, s1 = ce0[1]!, s2 = ce0[2]!, s3 = ce0[3]!;
     let sc0 = c0[0]!, sc1 = c0[1]!, sc2 = c0[2]!, sc3 = c0[3]!;
     let se0 = e0[0]!, se1 = e0[1]!, se2 = e0[2]!, se3 = e0[3]!;
-    for (let i = 0; i < moves.length; i++) {
-      const turn = turnsByMove.get(moves[i]!);
-      if (!turn) return;
-      const perm = turn.permutation;
+    for (let i = 0; i < len; i++) {
+      const perm = turnPermsU8[arr[i]!]!;
       s0 = perm[s0]!; s1 = perm[s1]!; s2 = perm[s2]!; s3 = perm[s3]!;
       sc0 = perm[sc0]!; sc1 = perm[sc1]!; sc2 = perm[sc2]!; sc3 = perm[sc3]!;
       se0 = perm[se0]!; se1 = perm[se1]!; se2 = perm[se2]!; se3 = perm[se3]!;
-      if (i < moves.length - 1 && edgeKey4(s0, s1, s2, s3) === goalKey) return;
+      if (i < len - 1 && edgeKey4(s0, s1, s2, s3) === goalKey) return;
     }
     if (edgeKey4(s0, s1, s2, s3) !== goalKey) return;
     const scs = [sc0, sc1, sc2, sc3];
@@ -954,278 +1139,372 @@ export function findXXCrossPlans(
       }
     }
     if (solvedPairs < 2) return;
-    foundXX.set(k, { moves, remDist, mask });
+    let k = '';
+    for (let i = 0; i < len; i++) k += String.fromCharCode(65 + arr[i]!);
+    if (foundXX.has(k)) return;
+    foundXX.set(k, { idxMoves: arr.slice(0, len), remDist, mask });
     foundMasks.add(mask);
-    if (moves.length < bestXXLen) bestXXLen = moves.length;
+    if (len < bestXXLen) bestXXLen = len;
   };
 
-  const probeRevXX3 = (
+  const probeRev4 = (
     ek: number,
     pk0: number,
     pk1: number,
     pk2: number,
     pk3: number,
-    prefix: string[],
-    extraMove: string | undefined,
-    prefixLen: number,
+    fwdArr: Uint8Array,
+    fwdLen: number,
+    extraIdx: number,
   ) => {
-    const submaps = revXX3ByEk.get(ek);
-    if (!submaps) return;
-    const pks = [pk0, pk1, pk2, pk3];
-    for (let p = 0; p < 6; p++) {
-      const m = submaps[p];
-      if (!m) continue;
-      const [a, b] = SLOT_PAIRS[p]!;
-      const tail = m.get(pks[a]! * 2916 + pks[b]!);
-      if (tail && prefixLen + tail.length <= maxMoves) {
-        const raw = extraMove ? [...prefix, extraMove, ...invert(tail)] : [...prefix, ...invert(tail)];
-        const moves = simplify(raw);
-        if (moves.length > 0 && moves.length <= maxMoves) recordXXRaw(moves);
-      }
+    const pLen = fwdLen + (extraIdx >= 0 ? 1 : 0);
+    let r: number;
+    if ((r = getRev(ek, 0, pk0 * 2916 + pk1)) !== -1 && pLen + (r & 7) <= maxMoves) {
+      recordXXIdx(simpBuf, combineSimplifyIdx(fwdArr, fwdLen, extraIdx, r, simpBuf));
+    }
+    if ((r = getRev(ek, 1, pk0 * 2916 + pk2)) !== -1 && pLen + (r & 7) <= maxMoves) {
+      recordXXIdx(simpBuf, combineSimplifyIdx(fwdArr, fwdLen, extraIdx, r, simpBuf));
+    }
+    if ((r = getRev(ek, 2, pk0 * 2916 + pk3)) !== -1 && pLen + (r & 7) <= maxMoves) {
+      recordXXIdx(simpBuf, combineSimplifyIdx(fwdArr, fwdLen, extraIdx, r, simpBuf));
+    }
+    if ((r = getRev(ek, 3, pk1 * 2916 + pk2)) !== -1 && pLen + (r & 7) <= maxMoves) {
+      recordXXIdx(simpBuf, combineSimplifyIdx(fwdArr, fwdLen, extraIdx, r, simpBuf));
+    }
+    if ((r = getRev(ek, 4, pk1 * 2916 + pk3)) !== -1 && pLen + (r & 7) <= maxMoves) {
+      recordXXIdx(simpBuf, combineSimplifyIdx(fwdArr, fwdLen, extraIdx, r, simpBuf));
+    }
+    if ((r = getRev(ek, 5, pk2 * 2916 + pk3)) !== -1 && pLen + (r & 7) <= maxMoves) {
+      recordXXIdx(simpBuf, combineSimplifyIdx(fwdArr, fwdLen, extraIdx, r, simpBuf));
     }
   };
 
-  interface BlockSeed {
-    s: number[];
-    moves: string[];
-    slotA: number;
-    pairBucket: number;
-    score: number;
-    lastFace: number;
-    is3E1P: boolean;
-  }
-  const blockSeeds = new Map<number, BlockSeed>();
-
-  // Evaluate D-offset-aware block quality across all 4 cross-face offsets (0, D, D2, D').
-  // Returns `{ score, bestB }` where `D`-offset Keyhole/pseudo-Cross states score naturally
-  // instead of being discarded when raw `keptEdges` drops to 0 after a `D` turn!
-  const evalOffsetBlock = (
+  // Zero-allocation D-offset-aware multi-pair heuristic + exact k=0 admissible lower bound!
+  let evScore = 0;
+  let evBucket = 0;
+  let evLB = 0;
+  const evalState = (
     n0: number, n1: number, n2: number, n3: number,
     sc0: number, sc1: number, sc2: number, sc3: number,
     se0: number, se1: number, se2: number, se3: number,
-    slotA: number,
     curLen: number,
-  ): { score: number; bestB: number; minADist: number; maxKept: number } => {
-    const scs = [sc0, sc1, sc2, sc3];
-    const ses = [se0, se1, se2, se3];
-    const cA = scs[slotA]!;
-    const eA = ses[slotA]!;
-    let bestScore = 999;
-    let bestB = (slotA + 1) & 3;
-    let bestADist = 9;
-    let bestKept = 0;
-
+  ) => {
+    let bestSc = 999;
+    let bestBk = 0;
+    let lb0 = 99;
     for (let k = 0; k < 4; k++) {
-      const tRot = targetCrossRot[k]!;
-      const kept =
-        Number(n0 === tRot[0]) +
-        Number(n1 === tRot[1]) +
-        Number(n2 === tRot[2]) +
-        Number(n3 === tRot[3]);
-      if (kept === 0 && k > 0) continue;
       const dInv = dInvPerms[k]!;
-      const aDist = pairDists[slotA]![dInv[cA]! * 54 + dInv[eA]!]!;
-      let b1 = 9;
+      const e0d = crossDists[0]![dInv[n0]!]!;
+      const e1d = crossDists[1]![dInv[n1]!]!;
+      const e2d = crossDists[2]![dInv[n2]!]!;
+      const e3d = crossDists[3]![dInv[n3]!]!;
+      const eSum = e0d + e1d + e2d + e3d;
+      const p0 = pairDists[0]![dInv[sc0]! * 54 + dInv[se0]!]!;
+      const p1 = pairDists[1]![dInv[sc1]! * 54 + dInv[se1]!]!;
+      const p2 = pairDists[2]![dInv[sc2]! * 54 + dInv[se2]!]!;
+      const p3 = pairDists[3]![dInv[sc3]! * 54 + dInv[se3]!]!;
+      let b1 = p0;
+      let i1 = 0;
       let b2 = 9;
-      let b1Idx = (slotA + 1) & 3;
-      for (let b = 0; b < 4; b++) {
-        if (b === slotA) continue;
-        const db = pairDists[b]![dInv[scs[b]!]! * 54 + dInv[ses[b]!]!]!;
-        if (db < b1) {
-          b2 = b1;
-          b1 = db;
-          b1Idx = b;
-        } else if (db < b2) {
-          b2 = db;
-        }
+      let i2 = 1;
+      let b3 = 9;
+      if (p1 < b1) { b3 = b2; b2 = b1; i2 = i1; b1 = p1; i1 = 1; } else { b2 = p1; i2 = 1; }
+      if (p2 < b1) { b3 = b2; b2 = b1; i2 = i1; b1 = p2; i1 = 2; }
+      else if (p2 < b2) { b3 = b2; b2 = p2; i2 = 2; } else { b3 = p2; }
+      if (p3 < b1) { b3 = b2; b2 = b1; i2 = i1; b1 = p3; i1 = 3; }
+      else if (p3 < b2) { b3 = b2; b2 = p3; i2 = 3; }
+      else if (p3 < b3) { b3 = p3; }
+
+      if (k === 0) {
+        let maxE = e0d > e1d ? e0d : e1d;
+        if (e2d > maxE) maxE = e2d;
+        if (e3d > maxE) maxE = e3d;
+        lb0 = maxE > b2 ? maxE : b2;
       }
-      const alignPenalty = k === 0 ? 0 : 0.85;
-      const sc = curLen + alignPenalty + 1.25 * (4 - kept) + 1.05 * aDist + 1.25 * b1 + 0.14 * b2;
-      if (sc < bestScore) {
-        bestScore = sc;
-        bestB = b1Idx;
-        bestADist = aDist;
-        bestKept = kept;
+      const sc = curLen + (k === 0 ? 0 : 0.75) + 0.85 * eSum + 1.15 * b1 + 1.25 * b2 + 0.12 * b3;
+      if (sc < bestSc) {
+        bestSc = sc;
+        bestBk = PAIR_INDEX_OF[i1]![i2]!;
       }
     }
-    return { score: bestScore, bestB, minADist: bestADist, maxKept: bestKept };
+    evScore = bestSc;
+    evBucket = bestBk;
+    evLB = lb0;
   };
 
-  const pushBlockSeed = (moves: string[], slotA: number, maxSeedLen: number, is3E1P: boolean) => {
-    if (!moves.length || moves.length > Math.min(maxSeedLen, maxMoves - 3)) return;
+  interface BeamNode {
+    s0: number; s1: number; s2: number; s3: number;
+    sc0: number; sc1: number; sc2: number; sc3: number;
+    se0: number; se1: number; se2: number; se3: number;
+    /** Move indices 0..5 packed 5 bits each (30 bits). */
+    pLo: number;
+    /** Move indices 6..8 packed 5 bits each (15 bits). */
+    pHi: number;
+    lf: number;
+    sc: number;
+    bk: number;
+  }
+
+  const maxPrefixLen = maxMoves - 4; // 8 for maxMoves = 12 (meets depth-4 revXX4!)
+  const layers: Map<number, BeamNode>[] = Array.from({ length: maxPrefixLen + 1 }, () => new Map());
+
+  const packMoveLo = (arr: Uint8Array, len: number): number => {
+    let lo = 0;
+    const lim = len < 6 ? len : 6;
+    for (let i = 0; i < lim; i++) lo |= arr[i]! << (i * 5);
+    return lo;
+  };
+  const packMoveHi = (arr: Uint8Array, len: number): number => {
+    let hi = 0;
+    for (let i = 6; i < len; i++) hi |= arr[i]! << ((i - 6) * 5);
+    return hi;
+  };
+  const unpackBeamPath = (pLo: number, pHi: number, len: number, out: Uint8Array) => {
+    const lim = len < 6 ? len : 6;
+    for (let i = 0; i < lim; i++) out[i] = (pLo >>> (i * 5)) & 31;
+    for (let i = 6; i < len; i++) out[i] = (pHi >>> ((i - 6) * 5)) & 31;
+  };
+
+  const pushSeedIdx = (arr: Uint8Array, len: number, maxLen: number) => {
+    if (len < 1 || len > Math.min(maxLen, maxPrefixLen)) return;
     let s0 = ce0[0]!, s1 = ce0[1]!, s2 = ce0[2]!, s3 = ce0[3]!;
     let sc0 = c0[0]!, sc1 = c0[1]!, sc2 = c0[2]!, sc3 = c0[3]!;
     let se0 = e0[0]!, se1 = e0[1]!, se2 = e0[2]!, se3 = e0[3]!;
-    for (let i = 0; i < moves.length; i++) {
-      const turn = turnsByMove.get(moves[i]!);
-      if (!turn) return;
-      const perm = turn.permutation;
+    for (let i = 0; i < len; i++) {
+      const perm = turnPermsU8[arr[i]!]!;
       s0 = perm[s0]!; s1 = perm[s1]!; s2 = perm[s2]!; s3 = perm[s3]!;
       sc0 = perm[sc0]!; sc1 = perm[sc1]!; sc2 = perm[sc2]!; sc3 = perm[sc3]!;
       se0 = perm[se0]!; se1 = perm[se1]!; se2 = perm[se2]!; se3 = perm[se3]!;
       if (edgeKey4(s0, s1, s2, s3) === goalKey) {
-        if (i === moves.length - 1) recordXXRaw(moves);
+        if (i === len - 1) recordXXIdx(arr, len);
         return;
       }
     }
-    const ev = evalOffsetBlock(s0, s1, s2, s3, sc0, sc1, sc2, sc3, se0, se1, se2, se3, slotA, moves.length);
     const ek = edgeKey4(s0, s1, s2, s3);
-    // Immediately probe revXX3 on every discovered block seed before Stage-2 quota truncation,
-    // so short 7-10 move XX-Crosses finishing 1-3 moves after a 3E1P/2E1P block are never evicted!
-    if (revXX3ByEk.has(ek)) {
-      probeRevXX3(
-        ek,
-        sc0 * 54 + se0,
-        sc1 * 54 + se1,
-        sc2 * 54 + se2,
-        sc3 * 54 + se3,
-        moves,
-        undefined,
-        moves.length,
-      );
+    if ((ekBits[ek >>> 3]! & (1 << (ek & 7))) !== 0) {
+      probeRev4(ek, sc0 * 54 + se0, sc1 * 54 + se1, sc2 * 54 + se2, sc3 * 54 + se3, arr, len, -1);
     }
-    const pkA = (slotA === 0 ? sc0 * 54 + se0 : slotA === 1 ? sc1 * 54 + se1 : slotA === 2 ? sc2 * 54 + se2 : sc3 * 54 + se3);
-    const key = (ek * 2916 + pkA) * 4 + slotA;
-    const prev = blockSeeds.get(key);
-    if (prev && (prev.moves.length < moves.length || (prev.moves.length === moves.length && prev.score <= ev.score))) return;
-    const lastTurn = turnsByMove.get(moves[moves.length - 1]!);
-    blockSeeds.set(key, {
-      s: [s0, s1, s2, s3, sc0, sc1, sc2, sc3, se0, se1, se2, se3],
-      moves,
-      slotA,
-      pairBucket: PAIR_INDEX_OF[slotA]![ev.bestB]!,
-      score: ev.score,
-      lastFace: lastTurn ? lastTurn.face : -1,
-      is3E1P,
-    });
+    evalState(s0, s1, s2, s3, sc0, sc1, sc2, sc3, se0, se1, se2, se3, len);
+    if (evLB > maxMoves - len) return;
+    const a = SLOT_PAIRS[evBucket]![0]!;
+    const pkA = a === 0 ? sc0 * 54 + se0 : a === 1 ? sc1 * 54 + se1 : a === 2 ? sc2 * 54 + se2 : sc3 * 54 + se3;
+    const dKey = (ek * 2916 + pkA) * 6 + evBucket;
+    const layer = layers[len]!;
+    const prev = layer.get(dKey);
+    if (!prev || evScore < prev.sc) {
+      layer.set(dKey, {
+        s0, s1, s2, s3, sc0, sc1, sc2, sc3, se0, se1, se2, se3,
+        pLo: packMoveLo(arr, len),
+        pHi: packMoveHi(arr, len),
+        lf: turnFaceOf[arr[len - 1]!]!,
+        sc: evScore,
+        bk: evBucket,
+      });
+    }
   };
 
-  // Stage 1: COMPLETE depth 0..3 probe (all 3,502 nodes — zero discarded!) + zero-allocation
-  // depth-4 leaf probe (~4,500 leaves) over revXX3ByEk, rev3E1PBySkip, and rev2E1P (2x2x2 blocks).
-  interface S1Node { s: number[]; path: string[]; lastFace: number; sc: number }
-  let s1Frontier: S1Node[] = [{ s: [...ce0, ...c0, ...e0], path: [], lastFace: -1, sc: 0 }];
-  let s1Probed = 0;
+  // Stage 1: Complete depth 0..3 scan (all 3,502 states) over revXX4, rev3E1P, and rev2E1P (up to 6 moves!)
+  const s1S = [new Uint8Array(12), new Uint8Array(18 * 12), new Uint8Array(243 * 12), new Uint8Array(3240 * 12)];
+  const s1P = [new Uint8Array(1), new Uint8Array(18), new Uint8Array(243 * 2), new Uint8Array(3240 * 3)];
+  const s1L = [new Int8Array(1), new Int8Array(18), new Int8Array(243), new Int8Array(3240)];
+  const s1N = [1, 0, 0, 0];
+  for (let i = 0; i < 4; i++) {
+    s1S[0]![i] = ce0[i]!;
+    s1S[0]![4 + i] = c0[i]!;
+    s1S[0]![8 + i] = e0[i]!;
+  }
+  s1L[0]![0] = -1;
 
+  let nodes = 0;
   for (let d = 0; d <= 3; d++) {
-    const nextF: S1Node[] = [];
-    const atD3 = d === 3;
-    for (let fi = 0; fi < s1Frontier.length; fi++) {
-      s1Probed++;
-      const node = s1Frontier[fi]!;
-      const s = node.s;
-      const s0 = s[0]!, s1 = s[1]!, s2 = s[2]!, s3 = s[3]!;
+    const curS = s1S[d]!;
+    const curP = s1P[d]!;
+    const curL = s1L[d]!;
+    const curN = s1N[d]!;
+    const nxtS = d < 3 ? s1S[d + 1]! : undefined;
+    const nxtP = d < 3 ? s1P[d + 1]! : undefined;
+    const nxtL = d < 3 ? s1L[d + 1]! : undefined;
+    let nLen = 0;
+
+    for (let i = 0; i < curN; i++) {
+      nodes++;
+      const off = i * 12;
+      const s0 = curS[off]!, s1 = curS[off + 1]!, s2 = curS[off + 2]!, s3 = curS[off + 3]!;
+      const sc0 = curS[off + 4]!, sc1 = curS[off + 5]!, sc2 = curS[off + 6]!, sc3 = curS[off + 7]!;
+      const se0 = curS[off + 8]!, se1 = curS[off + 9]!, se2 = curS[off + 10]!, se3 = curS[off + 11]!;
       const ek = edgeKey4(s0, s1, s2, s3);
       if (d > 0 && ek === goalKey) continue;
+      const lf = curL[i]!;
+      const pOff = i * d;
+      for (let k = 0; k < d; k++) tmpFwd[k] = curP[pOff + k]!;
 
-      const pk0 = s[4]! * 54 + s[8]!;
-      const pk1 = s[5]! * 54 + s[9]!;
-      const pk2 = s[6]! * 54 + s[10]!;
-      const pk3 = s[7]! * 54 + s[11]!;
+      const pk0 = sc0 * 54 + se0;
+      const pk1 = sc1 * 54 + se1;
+      const pk2 = sc2 * 54 + se2;
+      const pk3 = sc3 * 54 + se3;
+      if ((ekBits[ek >>> 3]! & (1 << (ek & 7))) !== 0) {
+        probeRev4(ek, pk0, pk1, pk2, pk3, tmpFwd, d, -1);
+      }
+
       const pks = [pk0, pk1, pk2, pk3];
-
-      // 1a. Direct XX-Cross hit (length <= 6)
-      probeRevXX3(ek, pk0, pk1, pk2, pk3, node.path, undefined, d);
-
-      // 1b. Open-edge 3E1P blocks (length <= 6)
       for (let skip = 0; skip < 4; skip++) {
-        const k3 = edgeKey3(skip, s0, s1, s2, s3);
-        const sub = rev3E1PBySkip[skip]!.get(k3);
+        const sub = rev3E1P[skip]!.get(edgeKey3(skip, s0, s1, s2, s3));
         if (!sub) continue;
         for (let a = 0; a < 4; a++) {
-          const tail = sub[a]?.get(pks[a]!);
-          if (tail && d + tail.length <= 6) {
-            const moves = simplify([...node.path, ...invert(tail)]);
-            if (moves.length > 0 && moves.length <= 6) pushBlockSeed(moves, a, 6, true);
+          const pack = sub[a]?.get(pks[a]!);
+          if (pack !== undefined && d + (pack & 7) <= 6) {
+            const sLen = combineSimplifyIdx(tmpFwd, d, -1, pack, simpBuf);
+            if (sLen > 0 && sLen <= 6) pushSeedIdx(simpBuf, sLen, 6);
           }
         }
       }
 
-      // 1c. Compact 2x2x2 blocks (length <= 5 at d <= 2; seeded with separate quota so they complement 3E1P)
-      if (d <= 2) {
-        const seArr = [s0, s1, s2, s3];
-        for (let a = 0; a < 4; a++) {
-          const [ae1, ae2] = slotAdjEdges[a]!;
-          const tail = rev2E1P[a]!.get(seArr[ae1]! * 54 + seArr[ae2]!)?.get(pks[a]!);
-          if (tail && d + tail.length <= 5) {
-            const moves = simplify([...node.path, ...invert(tail)]);
-            if (moves.length > 0 && moves.length <= 5) pushBlockSeed(moves, a, 5, false);
-          }
+      const seArr = [s0, s1, s2, s3];
+      for (let a = 0; a < 4; a++) {
+        const [ae1, ae2] = slotAdjEdges[a]!;
+        const pack = rev2E1P[a]!.get(seArr[ae1]! * 54 + seArr[ae2]!)?.get(pks[a]!);
+        if (pack !== undefined && d + (pack & 7) <= 6) {
+          const sLen = combineSimplifyIdx(tmpFwd, d, -1, pack, simpBuf);
+          if (sLen > 0 && sLen <= 6) pushSeedIdx(simpBuf, sLen, 6);
         }
       }
 
-      if (atD3) continue;
-      for (let ti = 0; ti < turns.length; ti++) {
-        const turn = turns[ti]!;
-        if (turn.face === node.lastFace) continue;
-        if (node.lastFace >= 0 && turn.face === opposite(node.lastFace) && turn.face < node.lastFace) continue;
-        const perm = turn.permutation;
-        const n0 = perm[s0]!, n1 = perm[s1]!, n2 = perm[s2]!, n3 = perm[s3]!;
-        const nc0 = perm[s[4]!]!, nc1 = perm[s[5]!]!, nc2 = perm[s[6]!]!, nc3 = perm[s[7]!]!;
-        const ne0 = perm[s[8]!]!, ne1 = perm[s[9]!]!, ne2 = perm[s[10]!]!, ne3 = perm[s[11]!]!;
-        let sc = 0;
-        if (d === 2) {
-          const eSum = crossDists[0]![n0]! + crossDists[1]![n1]! + crossDists[2]![n2]! + crossDists[3]![n3]!;
-          const pMin = Math.min(
-            pairDists[0]![nc0 * 54 + ne0]!,
-            pairDists[1]![nc1 * 54 + ne1]!,
-            pairDists[2]![nc2 * 54 + ne2]!,
-            pairDists[3]![nc3 * 54 + ne3]!,
-          );
-          sc = eSum + 1.4 * pMin;
+      if (nxtS && nxtP && nxtL) {
+        for (let ti = 0; ti < 18; ti++) {
+          const tf = turnFaceOf[ti]!;
+          if (tf === lf) continue;
+          if (lf >= 0 && tf === opposite(lf) && tf < lf) continue;
+          const perm = turnPermsU8[ti]!;
+          const no = nLen * 12;
+          nxtS[no] = perm[s0]!; nxtS[no + 1] = perm[s1]!; nxtS[no + 2] = perm[s2]!; nxtS[no + 3] = perm[s3]!;
+          nxtS[no + 4] = perm[sc0]!; nxtS[no + 5] = perm[sc1]!; nxtS[no + 6] = perm[sc2]!; nxtS[no + 7] = perm[sc3]!;
+          nxtS[no + 8] = perm[se0]!; nxtS[no + 9] = perm[se1]!; nxtS[no + 10] = perm[se2]!; nxtS[no + 11] = perm[se3]!;
+          const npOff = nLen * (d + 1);
+          for (let k = 0; k < d; k++) nxtP[npOff + k] = tmpFwd[k]!;
+          nxtP[npOff + d] = ti;
+          nxtL[nLen] = tf;
+          nLen++;
         }
-        nextF.push({
-          s: [n0, n1, n2, n3, nc0, nc1, nc2, nc3, ne0, ne1, ne2, ne3],
-          path: [...node.path, turn.move],
-          lastFace: turn.face,
-          sc,
-        });
       }
     }
-    if (!atD3) s1Frontier = nextF;
+    if (d < 3) s1N[d + 1] = nLen;
   }
 
-  // Stage 1d: Zero-allocation depth-4 leaf probe on top 340 depth-3 states -> finds 7-move direct
-  // XX-Crosses and 7-move 3E1P blocks without allocating any depth-4 node objects!
-  if (s1Frontier.length > 0 && (s1Probed < minNodes || performance.now() < deadline)) {
-    const topD3 = s1Frontier.slice().sort((a, b) => a.sc - b.sc).slice(0, 340);
-    for (let fi = 0; fi < topD3.length; fi++) {
-      if ((fi & 31) === 0 && s1Probed >= minNodes && performance.now() >= deadline) break;
-      const node = topD3[fi]!;
-      const s = node.s;
-      const s0 = s[0]!, s1 = s[1]!, s2 = s[2]!, s3 = s[3]!;
-      for (let ti = 0; ti < turns.length; ti++) {
-        const turn = turns[ti]!;
-        if (turn.face === node.lastFace) continue;
-        if (node.lastFace >= 0 && turn.face === opposite(node.lastFace) && turn.face < node.lastFace) continue;
-        s1Probed++;
-        const perm = turn.permutation;
-        const n0 = perm[s0]!, n1 = perm[s1]!, n2 = perm[s2]!, n3 = perm[s3]!;
-        const ek = edgeKey4(n0, n1, n2, n3);
-        if (ek === goalKey) continue;
-        const subXX = revXX3ByEk.get(ek);
-        if (subXX) {
-          const pk0 = perm[s[4]!]! * 54 + perm[s[8]!]!;
-          const pk1 = perm[s[5]!]! * 54 + perm[s[9]!]!;
-          const pk2 = perm[s[6]!]! * 54 + perm[s[10]!]!;
-          const pk3 = perm[s[7]!]! * 54 + perm[s[11]!]!;
-          probeRevXX3(ek, pk0, pk1, pk2, pk3, node.path, turn.move, 4);
+  // Stage 1b: Depth-4 leaf probe against depth-4 `revXX4` (4+4 depth search),
+  // plus depth-3 free-blockbuilding beam seeding across all 4 D-offsets (only when `maxPrefixLen >= 3`,
+  // i.e. `maxMoves >= 7`) and depth-4 `rev3E1P` probing (7-move 3E1P blocks when `maxPrefixLen >= 7`).
+  {
+    const d3S = s1S[3]!;
+    const d3P = s1P[3]!;
+    const d3L = s1L[3]!;
+    const d3N = s1N[3]!;
+    const canSeedLayer3 = maxPrefixLen >= 3;
+    const d3Scored: { i: number; sc: number; bk: number }[] = [];
+
+    for (let i = 0; i < d3N; i++) {
+      const off = i * 12;
+      const s0 = d3S[off]!, s1 = d3S[off + 1]!, s2 = d3S[off + 2]!, s3 = d3S[off + 3]!;
+      const sc0 = d3S[off + 4]!, sc1 = d3S[off + 5]!, sc2 = d3S[off + 6]!, sc3 = d3S[off + 7]!;
+      const se0 = d3S[off + 8]!, se1 = d3S[off + 9]!, se2 = d3S[off + 10]!, se3 = d3S[off + 11]!;
+      const lf = d3L[i]!;
+      const pOff = i * 3;
+      tmpFwd[0] = d3P[pOff]!;
+      tmpFwd[1] = d3P[pOff + 1]!;
+      tmpFwd[2] = d3P[pOff + 2]!;
+
+      if (canSeedLayer3) {
+        evalState(s0, s1, s2, s3, sc0, sc1, sc2, sc3, se0, se1, se2, se3, 3);
+        if (evLB <= maxMoves - 3) {
+          d3Scored.push({ i, sc: evScore, bk: evBucket });
         }
-        if (blockSeeds.size < 900) {
-          for (let skip = 0; skip < 4; skip++) {
-            const k3 = edgeKey3(skip, n0, n1, n2, n3);
-            const sub = rev3E1PBySkip[skip]!.get(k3);
-            if (!sub) continue;
-            const pks = [
-              perm[s[4]!]! * 54 + perm[s[8]!]!,
-              perm[s[5]!]! * 54 + perm[s[9]!]!,
-              perm[s[6]!]! * 54 + perm[s[10]!]!,
-              perm[s[7]!]! * 54 + perm[s[11]!]!,
-            ];
-            for (let a = 0; a < 4; a++) {
-              const tail = sub[a]?.get(pks[a]!);
-              if (tail && 4 + tail.length <= 7) {
-                const moves = simplify([...node.path, turn.move, ...invert(tail)]);
-                if (moves.length > 0 && moves.length <= 7) pushBlockSeed(moves, a, 7, true);
+      }
+
+      for (let ti = 0; ti < 18; ti++) {
+        const tf = turnFaceOf[ti]!;
+        if (tf === lf) continue;
+        if (lf >= 0 && tf === opposite(lf) && tf < lf) continue;
+        const perm = turnPermsU8[ti]!;
+        const ns0 = perm[s0]!, ns1 = perm[s1]!, ns2 = perm[s2]!, ns3 = perm[s3]!;
+        const ek = edgeKey4(ns0, ns1, ns2, ns3);
+        if ((ekBits[ek >>> 3]! & (1 << (ek & 7))) !== 0) {
+          const nc0 = perm[sc0]!, nc1 = perm[sc1]!, nc2 = perm[sc2]!, nc3 = perm[sc3]!;
+          const ne0 = perm[se0]!, ne1 = perm[se1]!, ne2 = perm[se2]!, ne3 = perm[se3]!;
+          probeRev4(ek, nc0 * 54 + ne0, nc1 * 54 + ne1, nc2 * 54 + ne2, nc3 * 54 + ne3, tmpFwd, 3, ti);
+        }
+      }
+    }
+
+    if (canSeedLayer3) {
+      const layer3 = layers[3]!;
+      d3Scored.sort((a, b) => a.sc - b.sc);
+      const bCnt = new Int32Array(6);
+      const topD3: number[] = [];
+      const d3Cap = maxMoves >= 11 ? 210 : 120;
+      const d3PerBucket = Math.ceil(d3Cap / 6);
+
+      for (let k = 0; k < d3Scored.length; k++) {
+        const item = d3Scored[k]!;
+        if (bCnt[item.bk]! >= d3PerBucket) continue;
+        bCnt[item.bk] = (bCnt[item.bk] ?? 0) + 1;
+        topD3.push(item.i);
+        const off = item.i * 12;
+        const s0 = d3S[off]!, s1 = d3S[off + 1]!, s2 = d3S[off + 2]!, s3 = d3S[off + 3]!;
+        const sc0 = d3S[off + 4]!, sc1 = d3S[off + 5]!, sc2 = d3S[off + 6]!, sc3 = d3S[off + 7]!;
+        const se0 = d3S[off + 8]!, se1 = d3S[off + 9]!, se2 = d3S[off + 10]!, se3 = d3S[off + 11]!;
+        const ek = edgeKey4(s0, s1, s2, s3);
+        const a = SLOT_PAIRS[item.bk]![0]!;
+        const pkA = a === 0 ? sc0 * 54 + se0 : a === 1 ? sc1 * 54 + se1 : a === 2 ? sc2 * 54 + se2 : sc3 * 54 + se3;
+        const dKey = (ek * 2916 + pkA) * 6 + item.bk;
+        const prev = layer3.get(dKey);
+        if (!prev || item.sc < prev.sc) {
+          const pOff = item.i * 3;
+          const pLo = d3P[pOff]! | (d3P[pOff + 1]! << 5) | (d3P[pOff + 2]! << 10);
+          layer3.set(dKey, {
+            s0, s1, s2, s3, sc0, sc1, sc2, sc3, se0, se1, se2, se3,
+            pLo,
+            pHi: 0,
+            lf: d3L[item.i]!,
+            sc: item.sc,
+            bk: item.bk,
+          });
+        }
+        if (topD3.length >= d3Cap) break;
+      }
+
+      // Probe top depth-3 states at depth 4 against rev3E1P -> unlocks 7-move open-edge 3E1P blocks!
+      if (maxPrefixLen >= 7) {
+        for (let idx = 0; idx < topD3.length; idx++) {
+          const i = topD3[idx]!;
+          const off = i * 12;
+          const s0 = d3S[off]!, s1 = d3S[off + 1]!, s2 = d3S[off + 2]!, s3 = d3S[off + 3]!;
+          const sc0 = d3S[off + 4]!, sc1 = d3S[off + 5]!, sc2 = d3S[off + 6]!, sc3 = d3S[off + 7]!;
+          const se0 = d3S[off + 8]!, se1 = d3S[off + 9]!, se2 = d3S[off + 10]!, se3 = d3S[off + 11]!;
+          const lf = d3L[i]!;
+          const pOff = i * 3;
+          tmpFwd[0] = d3P[pOff]!;
+          tmpFwd[1] = d3P[pOff + 1]!;
+          tmpFwd[2] = d3P[pOff + 2]!;
+          for (let ti = 0; ti < 18; ti++) {
+            const tf = turnFaceOf[ti]!;
+            if (tf === lf) continue;
+            if (lf >= 0 && tf === opposite(lf) && tf < lf) continue;
+            const perm = turnPermsU8[ti]!;
+            const ns0 = perm[s0]!, ns1 = perm[s1]!, ns2 = perm[s2]!, ns3 = perm[s3]!;
+            for (let skip = 0; skip < 4; skip++) {
+              const sub = rev3E1P[skip]!.get(edgeKey3(skip, ns0, ns1, ns2, ns3));
+              if (!sub) continue;
+              const pks = [
+                perm[sc0]! * 54 + perm[se0]!,
+                perm[sc1]! * 54 + perm[se1]!,
+                perm[sc2]! * 54 + perm[se2]!,
+                perm[sc3]! * 54 + perm[se3]!,
+              ];
+              for (let a = 0; a < 4; a++) {
+                const pack = sub[a]?.get(pks[a]!);
+                if (pack !== undefined && 4 + (pack & 7) <= 7) {
+                  const sLen = combineSimplifyIdx(tmpFwd, 3, ti, pack, simpBuf);
+                  if (sLen > 0 && sLen <= 7) pushSeedIdx(simpBuf, sLen, 7);
+                }
               }
             }
           }
@@ -1234,209 +1513,153 @@ export function findXXCrossPlans(
     }
   }
 
-  // Stage 2: Unified length-ordered D-offset-aware beam across ALL 6 slot pairs!
-  // Because revXX3 covers up to 3 reverse moves, EVERY genuine XX-Cross of length <= maxMoves
-  // hits revXX3 at prefixLen <= maxMoves - 3 (i.e. <= 9 for maxMoves = 12).
-  // Separate quotas guarantee 3E1P blocks are never crowded out by 2x2x2 blocks!
-  const maxPrefixLen = maxMoves - 3;
-  const seeds3E1P = [...blockSeeds.values()]
-    .filter(s => s.is3E1P)
-    .sort((a, b) => a.score - b.score || a.moves.length - b.moves.length);
-  const seeds2E1P = [...blockSeeds.values()]
-    .filter(s => !s.is3E1P)
-    .sort((a, b) => a.score - b.score || a.moves.length - b.moves.length);
-
-  const layers: Map<number, BlockSeed>[] = Array.from({ length: maxPrefixLen + 1 }, () => new Map());
-  const addSeedToLayer = (seed: BlockSeed) => {
-    const len = seed.moves.length;
-    if (len > maxPrefixLen) return;
-    const ek = edgeKey4(seed.s[0]!, seed.s[1]!, seed.s[2]!, seed.s[3]!);
-    const pkA = seed.s[4 + seed.slotA]! * 54 + seed.s[8 + seed.slotA]!;
-    const key = (ek * 2916 + pkA) * 24 + seed.slotA * 6 + seed.pairBucket;
-    const existing = layers[len]!.get(key);
-    if (!existing || seed.score < existing.score) {
-      layers[len]!.set(key, seed);
-    }
-  };
-
-  const seedPairCount = new Int32Array(6);
-  let seeded3E = 0;
-  for (const seed of seeds3E1P) {
-    if (seeded3E >= 120) break;
-    if (seedPairCount[seed.pairBucket]! >= 24 && seeded3E >= 60) continue;
-    seedPairCount[seed.pairBucket] = (seedPairCount[seed.pairBucket] ?? 0) + 1;
-    seeded3E++;
-    addSeedToLayer(seed);
-  }
-  let seeded2E = 0;
-  for (const seed of seeds2E1P) {
-    if (seeded2E >= 60) break;
-    seeded2E++;
-    addSeedToLayer(seed);
-  }
-
-  let s2Nodes = s1Probed;
-  const layerWidth = maxMoves >= 11 ? 210 : 150;
-  const maxPerPairBucket = Math.ceil(layerWidth / 4);
-
+  // Stage 2: Unified length-ordered D-offset-aware multi-pair beam across len = 1..maxPrefixLen (8)
+  // meeting flat depth-4 revXX4 (8 + 4 = 12 moves).
   for (let len = 1; len <= maxPrefixLen; len++) {
-    const bucketMap = layers[len]!;
-    if (!bucketMap.size) continue;
-    if (s2Nodes >= minNodes && performance.now() >= deadline) break;
-    // Early-exit only once we already have strong, diverse short XX-Crosses across >= 3-4 slot pairs!
-    if (foundXX.size >= 14 && foundMasks.size >= 4 && len > bestXXLen) break;
-    if (foundXX.size >= 8 && foundMasks.size >= 3 && len > bestXXLen + 1) break;
+    const layer = layers[len]!;
+    if (!layer.size) continue;
+    if (nodes >= minNodes && performance.now() >= deadline) break;
+    if (foundXX.size >= 14 && foundMasks.size >= 4 && len + 1 > bestXXLen) break;
+    if (foundXX.size >= 8 && foundMasks.size >= 3 && len + 2 > bestXXLen) break;
 
-    const sortedLayer = [...bucketMap.values()].sort((a, b) => a.score - b.score);
-    const picked: BlockSeed[] = [];
-    const pCounts = new Int32Array(6);
-    for (const st of sortedLayer) {
+    const sorted = [...layer.values()].sort((a, b) => a.sc - b.sc);
+    const layerWidth = maxMoves >= 11 ? (foundXX.size === 0 ? 270 : 190) : 140;
+    const maxPerBucket = Math.ceil(layerWidth / 4);
+    const picked: BeamNode[] = [];
+    const pCnt = new Int32Array(6);
+    for (const st of sorted) {
       if (picked.length >= layerWidth) break;
-      if (pCounts[st.pairBucket]! >= maxPerPairBucket && sortedLayer.length > layerWidth) continue;
-      pCounts[st.pairBucket] = (pCounts[st.pairBucket] ?? 0) + 1;
+      if (pCnt[st.bk]! >= maxPerBucket && sorted.length > layerWidth) continue;
+      pCnt[st.bk] = (pCnt[st.bk] ?? 0) + 1;
       picked.push(st);
     }
-    if (picked.length < Math.min(layerWidth, sortedLayer.length)) {
+    if (picked.length < Math.min(layerWidth, sorted.length)) {
       const pickedSet = new Set(picked);
-      for (const st of sortedLayer) {
+      for (const st of sorted) {
         if (picked.length >= layerWidth) break;
         if (!pickedSet.has(st)) picked.push(st);
       }
     }
 
     const nextLen = len + 1;
-    const isLeafExpansion = nextLen === maxPrefixLen;
+    const isLeaf = nextLen === maxPrefixLen;
     const nextLayer = nextLen <= maxPrefixLen ? layers[nextLen]! : undefined;
     const remAfterNext = maxMoves - nextLen;
+    if (!nextLayer) continue;
 
     for (let pi = 0; pi < picked.length; pi++) {
-      if ((pi & 15) === 0 && s2Nodes >= minNodes && performance.now() >= deadline) break;
+      if ((pi & 15) === 0 && nodes >= minNodes && performance.now() >= deadline) break;
       const st = picked[pi]!;
-      const s = st.s;
-      const s0 = s[0]!, s1 = s[1]!, s2 = s[2]!, s3 = s[3]!;
-      const ek = edgeKey4(s0, s1, s2, s3);
+      const { s0, s1, s2, s3, sc0, sc1, sc2, sc3, se0, se1, se2, se3, pLo, pHi, lf } = st;
+      unpackBeamPath(pLo, pHi, len, tmpFwd);
 
-      // Probe revXX3 across ALL 6 slot pairs simultaneously!
-      probeRevXX3(
-        ek,
-        s[4]! * 54 + s[8]!,
-        s[5]! * 54 + s[9]!,
-        s[6]! * 54 + s[10]!,
-        s[7]! * 54 + s[11]!,
-        st.moves,
-        undefined,
-        len,
-      );
-
-      if (!nextLayer || remAfterNext < 1) continue;
-      const slotA = st.slotA;
-      for (let ti = 0; ti < turns.length; ti++) {
-        const turn = turns[ti]!;
-        if (turn.face === st.lastFace) continue;
-        if (st.lastFace >= 0 && turn.face === opposite(st.lastFace) && turn.face < st.lastFace) continue;
-        s2Nodes++;
-        const perm = turn.permutation;
-        const n0 = perm[s0]!, n1 = perm[s1]!, n2 = perm[s2]!, n3 = perm[s3]!;
-        const nEk = edgeKey4(n0, n1, n2, n3);
-        if (nEk === goalKey) {
-          // Check direct completion at nextLen without allocating unless >= 2 pairs solved!
-          const nc0 = perm[s[4]!]!, nc1 = perm[s[5]!]!, nc2 = perm[s[6]!]!, nc3 = perm[s[7]!]!;
-          const ne0 = perm[s[8]!]!, ne1 = perm[s[9]!]!, ne2 = perm[s[10]!]!, ne3 = perm[s[11]!]!;
+      for (let ti = 0; ti < 18; ti++) {
+        const tf = turnFaceOf[ti]!;
+        if (tf === lf) continue;
+        if (lf >= 0 && tf === opposite(lf) && tf < lf) continue;
+        nodes++;
+        const perm = turnPermsU8[ti]!;
+        const ns0 = perm[s0]!, ns1 = perm[s1]!, ns2 = perm[s2]!, ns3 = perm[s3]!;
+        const ek = edgeKey4(ns0, ns1, ns2, ns3);
+        if (ek === goalKey) {
+          const nc0 = perm[sc0]!, nc1 = perm[sc1]!, nc2 = perm[sc2]!, nc3 = perm[sc3]!;
+          const ne0 = perm[se0]!, ne1 = perm[se1]!, ne2 = perm[se2]!, ne3 = perm[se3]!;
           const cnt =
             Number(nc0 === cTarget[0] && ne0 === eTarget[0]) +
             Number(nc1 === cTarget[1] && ne1 === eTarget[1]) +
             Number(nc2 === cTarget[2] && ne2 === eTarget[2]) +
             Number(nc3 === cTarget[3] && ne3 === eTarget[3]);
-          if (cnt >= 2) recordXXRaw(simplify([...st.moves, turn.move]));
+          if (cnt >= 2) recordXXIdx(simpBuf, combineSimplifyIdx(tmpFwd, len, ti, 0, simpBuf));
           continue;
         }
 
-        // Zero-allocation probe into revXX3 (at `isLeafExpansion`, skip all node allocation!)
-        if (revXX3ByEk.has(nEk)) {
-          const nc0 = perm[s[4]!]!, nc1 = perm[s[5]!]!, nc2 = perm[s[6]!]!, nc3 = perm[s[7]!]!;
-          const ne0 = perm[s[8]!]!, ne1 = perm[s[9]!]!, ne2 = perm[s[10]!]!, ne3 = perm[s[11]!]!;
-          probeRevXX3(
-            nEk,
-            nc0 * 54 + ne0,
-            nc1 * 54 + ne1,
-            nc2 * 54 + ne2,
-            nc3 * 54 + ne3,
-            st.moves,
-            turn.move,
-            nextLen,
-          );
+        if ((ekBits[ek >>> 3]! & (1 << (ek & 7))) !== 0) {
+          const nc0 = perm[sc0]!, nc1 = perm[sc1]!, nc2 = perm[sc2]!, nc3 = perm[sc3]!;
+          const ne0 = perm[se0]!, ne1 = perm[se1]!, ne2 = perm[se2]!, ne3 = perm[se3]!;
+          probeRev4(ek, nc0 * 54 + ne0, nc1 * 54 + ne1, nc2 * 54 + ne2, nc3 * 54 + ne3, tmpFwd, len, ti);
         }
-        if (isLeafExpansion) continue;
+        if (isLeaf) continue;
 
-        const nc0 = perm[s[4]!]!, nc1 = perm[s[5]!]!, nc2 = perm[s[6]!]!, nc3 = perm[s[7]!]!;
-        const ne0 = perm[s[8]!]!, ne1 = perm[s[9]!]!, ne2 = perm[s[10]!]!, ne3 = perm[s[11]!]!;
-        const ev = evalOffsetBlock(n0, n1, n2, n3, nc0, nc1, nc2, nc3, ne0, ne1, ne2, ne3, slotA, nextLen);
-        // Soft D-offset-aware pruning: allows D/D'/D2 Keyhole shifts (`maxKept` stays >= 2 in offset frame!)
-        // while trimming deep states that cannot plausibly finish within remaining moves.
-        if (ev.maxKept < 2 || ev.minADist > 3) continue;
-        if (remAfterNext <= 4 && ev.minADist > 2) continue;
+        const nc0 = perm[sc0]!, nc1 = perm[sc1]!, nc2 = perm[sc2]!, nc3 = perm[sc3]!;
+        const ne0 = perm[se0]!, ne1 = perm[se1]!, ne2 = perm[se2]!, ne3 = perm[se3]!;
+        evalState(ns0, ns1, ns2, ns3, nc0, nc1, nc2, nc3, ne0, ne1, ne2, ne3, nextLen);
+        if (evLB > remAfterNext) continue;
 
-        const pkA = slotA === 0 ? nc0 * 54 + ne0 : slotA === 1 ? nc1 * 54 + ne1 : slotA === 2 ? nc2 * 54 + ne2 : nc3 * 54 + ne3;
-        const pBucket = PAIR_INDEX_OF[slotA]![ev.bestB]!;
-        const dedupKey = (nEk * 2916 + pkA) * 24 + slotA * 6 + pBucket;
-        const prev = nextLayer.get(dedupKey);
-        if (!prev || ev.score < prev.score) {
-          nextLayer.set(dedupKey, {
-            s: [n0, n1, n2, n3, nc0, nc1, nc2, nc3, ne0, ne1, ne2, ne3],
-            moves: [...st.moves, turn.move],
-            slotA,
-            pairBucket: pBucket,
-            score: ev.score,
-            lastFace: turn.face,
-            is3E1P: st.is3E1P,
+        const a = SLOT_PAIRS[evBucket]![0]!;
+        const pkA = a === 0 ? nc0 * 54 + ne0 : a === 1 ? nc1 * 54 + ne1 : a === 2 ? nc2 * 54 + ne2 : nc3 * 54 + ne3;
+        const dKey = (ek * 2916 + pkA) * 6 + evBucket;
+        const prev = nextLayer.get(dKey);
+        if (!prev || evScore < prev.sc) {
+          const nextLo = len < 6 ? (pLo | (ti << (len * 5))) : pLo;
+          const nextHi = len >= 6 ? (pHi | (ti << ((len - 6) * 5))) : pHi;
+          nextLayer.set(dKey, {
+            s0: ns0, s1: ns1, s2: ns2, s3: ns3,
+            sc0: nc0, sc1: nc1, sc2: nc2, sc3: nc3,
+            se0: ne0, se1: ne1, se2: ne2, se3: ne3,
+            pLo: nextLo,
+            pHi: nextHi,
+            lf: tf,
+            sc: evScore,
+            bk: evBucket,
           });
         }
       }
     }
   }
 
-  // Strictly verify every candidate on a real Cube with anti-concatenation guard:
-  // Pass 0 guarantees the strictly shortest XX-Cross(es) are never dropped,
-  // Pass 1 picks the best (HTM + remaining 2-pair ease) per distinct solved slot-pair mask (all 6 masks!),
-  // Pass 2 fills remaining slots with diverse runner-ups.
+  // Strictly verify every candidate on the real Cube (mapping canonical moves back to user's hold!):
+  // Pass 0 locks in top 2 strictly shortest XX-Crosses;
+  // Pass 1 picks best (HTM + remaining 2-pair ease) per distinct solved slot-pair mask (all 6 masks);
+  // Pass 2 fills remaining slots with diverse runner-ups (at most 3 per mask).
   const verified: CrossPlanCandidate[] = [];
   const seenAfter = new Set<string>();
   const maskCount = new Map<number, number>();
-  const byShortest = [...foundXX.values()].sort(
-    (a, b) => a.moves.length - b.moves.length || a.remDist - b.remDist,
+  const allFound = [...foundXX.values()];
+  const byShortest = allFound.slice().sort(
+    (a, b) => a.idxMoves.length - b.idxMoves.length || a.remDist - b.remDist,
   );
-  const sortedCandidates = [...foundXX.values()].sort(
+  const sortedCandidates = allFound.slice().sort(
     (a, b) =>
-      (a.moves.length + 0.35 * a.remDist) - (b.moves.length + 0.35 * b.remDist) ||
-      a.moves.length - b.moves.length ||
+      (a.idxMoves.length + 0.35 * a.remDist) - (b.idxMoves.length + 0.35 * b.remDist) ||
+      a.idxMoves.length - b.idxMoves.length ||
       a.remDist - b.remDist,
   );
-  const tryPush = (cand: { moves: string[]; remDist: number; mask: number }) => {
+
+  const mapCanonToUserMoves = (idxMoves: Uint8Array): string[] => {
+    const out: string[] = new Array(idxMoves.length);
+    for (let i = 0; i < idxMoves.length; i++) {
+      const m = idxMoves[i]!;
+      const userFace = canonFaceToUser[turnFaceOf[m]!]!;
+      out[i] = FACE_NAMES[userFace]! + MOVE_SUFFIXES[m % 3]!;
+    }
+    return out;
+  };
+
+  const tryPush = (cand: { idxMoves: Uint8Array; remDist: number; mask: number }) => {
     if (verified.length >= maxResults) return false;
-    if (!isGenuineSimultaneousXXCross(cube, cand.moves)) return false;
-    const afterCube = cube.clone().applyMoves(cand.moves);
+    const moves = mapCanonToUserMoves(cand.idxMoves);
+    if (!isGenuineSimultaneousXXCross(cube, moves)) return false;
+    const afterCube = cube.clone().applyMoves(moves);
     const rec = recognizeF2L(afterCube.state, 0);
     if (!rec.crossSolved || rec.solvedCount < 2) return false;
     const afterKey = afterCube.toString();
     if (seenAfter.has(afterKey)) return false;
     seenAfter.add(afterKey);
     maskCount.set(cand.mask, (maskCount.get(cand.mask) ?? 0) + 1);
-    verified.push({ moves: cand.moves, solvedPairs: rec.solvedCount });
+    verified.push({ moves, solvedPairs: rec.solvedCount });
     return true;
   };
-  // Pass 0: lock in the top 2 strictly shortest XX-Cross candidates (distinct masks when available)
+
   for (const cand of byShortest) {
     if (verified.length >= Math.min(2, maxResults)) break;
     if (maskCount.has(cand.mask) && verified.length >= 1) continue;
     tryPush(cand);
   }
-  // Pass 1: pick the single best (HTM + remaining F2L ease) candidate for every uncovered slot-pair mask
   for (const cand of sortedCandidates) {
     if (verified.length >= maxResults) break;
     if (maskCount.has(cand.mask)) continue;
     tryPush(cand);
   }
-  // Pass 2: fill remaining slots with best diverse secondary candidates (at most 3 per mask)
   for (const cand of sortedCandidates) {
     if (verified.length >= maxResults) break;
     if ((maskCount.get(cand.mask) ?? 0) >= 3) continue;
