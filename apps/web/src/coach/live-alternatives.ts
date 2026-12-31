@@ -158,11 +158,14 @@ function verifyCandidateRoute(
     }
   }
 
-  // Strictly verify displayed XX-Cross, boundary-preserved X-Cross, 1LLL, and ZBLL milestones after any turn joining.
+  // Strictly verify displayed XX-Cross, boundary-preserved Cross/X-Cross, 1LLL, and ZBLL milestones after any turn joining.
   if (rows[0]!.stage === 'cross' && rows[0]!.xxCross) {
     if (!isGenuineSimultaneousXXCross(startCube, rows[0]!.moves)) return false;
   } else if (rows[0]!.stage === 'cross' && rows[0]!.preserveBoundary && rows[0]!.xCross) {
     if (!isGenuineSimultaneousXCross(startCube, rows[0]!.moves)) return false;
+  } else if (rows[0]!.stage === 'cross' && rows[0]!.preserveBoundary) {
+    const cf = faceForColor(afterFirst.state, 0);
+    if (cf < 0 || !crossSolved(afterFirst.state, cf)) return false;
   }
   const oneLookOllIdx = rows.findIndex(r => r.stage === 'oll' && (r.oneLook || r.technique === 'zbll'));
   if (oneLookOllIdx >= 0) {
@@ -198,8 +201,8 @@ function verifyCandidateRoute(
         return false;
       }
       if (row.stage === 'oll') {
-        const f2lPre = recognizeF2L(pre.state, 0);
-        if (!f2lPre.f2lSolved) return false;
+        const ollPre = recognizeOLL(pre.state, 0, 2);
+        if (!ollPre.f2lSolved || ollPre.ollSolved) return false;
         if (row.zbllFallback === 'no_eo' && areLastLayerEdgesOriented(pre, 0)) return false;
         if (row.zbllFallback === 'unmapped' && (!areLastLayerEdgesOriented(pre, 0) || Boolean(findZBLL(pre)))) return false;
       } else if (row.stage === 'pll') {
@@ -335,11 +338,16 @@ export function buildLiveAlternatives(
           : { stage: 'cross', moves };
       }
       const genuineXX = solvedPairs >= 2 && isGenuineSimultaneousXXCross(cube, moves);
+      const genuineX = !genuineXX && solvedPairs === 1 && isGenuineSimultaneousXCross(cube, moves);
       return {
         stage: 'cross',
         moves,
-        ...(solvedPairs >= 1 ? { xCross: true, technique: genuineXX ? 'xxcross' as const : 'xcross' as const } : {}),
-        ...(genuineXX ? { xxCross: true } : {}),
+        preserveBoundary: true,
+        ...(genuineXX
+          ? { xCross: true, xxCross: true, technique: 'xxcross' as const }
+          : genuineX
+            ? { xCross: true, technique: 'xcross' as const }
+            : {}),
       };
     };
 
@@ -626,8 +634,8 @@ export function buildLiveAlternatives(
             if (pllMoves.length && after.clone().applyMoves(pllMoves).isSolved()) {
               ollCandidates.push({
                 rows: [
-                  { stage: 'oll', llCaseId: v.id, moves: v.moves, technique: 'oll1' },
-                  { stage: 'pll', llCaseId: pllMatch.item.id, moves: pllMoves, oneLook: true },
+                  { stage: 'oll', llCaseId: v.id, moves: v.moves, technique: 'oll1', preserveStart: true },
+                  { stage: 'pll', llCaseId: pllMatch.item.id, moves: pllMoves, oneLook: true, preserveStart: true },
                 ],
                 priority: 1,
               });
@@ -658,9 +666,10 @@ export function buildLiveAlternatives(
 
     // 1. 1-look PLL variants (advanced CFOP & dedicated PLL; never in standard CFOP)
     if (profile !== 'standard') {
+      const preserve = profile === 'xcross-zbll' || profile === 'xxcross-1lll';
       for (const v of findExtraPLLVariants(cube)) {
         pllCandidates.push({
-          rows: [{ stage: 'pll', llCaseId: v.id, moves: v.moves, oneLook: true }],
+          rows: [{ stage: 'pll', llCaseId: v.id, moves: v.moves, oneLook: true, ...(preserve ? { preserveStart: true } : {}) }],
           priority: 0,
         });
       }

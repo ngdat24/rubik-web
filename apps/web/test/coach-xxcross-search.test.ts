@@ -1,11 +1,14 @@
 import { Cube, invert } from '@rubik/engine';
 import { describe, expect, it, vi } from 'vitest';
+import { detectCFOPStage, generateCFOPRunScramble } from '../src/coach/cfop-run';
 import {
   findXXCrossPlans,
+  isGenuineSimultaneousXCross,
   isGenuineSimultaneousXXCross,
   shortestCross,
 } from '../src/coach/cross-solver';
 import { recognizeF2L } from '../src/coach/f2l-recognition';
+import { recognizeOLL } from '../src/coach/oll';
 import { buildLiveAlternatives } from '../src/coach/live-alternatives';
 import { buildLivePlanWithAlts } from '../src/coach/live-plan';
 import {
@@ -61,31 +64,49 @@ function verifySolved(cube: Cube, rows: readonly PlanRow[]) {
 }
 
 /**
- * Verify displayed (post-join) XX-Cross and single-algorithm 1LLL milestones on the real Cube.
+ * Verify ALL displayed (post-join) milestones on the real Cube in xxcross-1lll:
+ * - Cross / X-Cross / XX-Cross fallback rows never merge into F2L and leave Cross solved
+ *   (with genuine simultaneous checks for X-Cross / XX-Cross);
+ * - Both 1LLL and OLL fallback rows start strictly at detectCFOPStage === 'oll';
+ * - OLL fallback never merges into PLL; PLL rows start strictly at detectCFOPStage === 'pll'.
  */
 function verifyDisplayedMilestones(cube: Cube, disp: readonly PlanRow[]) {
   verifySolved(cube, disp);
-  const crossIdx = disp.findIndex(r => r.stage === 'cross');
-  if (crossIdx >= 0 && disp[crossIdx]!.xxCross) {
-    expect(crossIdx).toBe(0);
-    const xxRow = disp[0]!;
-    expect(xxRow.joinsNext).toBeFalsy();
-    expect(isGenuineSimultaneousXXCross(cube, xxRow.moves)).toBe(true);
-    const afterXX = cube.clone().applyMoves(xxRow.moves);
-    const rec = recognizeF2L(afterXX.state, 0);
-    expect(rec.crossSolved).toBe(true);
-    expect(rec.solvedCount).toBeGreaterThanOrEqual(2);
-  }
-
-  const ollIdx = disp.findIndex(r => r.stage === 'oll' && r.oneLook);
-  if (ollIdx >= 0) {
-    expect(disp.some((r, idx) => idx > ollIdx && r.stage === 'pll')).toBe(false);
-    const preOll = cube.clone().applyMoves(disp.slice(0, ollIdx).flatMap(r => r.moves));
-    const recBeforeOll = recognizeF2L(preOll.state, 0);
-    expect(recBeforeOll.f2lSolved).toBe(true);
-    const ollMoves = disp[ollIdx]!.moves;
-    expect(ollMoves.length).toBeLessThanOrEqual(16);
-    expect(preOll.clone().applyMoves(ollMoves).isSolved()).toBe(true);
+  const cur = cube.clone();
+  for (let i = 0; i < disp.length; i++) {
+    const row = disp[i]!;
+    const stageBefore = detectCFOPStage(cur.state);
+    if (row.stage === 'cross') {
+      expect(row.joinsNext).toBeFalsy();
+      const after = cur.clone().applyMoves(row.moves);
+      const rec = recognizeF2L(after.state, 0);
+      expect(rec.crossSolved).toBe(true);
+      if (row.xxCross) {
+        expect(i).toBe(0);
+        expect(isGenuineSimultaneousXXCross(cur, row.moves)).toBe(true);
+        expect(rec.solvedCount).toBeGreaterThanOrEqual(2);
+      } else if (row.xCross) {
+        expect(isGenuineSimultaneousXCross(cur, row.moves)).toBe(true);
+        expect(rec.solvedCount).toBeGreaterThanOrEqual(1);
+      }
+    }
+    if (row.stage === 'oll') {
+      expect(stageBefore).toBe('oll');
+      const recBeforeOll = recognizeOLL(cur.state, 0, 2);
+      expect(recBeforeOll.f2lSolved).toBe(true);
+      expect(recBeforeOll.ollSolved).toBe(false);
+      if (row.oneLook) {
+        expect(disp.some((r, idx) => idx > i && r.stage === 'pll')).toBe(false);
+        expect(row.moves.length).toBeLessThanOrEqual(16);
+        expect(cur.clone().applyMoves(row.moves).isSolved()).toBe(true);
+      } else {
+        expect(row.joinsNext).toBeFalsy();
+      }
+    }
+    if (row.stage === 'pll') {
+      expect(stageBefore).toBe('pll');
+    }
+    cur.applyMoves(row.moves);
   }
 }
 
@@ -145,6 +166,42 @@ describe('coach-xxcross-search: genuine simultaneous XX-Cross & anti-concatenati
       nowSpy.mockRestore();
     }
   });
+
+  it('deterministically finds genuine XX-Crosses across diverse slot pairs even under budgetMs=0 (slow-CPU stability) and solves D-offset Keyhole XX-Crosses across holds', () => {
+    // 1. Previously-missed scrambles from baseline 8367597 now deterministically find genuine XX-Crosses
+    //    even with wall-clock budgetMs = 0 (relying purely on deterministic minNodes floor!).
+    const previouslyMissed = [2001, 2005, 2008, 2009, 2013, 5004, 7009];
+    let hitCount = 0;
+    const distinctMasks = new Set<string>();
+    for (const seed of previouslyMissed) {
+      const cube = new Cube(3).applyMoves(['z2', ...seededScramble(seed, 18)]);
+      const plans = findXXCrossPlans(cube, { maxMoves: 12, budgetMs: 0, minNodes: 18000, maxResults: 12 });
+      if (plans.length > 0) hitCount++;
+      for (const cand of plans) {
+        expect(cand.moves.length).toBeLessThanOrEqual(12);
+        expect(cand.solvedPairs).toBeGreaterThanOrEqual(2);
+        expect(isGenuineSimultaneousXXCross(cube, cand.moves)).toBe(true);
+        const rec = recognizeF2L(cube.clone().applyMoves(cand.moves).state, 0);
+        expect(rec.crossSolved).toBe(true);
+        expect(rec.solvedCount).toBe(cand.solvedPairs);
+        distinctMasks.add(rec.slots.filter(s => s.solved).map(s => s.id).join(','));
+      }
+    }
+    expect(hitCount).toBeGreaterThanOrEqual(6);
+    expect(distinctMasks.size).toBeGreaterThanOrEqual(5);
+
+    // 2. D-offset Keyhole XX-Cross (Cross only closes on final D' turn!) works across holds (z2, x, y)
+    const keyholeAlg = ['U', 'F', "U'", 'D', "R'", "D'"];
+    const keyholeSetup = invert(keyholeAlg);
+    expect(isGenuineSimultaneousXXCross(new Cube(3).applyMoves(['z2', ...keyholeSetup]), keyholeAlg)).toBe(true);
+    for (const rot of [[], ['x'], ['y']]) {
+      const cube = new Cube(3).applyMoves(['z2', ...keyholeSetup, ...rot]);
+      const plans = findXXCrossPlans(cube, { maxMoves: 10, budgetMs: 0, minNodes: 12000, maxResults: 6 });
+      expect(plans.length).toBeGreaterThan(0);
+      expect(plans[0]!.moves.length).toBeLessThanOrEqual(6);
+      expect(isGenuineSimultaneousXXCross(cube, plans[0]!.moves)).toBe(true);
+    }
+  });
 });
 
 describe('coach-xxcross-search: joinFullRunTurns milestone preservation (post-join XX-Cross & 1LLL)', () => {
@@ -169,6 +226,95 @@ describe('coach-xxcross-search: joinFullRunTurns milestone preservation (post-jo
     // 3. F2L #4 -> 1LLL stays 100% intact (R' is NOT cancelled with 1LLL's R!)
     expect(joined[2]!.joinsNext).toBeFalsy();
     expect(joined[3]!.moves).toEqual(rows[3]!.moves);
+
+    // 4. Fallback X-Cross (preserveBoundary) and fallback OLL/PLL (preserveStart) never merge across milestones,
+    //    while F2L -> F2L still merges smoothly.
+    const fallbackRows: PlanRow[] = [
+      { stage: 'cross', xCross: true, preserveBoundary: true, moves: ['R', 'D', 'F', 'R2'] },
+      { stage: 'f2l', goal: '0:12', moves: ['R', 'U', "R'"] },
+      { stage: 'f2l', goal: '0:24', moves: ['R', 'F', "R'"] },
+      { stage: 'oll', llCaseId: 'OLL 21', preserveStart: true, moves: ['R', 'U', "R'", 'U', 'R', 'U2', "R'"] },
+      { stage: 'pll', llCaseId: 'Ua', preserveStart: true, moves: ['R', "U'", 'R', 'U', 'R', 'U', 'R', "U'", "R'", "U'", 'R2'] },
+    ];
+    const joinedFallback = joinFullRunTurns(fallbackRows);
+    expect(joinedFallback).toHaveLength(5);
+    expect(joinedFallback[0]!.moves).toEqual(fallbackRows[0]!.moves);
+    expect(joinedFallback[0]!.joinsNext).toBeFalsy();
+    // F2L #2 -> F2L #3 cancels R' + R smoothly
+    expect(joinedFallback[1]!.moves).toEqual(['R', 'U']);
+    expect(joinedFallback[1]!.joinsNext).toBe(true);
+    expect(joinedFallback[2]!.moves).toEqual(['F', "R'"]);
+    // F2L #3 -> OLL fallback and OLL fallback -> PLL stay 100% intact
+    expect(joinedFallback[2]!.joinsNext).toBeFalsy();
+    expect(joinedFallback[3]!.moves).toEqual(fallbackRows[3]!.moves);
+    expect(joinedFallback[3]!.joinsNext).toBeFalsy();
+    expect(joinedFallback[4]!.moves).toEqual(fallbackRows[4]!.moves);
+  });
+
+  it('preserves Cross/X-Cross, OLL fallback, and PLL milestones in xxcross-1lll on seed 2005, x-check-736207, and x-check-736230 + z2 (best, pool, Cách khác)', () => {
+    const reproCubes = [
+      new Cube(3).applyMoves(['z2', ...seededScramble(2005, 18)]),
+      new Cube(3).applyMoves([...generateCFOPRunScramble('x-check-736207'), 'z2']),
+      new Cube(3).applyMoves([...generateCFOPRunScramble('x-check-736230'), 'z2']),
+    ];
+    const nowSpy = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      for (const cube of reproCubes) {
+        const req: LiveRequest = {
+          state: cube.toString(),
+          goal: 'pll',
+          full: true,
+          cfopProfile: 'xxcross-1lll',
+          trainer: false,
+        };
+        const built = buildLivePlanWithAlts(req);
+        const disp = shouldJoinFullRunTurns(req) ? joinFullRunTurns(built.best) : built.best;
+        expect(matchesCFOPProfile(disp, req)).toBe(true);
+        verifyDisplayedMilestones(cube, disp);
+
+        for (const pooled of built.pool) {
+          const dispPool = shouldJoinFullRunTurns(req) ? joinFullRunTurns(pooled) : pooled;
+          expect(matchesCFOPProfile(dispPool, req)).toBe(true);
+          verifyDisplayedMilestones(cube, dispPool);
+        }
+
+        const alts = buildLiveAlternatives(req, disp, 4, built.pool);
+        for (const altRows of alts) {
+          expect(matchesCFOPProfile(altRows, req)).toBe(true);
+          verifyDisplayedMilestones(cube, altRows);
+        }
+      }
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('recovers short 8-move XX-Cross and natural LL-skip route on seed 5008 in xxcross-1lll', () => {
+    const nowSpy = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      const cube = new Cube(3).applyMoves(['z2', ...seededScramble(5008, 18)]);
+      const xxPlans = findXXCrossPlans(cube, { maxMoves: 12, budgetMs: 40, maxResults: 12 });
+      expect(xxPlans.length).toBeGreaterThan(0);
+      expect(xxPlans[0]!.moves.length).toBeLessThanOrEqual(8);
+      expect(isGenuineSimultaneousXXCross(cube, xxPlans[0]!.moves)).toBe(true);
+
+      const req: LiveRequest = {
+        state: cube.toString(),
+        goal: 'pll',
+        full: true,
+        cfopProfile: 'xxcross-1lll',
+        trainer: false,
+      };
+      const built = buildLivePlanWithAlts(req);
+      const disp = joinFullRunTurns(built.best);
+      expect(matchesCFOPProfile(disp, req)).toBe(true);
+      verifyDisplayedMilestones(cube, disp);
+      expect(disp[0]?.xxCross).toBe(true);
+      expect(disp[0]!.moves.length).toBeLessThanOrEqual(8);
+      expect(moveCount(disp)).toBeLessThanOrEqual(28);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it('preserves real XX-Cross and 1LLL displayed milestones after joinFullRunTurns across affected seeds (best, pool, Cách khác)', () => {
