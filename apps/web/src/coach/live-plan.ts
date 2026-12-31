@@ -9,7 +9,7 @@ import { planF2L, planF2LCandidates } from './f2l-solver';
 import { findPseudoslotCandidates } from './pseudoslot';
 import { findWinterVariationCandidates } from './winter-variation';
 import { areLastLayerEdgesOriented, findZBLL } from './zbll-bank';
-import { findOLLVariants, findOneLLL, findPLLVariants, findStandardOLLVariants } from './ll-advanced';
+import { findOLLVariants, findOneLLL, findPLLVariants, findStandardOLLVariants, isGenuineSingleOneLLL } from './ll-advanced';
 import { recognizeLLCase } from './ll-trainer';
 import { recognizeOLL } from './oll';
 import { planOLL } from './oll-solver';
@@ -118,7 +118,7 @@ function nextRow(cube:Cube, stage:CFOPStep, request:LiveRequest):PlanRow {
         let best2LLL: { id: string; moves: string[]; total: number } | undefined;
         for (const v of variants) {
           const after = cube.clone().applyMoves(v.moves);
-          if (isSolved(after.state, 3)) {
+          if (isSolved(after.state, 3) && isGenuineSingleOneLLL(cube, v.moves)) {
             return { stage: 'oll', llCaseId: v.id, moves: v.moves, oneLook: true };
           }
           const pllRow = bestOneLookPLLRow(after);
@@ -272,11 +272,12 @@ export function buildLivePlanWithAlts(
       const hasZBLL = rows.some(r => r.stage === 'oll' && r.technique === 'zbll');
       return joined - (hasXCross ? 2.5 : 0) - (hasZBLL ? 4.5 : 0) + (hasTwoLookLL ? 4 : 0);
     }
-    // profile === 'xxcross-1lll': prioritize genuine XX-Cross and genuine 1LLL while keeping shorter fallbacks
+    // profile === 'xxcross-1lll': prioritize genuine XX-Cross and genuine 1LLL while keeping natural skips & shorter fallbacks
     const hasXXCross = rows[0]?.stage === 'cross' && Boolean(rows[0].xxCross);
     const hasXCross = rows[0]?.stage === 'cross' && Boolean(rows[0].xCross);
-    const has1LLL = rows.some(r => r.stage === 'oll' && Boolean(r.oneLook));
-    return joined - (hasXXCross ? 4.5 : hasXCross ? 0.5 : 0) - (has1LLL ? 3 : 0) + (hasTwoLookLL ? 4 : 0);
+    const has1LLLOrSkip = rows.some(r => r.stage === 'oll' && Boolean(r.oneLook))
+      || (!rows.some(r => r.stage === 'oll') && !rows.some(r => r.stage === 'pll'));
+    return joined - (hasXXCross ? 4.5 : hasXCross ? 0.5 : 0) - (has1LLLOrSkip ? 3 : 0) + (hasTwoLookLL ? 4 : 0);
   };
 
   let best = route;
@@ -1041,7 +1042,7 @@ function buildFocusedPool(cube: Cube, request: LiveRequest, best: PlanRow[]): Pl
           }
         }
       } else {
-        if (isSolved(after.state, 3)) {
+        if (isSolved(after.state, 3) && isGenuineSingleOneLLL(cube, v.moves)) {
           tryAdd([{ stage: 'oll', llCaseId: v.id, moves: v.moves, oneLook: true }], 2);
           continue;
         }
