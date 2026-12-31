@@ -834,5 +834,63 @@ describe('coach-xxcross-search: xxcross-1lll integration, profile isolation, alt
         }
       }
     }
-  });
+  }, 15_000);
+
+  it('recovers compact XX-Cross routes (2017<=27, 2018<=30, x-check-942166<=29 skip), preserves 5008<=26 & 2008<=29 across holds, and rescues former noXX cases (9014, x-check-736246, x-check-968416) across all 24 holds', () => {
+    const nowSpy = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      const checkRoute = (cube: Cube, maxHtm: number, expectXX: boolean) => {
+        const req: LiveRequest = {
+          state: cube.toString(),
+          goal: 'pll',
+          full: true,
+          cfopProfile: 'xxcross-1lll',
+          trainer: false,
+        };
+        const built = buildLivePlanWithAlts(req);
+        const disp = joinFullRunTurns(built.best);
+        expect(matchesCFOPProfile(disp, req)).toBe(true);
+        verifyDisplayedMilestones(cube, disp);
+        expect(moveCount(disp)).toBeLessThanOrEqual(maxHtm);
+        if (expectXX) expect(disp[0]?.xxCross).toBe(true);
+        else expect(disp[0]?.xxCross).toBeFalsy();
+      };
+
+      // 1. Recovered compact XX-Cross routes from full depth-4 rev3E1P + 49-bit 2-slot dedup + wide leaf scan
+      checkRoute(new Cube(3).applyMoves(['z2', ...seededScramble(2017, 18)]), 27, true);
+      checkRoute(new Cube(3).applyMoves(['z2', ...seededScramble(2018, 18)]), 30, true);
+      checkRoute(new Cube(3).applyMoves([...generateCFOPRunScramble('x-check-942166'), 'z2']), 29, true);
+
+      // 2. Preserve 5008 (<=26 skip) and 2008 (<=29 X-Cross, never forced XX) across multiple holds
+      for (const rot of [[], ['x'], ['y']]) {
+        checkRoute(new Cube(3).applyMoves(['z2', ...seededScramble(5008, 18), ...rot]), 26, true);
+        checkRoute(new Cube(3).applyMoves(['z2', ...seededScramble(2008, 18), ...rot]), 29, false);
+      }
+
+      // 3. Former noXX cases rescued across ALL 24 holds with identical shortest length
+      const bases: string[][] = [[], ['x'], ['x2'], ["x'"], ['z'], ["z'"]];
+      const yRots: string[][] = [[], ['y'], ['y2'], ["y'"]];
+      const formerNoXX: Cube[] = [
+        new Cube(3).applyMoves(['z2', ...seededScramble(9014, 18)]),
+        new Cube(3).applyMoves([...generateCFOPRunScramble('x-check-736246'), 'z2']),
+        new Cube(3).applyMoves([...generateCFOPRunScramble('x-check-968416'), 'z2']),
+      ];
+      for (const baseCube of formerNoXX) {
+        const bestLens = new Set<number>();
+        for (const b of bases) {
+          for (const y of yRots) {
+            const held = baseCube.clone().applyMoves([...b, ...y]);
+            const plans = findXXCrossPlans(held, { maxMoves: 12, budgetMs: 40, minNodes: 26000, maxResults: 6 });
+            expect(plans.length).toBeGreaterThan(0);
+            expect(plans[0]!.moves.length).toBeLessThanOrEqual(12);
+            expect(isGenuineSimultaneousXXCross(held, plans[0]!.moves)).toBe(true);
+            bestLens.add(plans[0]!.moves.length);
+          }
+        }
+        expect(bestLens.size).toBe(1);
+      }
+    } finally {
+      nowSpy.mockRestore();
+    }
+  }, 15_000);
 });
