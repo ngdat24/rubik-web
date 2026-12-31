@@ -4,7 +4,22 @@ import { LL_CASES } from './ll-cases';
 import type { LLCase } from './ll-cases';
 import { recognizeLLCase } from './ll-trainer';
 import { topTurn } from './oll';
+import {
+  findOneLLL,
+  isGenuineSingleOneLLL,
+  MAX_ONELLL_CORE_MOVES,
+  MAX_ONELLL_TOTAL_MOVES,
+  oneLLLBankStats,
+} from './onelll-bank';
 import { recognizePLL } from './pll';
+
+export {
+  findOneLLL,
+  isGenuineSingleOneLLL,
+  MAX_ONELLL_CORE_MOVES,
+  MAX_ONELLL_TOTAL_MOVES,
+  oneLLLBankStats,
+};
 
 type FaceName = 'U' | 'R' | 'F' | 'D' | 'L' | 'B';
 
@@ -447,48 +462,16 @@ function ollPattern(cube: Cube, ring: Ring, turn: number): string {
   return rows.map(row => [row.left, row.edge, row.right].map(i => Number(s[i] === top)).join('')).join(' ');
 }
 
-/**
- * Rotation- and hold-invariant full Last Layer state key (exact OLL + PLL + AUF signature)
- * for O(1) verified single-algorithm 1LLL lookup across all 24 cube holds.
- */
-function fullLLKey(cube: Cube, ring: Ring, turn: number): string {
-  const s = cube.state;
-  const topColor = s[ring.topFace * 9 + 4]!;
-  const sideColors = [
-    s[ring.sides[turn]! * 9 + 4]!,
-    s[ring.sides[(turn + 1) % 4]! * 9 + 4]!,
-    s[ring.sides[(turn + 2) % 4]! * 9 + 4]!,
-    s[ring.sides[(turn + 3) % 4]! * 9 + 4]!,
-  ];
-  const encode = (c: number) => {
-    if (c === topColor) return '4';
-    if (c === sideColors[0]) return '0';
-    if (c === sideColors[1]) return '1';
-    if (c === sideColors[2]) return '2';
-    if (c === sideColors[3]) return '3';
-    return '5';
-  };
-  const rows = [...ring.rows.slice(turn), ...ring.rows.slice(0, turn)];
-  let out = '';
-  for (let r = 0; r < 4; r++) {
-    const row = rows[r]!;
-    out += encode(s[row.left]!) + encode(s[row.edge]!) + encode(s[row.right]!);
-  }
-  return out;
-}
-
 let ollBank: Map<string, StoredOLLAlg[]> | undefined;
 let standardOllBank: Map<string, StoredOLLAlg[]> | undefined;
-let oneLLLBank: Map<string, StoredOLLAlg> | undefined;
 let canonicalIdByPattern: Map<string, string> | undefined;
 
 function getOLLBank() {
-  if (ollBank && standardOllBank && oneLLLBank && canonicalIdByPattern) {
-    return { bank: ollBank, standardBank: standardOllBank, oneLLL: oneLLLBank, ids: canonicalIdByPattern };
+  if (ollBank && standardOllBank && canonicalIdByPattern) {
+    return { bank: ollBank, standardBank: standardOllBank, ids: canonicalIdByPattern };
   }
   ollBank = new Map<string, StoredOLLAlg[]>();
   standardOllBank = new Map<string, StoredOLLAlg[]>();
-  oneLLLBank = new Map<string, StoredOLLAlg>();
   canonicalIdByPattern = new Map<string, string>();
   const base = new Cube(3).applyMove('z2');
 
@@ -531,22 +514,6 @@ function getOLLBank() {
 
     const sig = ollPattern(start, ring, 0);
     const officialId = canonicalIdByPattern!.get(sig) ?? fallbackId;
-
-    // Register into O(1) direct 1LLL lookup table across all 4 post-AUF offsets (0, U, U2, U').
-    // Every entry is ONE single verified algorithm (+ optional AUF), never OLL+PLL concatenated!
-    for (let post = 0; post < 4; post++) {
-      const postMoves = topTurn('U', post);
-      const algWithAuf = post ? simplify([...algorithm, ...postMoves]) : algorithm;
-      if (!algWithAuf.length || algWithAuf.length > 16) continue;
-      const startPost = post ? base.clone().applyMoves(invert(algWithAuf)) : start;
-      const ringPost = post ? recognizePLL(startPost.state) : ring;
-      if (!ringPost.f2lSolved || ringPost.ollSolved) continue;
-      const llKey = fullLLKey(startPost, ringPost, 0);
-      const existing = oneLLLBank!.get(llKey);
-      if (!existing || algWithAuf.length < existing.algorithm.length) {
-        oneLLLBank!.set(llKey, { id: officialId, algorithm: algWithAuf });
-      }
-    }
 
     // Deduplicate algorithms that produce the exact same cube transition (keep shorter one)
     const outcomeKey = start.toString();
@@ -591,7 +558,7 @@ function getOLLBank() {
     registerSymmetries(name, algStr.split(' '));
   }
 
-  return { bank: ollBank, standardBank: standardOllBank, oneLLL: oneLLLBank, ids: canonicalIdByPattern };
+  return { bank: ollBank, standardBank: standardOllBank, ids: canonicalIdByPattern };
 }
 
 function queryOLLBank(cube: Cube, bank: Map<string, StoredOLLAlg[]>, maxVariants: number): OLLVariant[] {
@@ -650,44 +617,9 @@ export function findStandardOLLVariants(cube: Cube, maxVariants = 4): OLLVariant
   return queryOLLBank(cube, getOLLBank().standardBank, maxVariants);
 }
 
-/**
- * O(1) lookup for a verified single-algorithm 1LLL solution (+ pre/post AUF if needed, <= 16 moves,
- * never OLL+PLL concatenated) across all 24 cube holds.
- */
-export function findOneLLL(cube: Cube): { id: string; moves: string[] } | undefined {
-  const ring = recognizePLL(cube.state);
-  if (!ring.f2lSolved || ring.ollSolved) return undefined;
-  const { oneLLL } = getOLLBank();
-  const face = (n: number) => FACE_NAMES[n] as 'U' | 'R' | 'F' | 'D' | 'L' | 'B';
-  const [front, right, back, left] = ring.sides;
-  const frame = {
-    U: face(ring.topFace),
-    R: face(right!),
-    F: face(front!),
-    D: face((ring.topFace + 3) % 6),
-    L: face(left!),
-    B: face(back!),
-  };
-
-  let best: { id: string; moves: string[] } | undefined;
-  for (let turn = 0; turn < 4; turn++) {
-    const entry = oneLLL.get(fullLLKey(cube, ring, turn));
-    if (!entry) continue;
-    const setup = topTurn(frame.U, turn);
-    const mapped = entry.algorithm.map(m => viewMove(m, frame));
-    const moves = simplify([...setup, ...mapped]);
-    if (!moves.length || moves.length > 16) continue;
-    if (best && moves.length >= best.moves.length) continue;
-    if (cube.clone().applyMoves(moves).isSolved()) {
-      best = { id: entry.id, moves };
-    }
-  }
-  return best;
-}
-
 export function ollVariantBankStats(): { patterns: number; algorithms: number; oneLLLCount: number } {
-  const { bank, oneLLL } = getOLLBank();
+  const { bank } = getOLLBank();
   let algorithms = 0;
   for (const list of bank.values()) algorithms += list.length;
-  return { patterns: bank.size, algorithms, oneLLLCount: oneLLL.size };
+  return { patterns: bank.size, algorithms, oneLLLCount: oneLLLBankStats().totalWithAuf };
 }

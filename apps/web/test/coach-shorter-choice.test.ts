@@ -142,7 +142,7 @@ describe('coach-shorter-choice: real CFOP seed 2033 opt-in toggle, sync, and sta
   function findRealShorterChoiceFixture() {
     const nowSpy = vi.spyOn(performance, 'now').mockReturnValue(0);
     try {
-      for (const seed of [2039, 2018, 2033, 2001]) {
+      for (const seed of [2027, 2009, 2039, 2018, 2033, 2001]) {
         const startCube = new Cube(3).applyMoves(['z2', ...seededScramble(seed, 18)]);
         const req: LiveRequest = { state: startCube.toString(), goal: 'pll', trainer: false, full: true, cfopProfile: 'xxcross-1lll' };
         const initialBuilt = buildLivePlanWithAlts(req);

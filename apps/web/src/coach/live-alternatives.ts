@@ -6,7 +6,7 @@ import { extendedCrossPlans, findXXCrossPlans, isGenuineSimultaneousXCross, isGe
 import { f2lNumber } from './f2l-cases';
 import { recognizeF2L } from './f2l-recognition';
 import { planF2L, planF2LCandidates } from './f2l-solver';
-import { findOLLVariants, findOneLLL, findPLLVariants, findStandardOLLVariants } from './ll-advanced';
+import { findOLLVariants, findOneLLL, findPLLVariants, findStandardOLLVariants, isGenuineSingleOneLLL } from './ll-advanced';
 import { recognizeLLCase } from './ll-trainer';
 import { buildLivePlanWithAlts } from './live-plan';
 import {
@@ -181,9 +181,8 @@ function verifyCandidateRoute(
     const ollRow = rows[oneLookOllIdx]!;
     if (ollRow.technique === 'zbll') {
       if (!isGenuineSingleZBLL(preOll, ollRow.moves)) return false;
-    } else {
-      const ollMoves = ollRow.moves;
-      if (ollMoves.length > 16 || !preOll.clone().applyMoves(ollMoves).isSolved()) return false;
+    } else if (!isGenuineSingleOneLLL(preOll, ollRow.moves)) {
+      return false;
     }
   }
   // Verify displayed milestones before boundary-protected OLL fallback / PLL rows and EO tags (X-Cross + ZBLL).
@@ -608,8 +607,8 @@ export function buildLiveAlternatives(
             });
           }
         } else {
-          // xxcross-1lll: check direct 1LLL, 1LLL + AUF, or OLL + 1-look PLL
-          if (isSolved(after.state, 3)) {
+          // xxcross-1lll: check direct genuine 1LLL, 1LLL + AUF, or OLL + 1-look PLL
+          if (isSolved(after.state, 3) && isGenuineSingleOneLLL(cube, v.moves)) {
             ollCandidates.push({
               rows: [{ stage: 'oll', llCaseId: v.id, moves: v.moves, oneLook: true }],
               priority: 0,
@@ -620,7 +619,7 @@ export function buildLiveAlternatives(
           if (pllAfter.phase === 'auf') {
             const aufRow = buildSuffix(after, request);
             const combined = simplify([...v.moves, ...aufRow.flatMap(r => r.moves)]);
-            if (combined.length && cube.clone().applyMoves(combined).isSolved()) {
+            if (isGenuineSingleOneLLL(cube, combined)) {
               ollCandidates.push({
                 rows: [{ stage: 'oll', llCaseId: v.id, moves: combined, oneLook: true }],
                 priority: 0,
