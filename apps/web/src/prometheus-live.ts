@@ -2,6 +2,7 @@ import type {CubeController} from '@rubik/controller';
 import type {CubeRenderer} from '@rubik/renderer';
 import {PrometheusStudy} from './prometheus-study.js';
 import {Cube,isSolved} from '@rubik/engine';
+import {wcaScrambleAt} from '../../../shared/wca-scramble.mjs';
 
 export function mountPrometheus(host:HTMLElement,renderer:CubeRenderer,controller:CubeController,lowFx:()=>boolean){
   const layer=document.createElement('div');
@@ -69,7 +70,8 @@ export function mountPrometheus(host:HTMLElement,renderer:CubeRenderer,controlle
         await display.ready;
         if(disposed)return;
         const started=performance.now();
-        const moves=controller.scramble(seed),cube=new Cube(3),initial=cube.state.slice();
+        renderer.resetCamera();
+        const moves=controller.loadScramble(wcaScrambleAt(seed,3,0)),cube=new Cube(3),initial=cube.state.slice();
         const snapshots=moves.map(move=>({move,stateAfter:cube.applyMove(move).state.slice()}));
         coreOpen=false;controller.unlockInput('prometheus-core');
         const finished=await display.animateScramble(initial,snapshots,started,lowFx()?'lite':'balanced');

@@ -424,6 +424,7 @@ async function boot(){
       controller!.reset();
       controller!.sequence([...scramble,...draft.preEvents.map(e=>e.m),...draft.events.map(e=>e.m)].join(' '),0);
       renderer!.setState(controller!.cube.state);
+      renderer!.resetCamera();
       loading=false;
       rendered=s.round;
       controller!.setMoveGate((move,stamp)=>{

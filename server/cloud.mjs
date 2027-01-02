@@ -205,9 +205,10 @@ export function createCloudHandler({env=process.env,fetcher=fetch}={}){
         let action;
         try{action=preparePracticeAction(body);}
         catch(error){throw new HttpError(400,error.message);}
-        return send(200,await request('/rest/v1/rpc/practice_'+action.method,{
+        const result=await request('/rest/v1/rpc/practice_'+action.method,{
           method:'POST',body:{...action.input,p_user:user.id}
-        }));
+        });
+        return send(200,action.method==='issue'?{...result,genVersion:action.genVersion}:result);
       }
       if(route==='skins'){
         if(!['GET','POST'].includes(req.method))throw new HttpError(405,'Phương thức không hợp lệ.');

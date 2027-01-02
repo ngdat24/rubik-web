@@ -1,6 +1,7 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 import {verifySolve} from './verify-solve.mjs';
 import {countPressMoves} from '../packages/engine/dist/index.js';
+import {defaultGenVersionForSize} from '../shared/wca-scramble.mjs';
 
 const minimum = new Map([[2,[6,1500]],[3,[14,3500]],[4,[35,15000]],[5,[55,35000]]]);
 
@@ -20,6 +21,7 @@ export function preparePracticeAction(body) {
     }
     return {
       method:'issue',
+      genVersion:defaultGenVersionForSize(body.size),
       input:{p_id:randomUUID(),p_seed:randomBytes(32).toString('hex'),p_size:body.size}
     };
   }
@@ -29,6 +31,9 @@ export function preparePracticeAction(body) {
   const solve = verifySolve(body.solve);
   if (solve.scrambleIndex !== 0 || solve.scrambleSource !== 'generated' || solve.penalty === 'DNF') {
     throw new Error('Lượt giải này không đủ điều kiện xác minh.');
+  }
+  if (solve.genVersion !== defaultGenVersionForSize(solve.size)) {
+    throw new Error('Phiên bản scramble không khớp với đề đã cấp.');
   }
   const {moves,effectiveMs,eligible}=practiceEligibility(solve);
   return {method:'finish',input:{p_id:body.challengeId,p_solve:solve,p_moves:moves,

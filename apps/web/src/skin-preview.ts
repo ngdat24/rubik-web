@@ -1,4 +1,5 @@
 import {Cube, scrambleAt} from '@rubik/engine';
+import {wcaScrambleAt} from '../../../shared/wca-scramble.mjs';
 import {CubeRenderer} from '@rubik/renderer';
 import type {RendererOptions} from '@rubik/renderer';
 import {Group, Vector3} from 'three';
@@ -71,9 +72,11 @@ async function mount() {
     syncSelection();
   }, listener);
   scramble.addEventListener('click', () => {
-    const moves = scrambleAt(String(Math.random()), cube.size, 0);
+    const seed = String(Math.random());
+    const moves = cube.size <= 3 ? wcaScrambleAt(seed, cube.size, 0) : scrambleAt(seed, cube.size, 0);
     cube = new Cube(cube.size).applyMoves(moves);
     scene.setState(cube.state);
+    if (cube.size <= 3) scene.resetCamera();
     status.textContent = moves.join(' ');
   }, listener);
   reset.addEventListener('click', () => {

@@ -84,12 +84,17 @@ export class CubeController {
   }
   scramble(seed: string, index = 0): Move[] {
     const moves = scrambleAt(seed, this.#cube.size, index);
-    const cube = new Cube(this.#cube.size).applyMoves(moves);
+    return this.loadScramble(moves);
+  }
+  /** Reset to solved (WCA white-top, green-front) and apply an explicit scramble sequence. */
+  loadScramble(moves: readonly Move[]): Move[] {
+    const canonical = moves.map(move => parseMove(move, this.#cube.size).canonical);
+    const cube = new Cube(this.#cube.size).applyMoves(canonical);
     this.renderer.setState(cube.state);
     this.#cube = cube;
     this.lastInput = undefined;
     this.#notifyReplaced();
-    return moves;
+    return canonical;
   }
   applyMove(move: Move, inputTime: number): boolean {
     if (!this.inputEnabled) return false;

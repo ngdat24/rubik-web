@@ -8,7 +8,7 @@ export interface Solve {
   preEvents: MoveEvent[]; events: MoveEvent[];
   inspectionMs: number; timeMs: number; penalty: Penalty; startedAt: string;
 }
-export interface ScrambleContext { size: number; seed: string; scrambleIndex: number }
+export interface ScrambleContext { size: number; seed: string; scrambleIndex: number; genVersion?: number }
 
 /** Pure input-clock machine. The injected Date is metadata, never elapsed time. */
 export class SolveTimer {
@@ -41,8 +41,10 @@ export class SolveTimer {
   arm(context: ScrambleContext): void {
     if (this.#phase !== 'idle' && this.#phase !== 'finished') throw new Error('Timer is running');
     validateSize(context.size);
-    if (typeof context.seed !== 'string' || !Number.isSafeInteger(context.scrambleIndex) || context.scrambleIndex < 0) throw new RangeError('Invalid scramble context');
-    this.#context = {...context}; this.#result = undefined; this.#run = undefined;
+    const genVersion = context.genVersion ?? 1;
+    const validVersion = genVersion === 1 || (genVersion === 2 && (context.size === 2 || context.size === 3));
+    if (typeof context.seed !== 'string' || !Number.isSafeInteger(context.scrambleIndex) || context.scrambleIndex < 0 || !validVersion) throw new RangeError('Invalid scramble context');
+    this.#context = {...context, genVersion}; this.#result = undefined; this.#run = undefined;
     this.#transition('idle');
   }
   disarm(): void { this.#context = undefined; this.cancel(); }
@@ -52,8 +54,9 @@ export class SolveTimer {
   }
   startInspection(stamp: number): boolean {
     if (this.#phase !== 'idle' || !this.#context || !this.#validStamp(stamp)) return false;
-    const run: Solve = {schemaVersion: 1, id: this.options.newId(), ...this.#context,
-      scrambleSource: 'generated', genVersion: 1, engineVersion: ENGINE_VERSION,
+    const run: Solve = {schemaVersion: 1, id: this.options.newId(),
+      size: this.#context.size, seed: this.#context.seed, scrambleIndex: this.#context.scrambleIndex,
+      scrambleSource: 'generated', genVersion: this.#context.genVersion ?? 1, engineVersion: ENGINE_VERSION,
       preEvents: [], events: [], inspectionMs: 0, timeMs: 0, penalty: 'none',
       startedAt: this.options.now().toISOString()};
     this.#run = run; this.#result = undefined; this.#inspectionStart = stamp; this.#lastMoveStamp = stamp;

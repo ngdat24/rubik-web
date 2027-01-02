@@ -2,6 +2,7 @@ import {t, language} from './i18n.js';
 import { newId } from './id.js';
 import { newCoachSessionId, writeHandoff } from './coach/handoff.js';
 import { Cube, ENGINE_VERSION } from '@rubik/engine';
+import { defaultGenVersionForSize, WCA_SCRAMBLE_GEN_VERSION, wcaScrambleAt } from '../../../shared/wca-scramble.mjs';
 import { CubeRenderer, viewMove } from '@rubik/renderer';
 import { CubeController } from '@rubik/controller';
 import './style.css';
@@ -204,6 +205,7 @@ const onSizeChange = (): void => {
 sizeSelect.addEventListener('change', onSizeChange);
 const onReset = (): void => {
   controller?.reset();
+  if (controller && controller.size <= 3) renderer?.resetCamera();
   currentScrambleMoves = [];
   practiceMoves = [];
   syncCoachButton();
@@ -248,17 +250,22 @@ const onScramble = (seed: string): void|Promise<void> => {
       currentScrambleMoves = moves.slice();
       practiceMoves = [];
       syncCoachButton();
-      timerUI?.scrambled(seed);
+      timerUI?.scrambled(seed, WCA_SCRAMBLE_GEN_VERSION);
       scrambleText.textContent=moves.join(' ');
       description.textContent=`Rubik 3×3${t(' · Đã trộn')}`;
     });
   }
-  const moves = controller?.scramble(seed);
-  if (!moves) return;
+  if (!controller) return;
+  const size = controller.size;
+  const genVersion = defaultGenVersionForSize(size);
+  const moves = size <= 3
+    ? controller.loadScramble(wcaScrambleAt(seed, size, 0))
+    : controller.scramble(seed);
+  if (size <= 3) renderer?.resetCamera();
   currentScrambleMoves = moves.slice();
   practiceMoves = [];
   syncCoachButton();
-  timerUI?.scrambled(seed);
+  timerUI?.scrambled(seed, genVersion);
   scrambleText.textContent = moves.join(' ');
   description.textContent = `Rubik ${sizeSelect.value}×${sizeSelect.value}${t(" · Đã trộn")}`;
 };
