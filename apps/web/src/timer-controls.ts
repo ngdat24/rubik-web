@@ -144,7 +144,7 @@ export function attachTimer(controller: CubeController, newScramble: () => void|
   sync();show();ensureLoop();
   return {
     isRunning:()=>running()||celebrating||preparingNext,
-    scrambled(seed:string):void {timer.arm({size:controller.size,seed,scrambleIndex:0});sync();show();ensureLoop();},
+    scrambled(seed:string,genVersion=1):void {timer.arm({size:controller.size,seed,scrambleIndex:0,genVersion});sync();show();ensureLoop();},
     dispose():void {leaderboard.dispose();historyUI.dispose();disposed=true;stopLoop();clearTimeout(wake);for(const off of listeners)off();unchange();unreplaced();unmove();controller.setMoveGate(undefined);controller.unlockInput('timer');dialog.close();}
   };
 }

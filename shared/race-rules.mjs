@@ -1,4 +1,5 @@
-import {Cube,stickerGeometry,NORMALS,isSolved,f2lSolvedAny,matchScrambleAt,scrambleCandidate} from '../packages/engine/dist/index.js';
+import {Cube,stickerGeometry,NORMALS,isSolved,f2lSolvedAny} from '../packages/engine/dist/index.js';
+import {WCA_SCRAMBLE_GEN_VERSION,wcaScrambleCandidate} from './wca-scramble.mjs';
 
 export const RACE_DURATION_MS=180000;
 const faceLayers=Array.from({length:6},(_,face)=>Array.from({length:54},(_,i)=>i).filter(i=>{
@@ -18,14 +19,28 @@ export function raceComplete(state,mode){
   if(mode==='f2lRush')return f2lSolvedAny(state);
   throw new Error('Unsupported race mode');
 }
+// Polling and replay request the same few puzzles repeatedly within a match.
+const recentScrambles=new Map();
+const maxRecentScrambles=128;
 export function raceScramble(seed,k,mode){
-  if(mode==='twoByTwo')return matchScrambleAt(seed,2,k,1);
-  if(mode!=='oneFace')return matchScrambleAt(seed,3,k,1);
-  let moves=[];
-  for(let j=0;j<1000;j++){
-    moves=scrambleCandidate(seed,3,k,1,j);
-    const state=new Cube(3).applyMoves(moves).state;
-    if(!isSolved(state,3)&&!f2lSolvedAny(state)&&!oneFaceSolved(state))return moves;
+  const key=JSON.stringify([seed,k,mode]);
+  let moves=recentScrambles.get(key);
+  if(!moves){
+    moves=generateRaceScramble(seed,k,mode);
+    if(recentScrambles.size>=maxRecentScrambles)recentScrambles.delete(recentScrambles.keys().next().value);
+    recentScrambles.set(key,moves);
   }
-  return moves;
+  return moves.slice();
+}
+function generateRaceScramble(seed,k,mode){
+  if(mode==='twoByTwo')return wcaScrambleCandidate(seed,2,k,WCA_SCRAMBLE_GEN_VERSION,0);
+  if(mode==='fullSolve')return wcaScrambleCandidate(seed,3,k,WCA_SCRAMBLE_GEN_VERSION,0);
+  for(let j=0;j<1000;j++){
+    const moves=wcaScrambleCandidate(seed,3,k,WCA_SCRAMBLE_GEN_VERSION,j);
+    const state=new Cube(3).applyMoves(moves).state;
+    if(isSolved(state,3)||f2lSolvedAny(state))continue;
+    if(mode==='oneFace'&&oneFaceSolved(state))continue;
+    return moves;
+  }
+  throw new Error(`Could not generate valid ${mode} race scramble`);
 }

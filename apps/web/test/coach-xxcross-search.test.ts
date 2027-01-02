@@ -1,4 +1,4 @@
-import { buildPredicateTables, countPressMoves, Cube, FACE_NAMES, invert } from '@rubik/engine';
+import { buildPredicateTables, countPressMoves, Cube, FACE_NAMES, invert, scrambleAt } from '@rubik/engine';
 import { describe, expect, it, vi } from 'vitest';
 import { detectCFOPStage, generateCFOPRunScramble } from '../src/coach/cfop-run';
 import {
@@ -869,7 +869,7 @@ describe('coach-xxcross-search: xxcross-1lll integration, profile isolation, alt
       // 1. Recovered compact XX-Cross routes from full depth-4 rev3E1P + 49-bit 2-slot dedup + wide leaf scan
       checkRoute(new Cube(3).applyMoves(['z2', ...seededScramble(2017, 18)]), 27, true);
       checkRoute(new Cube(3).applyMoves(['z2', ...seededScramble(2018, 18)]), 30, true);
-      checkRoute(new Cube(3).applyMoves([...generateCFOPRunScramble('x-check-942166'), 'z2']), 29, true);
+      checkRoute(new Cube(3).applyMoves([...scrambleAt('x-check-942166', 3, 0, 1), 'z2']), 29, true);
 
       // 2. Preserve 5008 (<=26 skip) and 2008 (<=29 X-Cross, never forced XX) across multiple holds
       for (const rot of [[], ['x'], ['y']]) {
@@ -882,8 +882,8 @@ describe('coach-xxcross-search: xxcross-1lll integration, profile isolation, alt
       const yRots: string[][] = [[], ['y'], ['y2'], ["y'"]];
       const formerNoXX: Cube[] = [
         new Cube(3).applyMoves(['z2', ...seededScramble(9014, 18)]),
-        new Cube(3).applyMoves([...generateCFOPRunScramble('x-check-736246'), 'z2']),
-        new Cube(3).applyMoves([...generateCFOPRunScramble('x-check-968416'), 'z2']),
+        new Cube(3).applyMoves([...scrambleAt('x-check-736246', 3, 0, 1), 'z2']),
+        new Cube(3).applyMoves([...scrambleAt('x-check-968416', 3, 0, 1), 'z2']),
       ];
       for (const baseCube of formerNoXX) {
         const bestLens = new Set<number>();
@@ -1123,10 +1123,10 @@ describe('coach-xxcross-search: joint last-slot F2L + 1LLL/AUF/skip lookahead (D
         expect(moveCount(disp)).toBeLessThanOrEqual(maxHtm);
       };
       checkSpot(new Cube(3).applyMoves(['z2', ...seededScramble(5034, 18)]), 33);
-      checkSpot(new Cube(3).applyMoves([...generateCFOPRunScramble('x-check-736248'), 'z2']), 30);
-      checkSpot(new Cube(3).applyMoves([...generateCFOPRunScramble('x-check-968420'), 'z2']), 30);
+      checkSpot(new Cube(3).applyMoves([...scrambleAt('x-check-736248', 3, 0, 1), 'z2']), 30);
+      checkSpot(new Cube(3).applyMoves([...scrambleAt('x-check-968420', 3, 0, 1), 'z2']), 30);
       checkSpot(new Cube(3).applyMoves(['z2', ...seededScramble(2017, 18)]), 26);
-      checkSpot(new Cube(3).applyMoves([...generateCFOPRunScramble('x-check-942166'), 'z2']), 27);
+      checkSpot(new Cube(3).applyMoves([...scrambleAt('x-check-942166', 3, 0, 1), 'z2']), 27);
     } finally {
       nowSpy.mockRestore();
     }

@@ -2417,7 +2417,7 @@ function startFreshCFOPRun(scramble?: string[], solo = false, profile: CFOPProfi
     cfopProfile: profile,
     sessionId: newCoachSessionId(),
     scramble: scramble ?? generateLiveCFOPRunScramble(scrambleMoves),
-    moves: ['z2'],
+    moves: [],
     selfPractice: solo,
     keepRevision: 0,
     maxAssist: 0,
@@ -2571,15 +2571,10 @@ function startLLDemo(): void {
   }
 }
 
-// The v1 CFOP record stores the initial z2 before any player moves for pre-z2 scrambles.
-// Carried-over sessions bake the full history into scrambleMoves and start with userMoves = [].
+// Only targeted F2L drills still add a setup rotation before the first player move.
 function lastPlayerMove(): string | undefined {
   if (userMoves.length === 0) return undefined;
-  if (fullRun) {
-    const hasInitialZ2 = f2lNeedsInitialZ2(scrambleMoves, userMoves, targetCenter);
-    return userMoves.length === 1 && hasInitialZ2 ? undefined : userMoves.at(-1);
-  }
-  if (lessonKind === 'oll' || lessonKind === 'pll') return userMoves.at(-1);
+  if (fullRun || !isF2LLesson(lessonKind)) return userMoves.at(-1);
   const hasInitialZ2 = f2lNeedsInitialZ2(scrambleMoves, userMoves, targetCenter);
   return userMoves.length === 1 && hasInitialZ2 ? undefined : userMoves.at(-1);
 }
@@ -2591,7 +2586,7 @@ function startFreshLesson(moves: string[], solo = false): void {
     lesson: 'cross',
     sessionId: newCoachSessionId(),
     scramble: moves,
-    moves: ['z2'],
+    moves: [],
     selfPractice: solo,
     keepRevision: 0,
     maxAssist: 0,
@@ -3058,7 +3053,7 @@ button('start-from-scramble').onclick = () => {
   applySessionState({
     sessionId: h.sessionId,
     scramble: h.scrambleMoves,
-    moves: ['z2'],
+    moves: [],
     selfPractice: false,
   });
 };
@@ -3280,7 +3275,7 @@ button('restart').onclick = () => {
       fullRun: true,
       sessionId,
       scramble: scrambleMoves,
-      moves: f2lRestartMoves(scrambleMoves, userMoves, targetCenter),
+      moves: [],
       selfPractice: keepSolo,
       maxAssist: maxAssistanceUsed,
       completed,
@@ -3288,16 +3283,11 @@ button('restart').onclick = () => {
     return;
   }
   const isF2L = isF2LLesson(lessonKind);
-  const crossRestartMoves = scrambleMoves.length > 0 && new Cube(3).applyMoves(scrambleMoves).state[4] !== targetCenter
-    ? []
-    : ['z2'];
   applySessionState({
     fullRun: false,
     lesson: lessonKind,
     scramble: scrambleMoves,
-    moves: lessonKind === 'oll' || lessonKind === 'pll'
-      ? []
-      : isF2L ? f2lRestartMoves(scrambleMoves, userMoves, targetCenter) : crossRestartMoves,
+    moves: isF2L ? f2lRestartMoves(scrambleMoves, userMoves, targetCenter) : [],
     selfPractice: keepSolo,
     preferredSlotId: isF2L ? selectedF2LSlotId : undefined,
     drillSlotId,
@@ -3514,7 +3504,7 @@ async function bootstrap(): Promise<void> {
         cfopProfile: requestedCFOPProfile,
         sessionId: usableHandoff.sessionId,
         scramble: usableHandoff.scrambleMoves,
-        moves: cfopMoves(usableHandoff.scrambleMoves, usableHandoff.userMoves),
+        moves: usableHandoff.userMoves.slice(),
         selfPractice: false,
         keepRevision: 0,
       });
@@ -3684,7 +3674,7 @@ async function bootstrap(): Promise<void> {
       lesson: 'cross',
       sessionId: usableHandoff.sessionId,
       scramble: usableHandoff.scrambleMoves,
-      moves: cfopMoves(usableHandoff.scrambleMoves, usableHandoff.userMoves),
+      moves: usableHandoff.userMoves.slice(),
       keepRevision: 0,
     });
     return;

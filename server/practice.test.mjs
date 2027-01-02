@@ -1,20 +1,29 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {invert,scrambleAt} from '../packages/engine/dist/index.js';
+import {wcaScrambleAt} from '../shared/wca-scramble.mjs';
 import {practiceEligibility,preparePracticeAction} from './practice.mjs';
 import {validSolve} from './test-support.mjs';
 
 test('server issues its own seed and verifies replay before calculating trusted eligibility',()=>{
   const issued=preparePracticeAction({action:'issue',size:3,seed:'caller-supplied'});
   const {p_id:challengeId,p_seed:seed}=issued.input;
+  assert.equal(issued.genVersion,2);
   assert.match(seed,/^[0-9a-f]{64}$/);
   assert.notEqual(seed,preparePracticeAction({action:'issue',size:3}).input.p_seed);
-  const moves=invert(scrambleAt(seed,3,0),3);
-  const solve={...validSolve(),seed,events:moves.map((m,index)=>({m,t:index*200})),
+  const moves=invert(wcaScrambleAt(seed,3,0),3);
+  const solve={...validSolve(),seed,genVersion:2,events:moves.map((m,index)=>({m,t:index*200})),
     timeMs:(moves.length-1)*200,inspectionMs:16000,penalty:'+2'};
   const finish=preparePracticeAction({action:'finish',challengeId,solve,eligible:false});
   assert.equal(finish.input.p_eligible,true);
   assert.equal(finish.input.p_effective_ms,solve.timeMs+2000);
+  // Reject swapping genVersion to v1 on an issued 3x3 challenge seed
+  const v1Moves=invert(scrambleAt(seed,3,0),3);
+  const swappedV1={...solve,genVersion:1,events:v1Moves.map((m,index)=>({m,t:index*200})),timeMs:(v1Moves.length-1)*200};
+  assert.throws(()=>preparePracticeAction({action:'finish',challengeId,solve:swappedV1}));
+  // 4x4 stays locked to genVersion 1
+  const issued4=preparePracticeAction({action:'issue',size:4});
+  assert.equal(issued4.genVersion,1);
   const invalid={...solve,events:solve.events.slice(1).map((event,index)=>({...event,t:index*200})),timeMs:(moves.length-2)*200};
   assert.throws(()=>preparePracticeAction({action:'finish',challengeId,solve:invalid}));
 });

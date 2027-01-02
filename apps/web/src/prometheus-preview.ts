@@ -1,5 +1,5 @@
 import {CubeController} from '@rubik/controller';
-import {scrambleAt} from '@rubik/engine';
+import {wcaScrambleAt} from '../../../shared/wca-scramble.mjs';
 import {attachKeyboard} from './keyboard.js';
 import {prometheus as design} from './prometheus-config.js';
 import {PrometheusStudy} from './prometheus-study.js';
@@ -26,8 +26,8 @@ const offKeys=attachKeyboard(controller,move=>{if(!controller.lockedBy.has('solv
 for(const move of ['U','R','F','D','L','B']){
   const button=document.createElement('button');button.textContent=move;button.onclick=()=>controller.applyMove(move,performance.now());el('moves').append(button);
 }
-el('reset').onclick=()=>{controller.reset();status.textContent='Đã về nguyên khối';};
-el('mix').onclick=()=>{if(display.isAnimating)return;controller.moves(scrambleAt(String(Date.now()),3,0),performance.now());status.textContent='Đang trộn thử';};
+el('reset').onclick=()=>{controller.reset();display.view('ufr');status.textContent='Đã về nguyên khối';};
+el('mix').onclick=()=>{if(display.isAnimating)return;controller.reset();display.view('ufr');controller.moves(wcaScrambleAt(String(Date.now()),3,0),performance.now());status.textContent='Đang trộn thử';};
 el('reverse').onclick=()=>display.view('back');el('front').onclick=()=>display.view('white');
 let coreOpen=false;
 const coreButton=el<HTMLButtonElement>('core');

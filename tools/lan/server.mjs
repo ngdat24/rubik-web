@@ -4,8 +4,9 @@ import {resolve, extname, sep} from 'node:path';
 import {randomUUID, timingSafeEqual} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {networkInterfaces} from 'node:os';
-import {Cube, scrambleAt, ENGINE_VERSION} from '../../packages/engine/dist/index.js';
+import {Cube, ENGINE_VERSION} from '../../packages/engine/dist/index.js';
 import {validateHistoryBackup} from '../../packages/timer/dist/index.js';
+import {scrambleForVersion} from '../../shared/wca-scramble.mjs';
 
 export function createLanServer({dataDir=resolve('lan-data'), webDir=resolve('apps/web/dist')}={}) {
   mkdirSync(dataDir,{recursive:true});
@@ -54,7 +55,7 @@ export function createLanServer({dataDir=resolve('lan-data'), webDir=resolve('ap
           const expected=solve.inspectionMs>17000?'DNF':solve.inspectionMs>15000?'+2':'none';
           if(solve.penalty!==expected)throw new Error('Phạt inspection không khớp.');
           if(solve.penalty!=='DNF'){
-            const cube=new Cube(solve.size).applyMoves(scrambleAt(solve.seed,solve.size,solve.scrambleIndex));
+            const cube=new Cube(solve.size).applyMoves(scrambleForVersion(solve.seed,solve.size,solve.scrambleIndex,solve.genVersion));
             cube.applyMoves(solve.preEvents.map(e=>e.m));
             for(let i=0;i<solve.events.length;i++){cube.applyMove(solve.events[i].m);if(cube.isSolved()&&i!==solve.events.length-1)throw new Error('Chuỗi tiếp tục sau khi đã giải xong.');}
             if(!cube.isSolved())throw new Error('Chuỗi nước chưa giải xong scramble.');

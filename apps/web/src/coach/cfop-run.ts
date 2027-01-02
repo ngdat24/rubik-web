@@ -1,5 +1,6 @@
-import { Cube, isSolved, scrambleAt } from '@rubik/engine';
+import { Cube, isSolved } from '@rubik/engine';
 import type { CubeState } from '@rubik/engine';
+import { WCA_SCRAMBLE_GEN_VERSION, wcaScrambleCandidate } from '../../../../shared/wca-scramble.mjs';
 import { recognizeF2L } from './f2l-recognition.js';
 import { recognizePLL } from './pll.js';
 import type { ProgressRecord } from './protocol.js';
@@ -74,14 +75,14 @@ export function cfopLessonFor(stage: CFOPStage) {
   return stage === 'auf' || stage === 'solved' ? 'pll' : stage;
 }
 
-/** As in Cross, store the initial white-down rotation separately in userMoves. */
+/** Generate a deterministic WCA 3x3 random-state scramble from solved White-U / Green-F (no hidden z2). */
 export function generateCFOPRunScramble(seed: string): string[] {
-  for (let i = 0; i < 32; i++) {
-    const moves = scrambleAt(seed, 3, i);
-    const cube = new Cube(3).applyMoves(moves).applyMove('z2');
+  for (let i = 0; i < 128; i++) {
+    const moves = wcaScrambleCandidate(seed, 3, i, WCA_SCRAMBLE_GEN_VERSION, 0);
+    const cube = new Cube(3).applyMoves(moves);
     if (detectCFOPStage(cube.state) === 'cross') return moves;
   }
-  return ['R', 'U', 'F', 'D', "L'"];
+  throw new Error('Could not generate unsolved CFOP WCA scramble');
 }
 
 // ProgressRecord v1 already stores the overall maximum. Keep at most one

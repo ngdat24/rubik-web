@@ -68,7 +68,8 @@ export function publicRace(room,user,now){
   let opponent=null;
   if(other&&room.start_ms!==null&&elapsed>=3000){
     const index=other.runs.length,live=other.live?.k===index?other.live:null;
-    opponent={id:other.id,name:other.name,k:index,state:live?.state??Array.from(new Cube(3).applyMoves(raceScramble(room.seed,index,room.mode)).state),
+    const size=room.mode==='twoByTwo'?2:3;
+    opponent={id:other.id,name:other.name,k:index,state:live?.state??Array.from(new Cube(size).applyMoves(raceScramble(room.seed,index,room.mode)).state),
       moveCount:live?.moveCount??0,updatedAt:live?.updatedAt??null};
   }
   return {id:room.id,mode:room.mode,durationMs:room.duration_ms,serverNow:now,startMs:room.start_ms,phase,final,result,

@@ -22,13 +22,14 @@ export function validateHistoryBackup(value:unknown):HistoryBackup {
   const entries=value.entries.map(entry=>{
     if(!object(entry)||!object(entry.solve)||(entry.penaltyOverride!==null&&!penalty(entry.penaltyOverride)))throw new Error('Phạt chỉnh không hợp lệ.');
     const s=entry.solve;
-    if(s.schemaVersion!==1||typeof s.id!=='string'||!s.id.length||s.id.length>100||ids.has(s.id)||!integer(s.size)||s.size<2||s.size>10||typeof s.seed!=='string'||s.seed.length>256||!integer(s.scrambleIndex)||s.scrambleSource!=='generated'||s.genVersion!==1||typeof s.engineVersion!=='string'||s.engineVersion.length>50||!integer(s.inspectionMs)||!integer(s.timeMs)||s.timeMs>Number.MAX_SAFE_INTEGER-2000||!penalty(s.penalty)||typeof s.startedAt!=='string'||!Number.isFinite(Date.parse(s.startedAt)))throw new Error('Bản ghi Solve không hợp lệ hoặc ID trùng.');
+    const validGenVersion=s.genVersion===1||(s.genVersion===2&&(s.size===2||s.size===3));
+    if(s.schemaVersion!==1||typeof s.id!=='string'||!s.id.length||s.id.length>100||ids.has(s.id)||!integer(s.size)||s.size<2||s.size>10||typeof s.seed!=='string'||s.seed.length>256||!integer(s.scrambleIndex)||s.scrambleSource!=='generated'||!validGenVersion||typeof s.engineVersion!=='string'||s.engineVersion.length>50||!integer(s.inspectionMs)||!integer(s.timeMs)||s.timeMs>Number.MAX_SAFE_INTEGER-2000||!penalty(s.penalty)||typeof s.startedAt!=='string'||!Number.isFinite(Date.parse(s.startedAt)))throw new Error('Bản ghi Solve không hợp lệ hoặc ID trùng.');
     const preEvents=events(s.preEvents,s.size,true),moves=events(s.events,s.size,false);
     if((preEvents.at(-1)?.t??0)>s.inspectionMs)throw new Error('Thời gian inspection không khớp.');
     if(s.inspectionMs>17000){if(s.penalty!=='DNF'||moves.length||s.timeMs!==0)throw new Error('DNF inspection không hợp lệ.');}
     else if(!moves.length||moves[0]!.t!==0||parseMove(moves[0]!.m,s.size).type==='rotation'||moves.at(-1)!.t!==s.timeMs)throw new Error('Thời gian solve không khớp.');
     ids.add(s.id);
-    const solve:Solve={schemaVersion:1,id:s.id,size:s.size,seed:s.seed,scrambleIndex:s.scrambleIndex,scrambleSource:'generated',genVersion:1,engineVersion:s.engineVersion,preEvents,events:moves,inspectionMs:s.inspectionMs,timeMs:s.timeMs,penalty:s.penalty,startedAt:s.startedAt};
+    const solve:Solve={schemaVersion:1,id:s.id,size:s.size,seed:s.seed,scrambleIndex:s.scrambleIndex,scrambleSource:'generated',genVersion:s.genVersion as number,engineVersion:s.engineVersion,preEvents,events:moves,inspectionMs:s.inspectionMs,timeMs:s.timeMs,penalty:s.penalty,startedAt:s.startedAt};
     return {solve,penaltyOverride:entry.penaltyOverride as Penalty|null};
   });
   return {version:1,entries};

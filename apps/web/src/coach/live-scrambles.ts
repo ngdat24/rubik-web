@@ -1,4 +1,5 @@
-import { crossSolved, Cube, scrambleAt } from '@rubik/engine';
+import { crossSolved, Cube } from '@rubik/engine';
+import { WCA_SCRAMBLE_GEN_VERSION, wcaScrambleCandidate } from '../../../../shared/wca-scramble.mjs';
 import { newId } from '../id.js';
 import { generateCFOPRunScramble } from './cfop-run.js';
 import { recognizeF2L } from './f2l-recognition.js';
@@ -13,8 +14,6 @@ import type { OLLCase, ProgressRecord } from './protocol.js';
 const LEGACY_CROSS_FD = ['F', 'D'] as const;
 const LEGACY_OLL_STARTER = buildOLLPracticeScramble('edge_l', { auf: 1 }).scramble;
 const LEGACY_PLL_STARTER = defaultFullPLLScramble();
-const CROSS_FALLBACK_A = ['R', 'U', 'F', 'D', "L'"];
-const CROSS_FALLBACK_B = ['U', 'R', 'B', "D'", 'L'];
 
 export function sameMoveSequence(a: readonly string[], b: readonly string[] | undefined): boolean {
   return Boolean(b && a.length === b.length && a.every((m, i) => m === b[i]));
@@ -98,16 +97,13 @@ export function generateLiveCrossScramble(
   avoidScramble?: readonly string[],
   seedFn: () => string = newId,
 ): string[] {
-  for (let i = 0; i < 32; i++) {
-    const moves = scrambleAt(seedFn(), 3, i);
+  for (let i = 0; i < 128; i++) {
+    const moves = wcaScrambleCandidate(seedFn(), 3, i, WCA_SCRAMBLE_GEN_VERSION, 0);
     if (isLegacyCrossFDScramble(moves) || sameMoveSequence(moves, avoidScramble)) continue;
     const cube = new Cube(3).applyMoves(moves);
-    cube.applyMove('z2');
     if (!crossSolved(cube.state, whiteFaceIndex(cube))) return moves;
   }
-  return sameMoveSequence(CROSS_FALLBACK_A, avoidScramble)
-    ? CROSS_FALLBACK_B.slice()
-    : CROSS_FALLBACK_A.slice();
+  throw new Error('Could not generate unsolved Cross WCA scramble');
 }
 
 export function generateLiveF2LPracticeScramble(

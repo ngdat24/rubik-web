@@ -1,8 +1,20 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Cube,matchScrambleAt,invert,f2lSolvedAny} from '../packages/engine/dist/index.js';
+import {Cube,invert,f2lSolvedAny} from '../packages/engine/dist/index.js';
 import {verifyRaceCube,verifyRaceProgress,publicRace,handleRace} from './race.mjs';
 import {faceSolved,oneFaceSolved,raceScramble} from '../shared/race-rules.mjs';
+import {wcaScrambleAt} from '../shared/wca-scramble.mjs';
+
+test('repeat polls isolate returned scrambles by seed, index and mode',()=>{
+  const expected=wcaScrambleAt('poll-a',3,0);
+  const first=raceScramble('poll-a',0,'fullSolve');
+  assert.deepEqual(first,expected);
+  first.pop();
+  assert.deepEqual(raceScramble('poll-a',0,'fullSolve'),expected);
+  assert.deepEqual(raceScramble('poll-a',0,'twoByTwo'),wcaScrambleAt('poll-a',2,0));
+  assert.deepEqual(raceScramble('poll-a',1,'fullSolve'),wcaScrambleAt('poll-a',3,1));
+  assert.deepEqual(raceScramble('poll-b',0,'fullSolve'),wcaScrambleAt('poll-b',3,0));
+});
 
 const fixture=()=>({id:'a'.repeat(32),seed:'server-private',mode:'fullSolve',duration_ms:120000,start_ms:100000,forfeit:null,
   players:[{id:'a',name:'An',ready:true,runs:[]},{id:'b',name:'Bình',ready:true,runs:[]}]});
@@ -37,7 +49,7 @@ test('acknowledged duplicates remain retryable after grace, conflicting receipts
 });
 test('F2L stops at first predicate completion',()=>{
   const room=fixture();room.mode='f2lRush';room.duration_ms=45000;
-  const run=solved(room),cube=new Cube(3).applyMoves(matchScrambleAt(room.seed,3,0,1));
+  const run=solved(room),cube=new Cube(3).applyMoves(raceScramble(room.seed,0,room.mode));
   const events=[];for(const event of run.events){cube.applyMove(event.m);events.push(event);if(f2lSolvedAny(cube.state))break;}
   assert.equal(verifyRaceCube(room,room.players[0],{...run,events,endT:events.at(-1).t},120000).result,'f2l');
 });
@@ -67,7 +79,7 @@ test('route validates invite and action before RPC; does not trust player identi
 test('live opponent state is replayed, private before inspection, and never changes scores',()=>{
   const room=fixture(),player=room.players[1],progress={k:0,preEvents:[{m:'y',t:500}],events:[{m:'R',t:50}]};
   const live=verifyRaceProgress(room,player,{...progress,state:Array(54).fill(0)},119000);
-  assert.deepEqual(live.state,Array.from(new Cube(3).applyMoves(matchScrambleAt(room.seed,3,0,1)).applyMoves(['y','R']).state));
+  assert.deepEqual(live.state,Array.from(new Cube(3).applyMoves(raceScramble(room.seed,0,room.mode)).applyMoves(['y','R']).state));
   player.live={...live,updatedAt:119000};
   assert.equal(publicRace(room,'a',102999).opponent,null);
   const view=publicRace(room,'a',119000);
@@ -80,7 +92,7 @@ test('live opponent state is replayed, private before inspection, and never chan
   player.runs.push(verifyRaceCube(room,player,solved(room),119000));
   assert.equal(verifyRaceProgress(room,player,progress,119000),null);
   assert.equal(publicRace(room,'a',119000).opponent.k,1);
-  assert.deepEqual(publicRace(room,'a',119000).opponent.state,Array.from(new Cube(3).applyMoves(matchScrambleAt(room.seed,3,1,1)).state));
+  assert.deepEqual(publicRace(room,'a',119000).opponent.state,Array.from(new Cube(3).applyMoves(raceScramble(room.seed,1,room.mode)).state));
 });
 test('one face requires correctly placed corners/edges and follows rotated centers',()=>{
   const uniformButMisplaced=new Cube(3).applyMoves('U D').state;
